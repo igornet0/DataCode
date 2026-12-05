@@ -127,6 +127,51 @@ plot.bar(x, y)
 plot.show(title="My Chart")
 ```
 
+## Saving Charts to PNG
+
+### `plot.save(path) -> string`
+### `plot.save(figure, path) -> string`
+### `plot.save(path, figure) -> string`
+
+Saves the current chart or figure to a PNG file. No window is created and `DISPLAY`/`WAYLAND_DISPLAY` are not required — the function works both in normal and headless mode.
+
+**Parameters:**
+- `path` (string): path to the PNG file; a relative path is resolved from the current program execution directory, an absolute path is used as-is
+- `figure` (Figure, optional): a figure from `plot.subplots(...)`. If omitted, the current chart (`line`, `bar`, `pie` or `heatmap`) is saved
+
+**Returns:**
+- `string`: path to the saved file
+- on failure — a DataCode error (no panic)
+
+**Image size:**
+- regular charts: 800×600 (the same size `plot.show()` uses)
+- figure: `figsize × 100` (e.g. `figsize=(8, 4)` → 800×400)
+
+**Examples:**
+```datacode
+# Save the current line chart
+plot.xlabel("Time")
+plot.ylabel("Value")
+plot.line([1, 2, 3, 4], [1, 4, 9, 16], true, color="blue")
+plot.save("my_plot.png")
+
+# Save a figure with subplots
+fig = plot.subplots(1, 2, (8, 4))
+fig.axes[0][0].set_title("Left")
+fig.axes[0][1].set_title("Right")
+plot.tight_layout(fig)
+plot.save(fig, "subplots.png")
+
+# Argument order does not matter
+plot.save("subplots.png", fig)
+```
+
+**Errors:**
+- `Cannot save plot: no plot data available.` — no chart has been created yet
+- `Cannot save plot: failed to write file '...': ...` — the file could not be written (missing directory, permissions, etc.)
+
+`plot.save()` does not clear the chart state, so the same chart can be saved multiple times.
+
 ## Working with Subplots
 
 ### `plot.subplots(rows, cols, figsize=(width, height)) -> Figure`
@@ -370,6 +415,41 @@ plot.line(x, y, true)
 plot.show()
 ```
 
+## Headless Mode (no graphical server)
+
+DataCode can run on a server without X11/Wayland — for example, Debian without a desktop environment. In this mode no `winit::EventLoop`, windows or GUI threads are created, but scripts, computations and chart saving still work.
+
+**Choosing the mode:**
+- `datacode script.dc` — auto-detect: on Linux without `DISPLAY`/`WAYLAND_DISPLAY`, headless mode is enabled
+- `datacode script.dc --headless` — force headless (alias: `--no-gui`)
+- `datacode script.dc --gui` — force GUI
+- `datacode --headless` — REPL without GUI
+
+**Works in headless:**
+- regular scripts and math;
+- `plot.line`, `plot.bar`, `plot.pie`, `plot.heatmap`, `plot.subplots`;
+- `plot.save("chart.png")` and `plot.save(fig, "figure.png")`.
+
+**Unavailable in headless:**
+- `plot.show()` and `plot.wait()` return a clear DataCode error:
+  ```
+  plot.show() is unavailable in headless mode. Use plot.save("my_plot.png") to export the graph.
+  ```
+- `plot.window()` and `plot.draw()` also report that the GUI is unavailable.
+
+Headless run example:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY datacode chart.dc
+```
+
+```datacode
+import plot
+
+plot.line([1, 2, 3], [3, 1, 2])
+plot.save("chart.png")   # PNG without a window and without DISPLAY
+```
+
 ## Data Types
 
 ### Image
@@ -405,15 +485,17 @@ Axis object for displaying plots, containing:
 
 1. **File Paths**: Use correct paths to image files. Relative paths are specified relative to the current program execution directory.
 
-2. **Blocking Functions**: The `plot.show()` and `plot.wait()` functions block program execution until the user closes the window.
+2. **Blocking Functions**: The `plot.show()` and `plot.wait()` functions block program execution until the user closes the window. In headless mode they return an error — use `plot.save()` for export.
 
 3. **Result Checking**: Always check the result of image loading and window creation for `null` to handle possible errors.
 
 4. **Centering**: The image is automatically centered in the window if it is smaller than the window size.
 
-5. **Operation Sequence**: When creating charts, first configure the axes (`plot.xlabel()`, `plot.ylabel()`), then create the chart (`plot.bar()`, `plot.line()`, etc.), and finally call `plot.show()` to display.
+5. **Operation Sequence**: When creating charts, first configure the axes (`plot.xlabel()`, `plot.ylabel()`), then create the chart (`plot.bar()`, `plot.line()`, etc.), and finally call `plot.show()` to display or `plot.save()` to export to PNG.
 
 6. **Multiple Charts**: You can create multiple charts on the same axis by calling chart creation functions multiple times before `plot.show()`.
+
+7. **Export without GUI**: `plot.save()` does not create a window and does not require `DISPLAY`/`WAYLAND_DISPLAY`; it can be used both on a server and on a workstation. Saving does not clear the current chart state.
 
 ## Usage Examples
 
@@ -514,6 +596,33 @@ data = [
 ]
 plot.heatmap(data)
 plot.show(title="Heatmap")
+```
+
+### Exporting charts to PNG (including headless)
+
+```datacode
+import plot
+
+# 1. Save a chart without opening a window
+plot.xlabel("Time")
+plot.ylabel("Value")
+plot.line([1, 2, 3, 4, 5], [2, 4, 1, 6, 3], true, color="blue")
+plot.save("line_chart.png")
+
+# 2. Figure with subplots
+fig = plot.subplots(1, 2, (8, 4))
+fig.axes[0][0].set_title("Left")
+fig.axes[0][1].set_title("Right")
+plot.tight_layout(fig)
+plot.save(fig, "subplots.png")
+
+print("Done: line_chart.png, subplots.png")
+```
+
+Running on a server without a graphical environment:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY datacode save_charts.dc
 ```
 
 ## See Also

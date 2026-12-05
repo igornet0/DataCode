@@ -1,6 +1,6 @@
 // Renderer for plot module
 
-use crate::plot::command::FigureData;
+use crate::plot::command::{ChartData, ChartType, FigureData};
 use crate::plot::window::ImageViewState;
 use crate::plot::{Figure, FontAtlas, Image, Window};
 use fontdue::Font;
@@ -8,13 +8,19 @@ use softbuffer::{Context, Surface};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Software renderer used both for on-screen windows and headless image export.
+///
+/// The drawing routines write into a plain `&mut [u32]` pixel buffer
+/// (`0x00RRGGBB`, as expected by softbuffer). In GUI mode that buffer comes from
+/// a softbuffer `Surface`; in headless mode it is an in-memory `Vec<u32>`.
+/// This keeps a single implementation of all chart drawing logic.
 pub struct Renderer {
-    _context: Context<&'static winit::window::Window>,
-    surface: Surface<&'static winit::window::Window, &'static winit::window::Window>,
+    _context: Option<Context<&'static winit::window::Window>>,
+    surface: Option<Surface<&'static winit::window::Window, &'static winit::window::Window>>,
     font: Option<Font>,
     scale_factor: f32,
     atlas: FontAtlas,
-    window_ref: &'static winit::window::Window, // Keep reference to window for recreating surface
+    window_ref: Option<&'static winit::window::Window>, // Keep reference to window for recreating surface
 }
 
 impl Renderer {
@@ -35,13 +41,26 @@ impl Renderer {
         let font = Self::load_font();
 
         Ok(Self {
-            _context: context,
-            surface,
+            _context: Some(context),
+            surface: Some(surface),
             font,
             scale_factor,
             atlas: FontAtlas::new(),
-            window_ref,
+            window_ref: Some(window_ref),
         })
+    }
+
+    /// Create a renderer that does not own a window or a GPU/display surface.
+    /// Used for headless PNG export (`plot.save`) and safe to use without DISPLAY/WAYLAND_DISPLAY.
+    pub fn new_offscreen(scale_factor: f32) -> Self {
+        Self {
+            _context: None,
+            surface: None,
+            font: Self::load_font(),
+            scale_factor,
+            atlas: FontAtlas::new(),
+            window_ref: None,
+        }
     }
 
     /// Update scale factor from window (called on resize or DPI change)
@@ -60,14 +79,21 @@ impl Renderer {
     /// This ensures the buffer is updated to the new window size
     /// Note: softbuffer may not auto-resize, so we need to recreate surface
     pub fn ensure_buffer_resized(&mut self) -> Result<(u32, u32), softbuffer::SoftBufferError> {
+        let (Some(window_ref), Some(context)) = (self.window_ref, self._context.as_ref()) else {
+            return Ok((0, 0));
+        };
+        let Some(surface) = self.surface.as_mut() else {
+            return Ok((0, 0));
+        };
+
         // Get current window size
-        let window_size = self.window_ref.inner_size();
+        let window_size = window_ref.inner_size();
         let expected_width = window_size.width;
         let expected_height = window_size.height;
 
-        // Check current buffer size (scoped so buffer is dropped before we may replace self.surface)
+        // Check current buffer size (scoped so buffer is dropped before we may replace surface)
         let (current_width, current_height) = {
-            let buffer = self.surface.buffer_mut()?;
+            let buffer = surface.buffer_mut()?;
             (buffer.width().get(), buffer.height().get())
         };
 
@@ -75,11 +101,11 @@ impl Renderer {
         // softbuffer doesn't automatically resize the buffer, so we recreate the surface
         if current_width != expected_width || current_height != expected_height {
             // Recreate surface to match new window size
-            let new_surface = Surface::new(&self._context, self.window_ref)?;
-            self.surface = new_surface;
+            let new_surface = Surface::new(context, window_ref)?;
+            *surface = new_surface;
 
             // Get new buffer size
-            let new_buffer = self.surface.buffer_mut()?;
+            let new_buffer = surface.buffer_mut()?;
             let new_width = new_buffer.width().get();
             let new_height = new_buffer.height().get();
             Ok((new_width, new_height))
@@ -90,7 +116,10 @@ impl Renderer {
 
     /// Get current buffer size (for debugging)
     pub fn get_buffer_size(&mut self) -> Result<(u32, u32), softbuffer::SoftBufferError> {
-        let buffer = self.surface.buffer_mut()?;
+        let Some(surface) = self.surface.as_mut() else {
+            return Ok((0, 0));
+        };
+        let buffer = surface.buffer_mut()?;
         Ok((buffer.width().get(), buffer.height().get()))
     }
 
@@ -123,20 +152,106 @@ impl Renderer {
         (left_margin, right_margin, top_margin, bottom_margin)
     }
 
+    /// Run a drawing routine against the on-screen softbuffer surface.
+    /// Offscreen renderers have no surface, so this is a no-op for them.
+    fn draw_to_surface<F>(&mut self, f: F) -> Result<(), softbuffer::SoftBufferError>
+    where
+        F: FnOnce(&mut Self, &mut [u32], u32, u32),
+    {
+        let Some(mut surface) = self.surface.take() else {
+            return Ok(());
+        };
+        let result = match surface.buffer_mut() {
+            Ok(mut buffer) => {
+                let width = buffer.width().get();
+                let height = buffer.height().get();
+                f(self, &mut buffer, width, height);
+                buffer.present()
+            }
+            Err(e) => Err(e),
+        };
+        self.surface = Some(surface);
+        result
+    }
+
+    /// Run a drawing routine into an in-memory pixel buffer and return RGBA image data.
+    /// No window, display server or softbuffer surface is involved.
+    fn render_to_image<F>(&mut self, width: u32, height: u32, f: F) -> Image
+    where
+        F: FnOnce(&mut Self, &mut [u32], u32, u32),
+    {
+        let mut pixels = vec![0u32; (width as usize) * (height as usize)];
+        f(self, &mut pixels, width, height);
+        pixels_to_image(&pixels, width, height)
+    }
+
+    /// Render a chart description (line/bar/pie/heatmap) into an RGBA image.
+    /// This is the headless counterpart of the GUI `draw_*_chart` methods and
+    /// shares exactly the same drawing code.
+    pub fn render_chart_to_image(&mut self, chart: &ChartData, width: u32, height: u32) -> Image {
+        self.render_to_image(width, height, |renderer, buffer, w, h| {
+            match chart.chart_type {
+                ChartType::Line => renderer.render_line_chart(
+                    buffer,
+                    w,
+                    h,
+                    &chart.lines,
+                    chart.xlabel.as_deref(),
+                    chart.ylabel.as_deref(),
+                    None,
+                    None,
+                    None,
+                ),
+                ChartType::Bar => renderer.render_bar_chart(
+                    buffer,
+                    w,
+                    h,
+                    &chart.bars,
+                    chart.xlabel.as_deref(),
+                    chart.ylabel.as_deref(),
+                ),
+                ChartType::Pie => {
+                    renderer.render_pie_chart(buffer, w, h, &chart.pies, chart.pie_rotation)
+                }
+                ChartType::Heatmap => renderer.render_heatmap_chart(buffer, w, h, &chart.heatmaps),
+            }
+        })
+    }
+
+    /// Render figure (subplots grid) data into an RGBA image.
+    pub fn render_figure_data_to_image(
+        &mut self,
+        figure_data: FigureData,
+        rows: usize,
+        cols: usize,
+        titles: &[String],
+        width: u32,
+        height: u32,
+    ) -> Image {
+        self.render_to_image(width, height, |renderer, buffer, w, h| {
+            renderer.render_figure_from_data(buffer, w, h, figure_data, rows, cols, titles);
+        })
+    }
+
     pub fn draw_image(
         &mut self,
         image: &Image,
         _window: &Window,
     ) -> Result<(), softbuffer::SoftBufferError> {
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_image(buffer, width, height, image);
+        })
+    }
+
+    fn render_image(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        image: &Image,
+    ) {
         let image_width = image.width;
         let image_height = image.height;
-
-        // Get buffer - it will be resized automatically based on window size
-        let mut buffer = self.surface.buffer_mut()?;
-
-        // Get actual buffer dimensions
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
 
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         // BGRA format: 0xAABBGGRR
@@ -229,9 +344,6 @@ impl Renderer {
                 }
             }
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Draw image with zoom and pan transformations
@@ -241,15 +353,21 @@ impl Renderer {
         _window: &Window,
         view_state: &ImageViewState,
     ) -> Result<(), softbuffer::SoftBufferError> {
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_image_with_transform(buffer, width, height, image, view_state);
+        })
+    }
+
+    fn render_image_with_transform(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        image: &Image,
+        view_state: &ImageViewState,
+    ) {
         let image_width = image.width;
         let image_height = image.height;
-
-        // Get buffer - it will be resized automatically based on window size
-        let mut buffer = self.surface.buffer_mut()?;
-
-        // Get actual buffer dimensions
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
 
         // Calculate adaptive base scale to fit image in window while maintaining aspect ratio
         // Leave small margins (2% on each side) for better appearance
@@ -357,9 +475,6 @@ impl Renderer {
                 }
             }
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Draw multiple images in a grid layout
@@ -377,11 +492,20 @@ impl Renderer {
         if images.is_empty() {
             return Ok(());
         }
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_image_grid(buffer, width, height, images, rows, cols);
+        })
+    }
 
-        let mut buffer = self.surface.buffer_mut()?;
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
-
+    fn render_image_grid(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        images: &[std::sync::Arc<std::sync::Mutex<Image>>],
+        rows: usize,
+        cols: usize,
+    ) {
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         let bg_color = 0xFF1E1E1E;
         for pixel in buffer.iter_mut() {
@@ -464,9 +588,6 @@ impl Renderer {
                 }
             }
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Draw figure with axes (grid of images with titles)
@@ -481,10 +602,21 @@ impl Renderer {
         cols: usize,
         titles: &[String],
     ) -> Result<(), softbuffer::SoftBufferError> {
-        let mut buffer = self.surface.buffer_mut()?;
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_figure(buffer, width, height, figure, rows, cols, titles);
+        })
+    }
 
+    fn render_figure(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        figure: &Rc<RefCell<Figure>>,
+        rows: usize,
+        cols: usize,
+        titles: &[String],
+    ) {
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         let bg_color = 0xFF1E1E1E;
         for pixel in buffer.iter_mut() {
@@ -567,7 +699,7 @@ impl Renderer {
                     Self::draw_text_improved(
                         &mut self.atlas,
                         font_ref,
-                        &mut buffer,
+                        buffer,
                         text_x,
                         text_y,
                         title,
@@ -652,9 +784,6 @@ impl Renderer {
                 idx += 1;
             }
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Draw figure with axes from FigureData (grid of images with titles)
@@ -669,10 +798,29 @@ impl Renderer {
         cols: usize,
         titles: &[String],
     ) -> Result<(), softbuffer::SoftBufferError> {
-        let mut buffer = self.surface.buffer_mut()?;
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_figure_from_data(
+                buffer,
+                width,
+                height,
+                figure_data,
+                rows,
+                cols,
+                titles,
+            );
+        })
+    }
 
+    fn render_figure_from_data(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        figure_data: FigureData,
+        rows: usize,
+        cols: usize,
+        titles: &[String],
+    ) {
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         let bg_color = 0xFF1E1E1E;
         for pixel in buffer.iter_mut() {
@@ -754,7 +902,7 @@ impl Renderer {
                     Self::draw_text_improved(
                         &mut self.atlas,
                         font_ref,
-                        &mut buffer,
+                        buffer,
                         text_x,
                         text_y,
                         title,
@@ -839,9 +987,6 @@ impl Renderer {
                 idx += 1;
             }
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Find the nearest point to cursor position
@@ -1106,23 +1251,46 @@ impl Renderer {
         hovered_point_index: Option<(usize, usize)>, // (line_index, point_index)
         selected_point_index: Option<(usize, usize)>, // (line_index, point_index)
     ) -> Result<(), softbuffer::SoftBufferError> {
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_line_chart(
+                buffer,
+                width,
+                height,
+                lines,
+                xlabel,
+                ylabel,
+                cursor_pos,
+                hovered_point_index,
+                selected_point_index,
+            );
+        })
+    }
+
+    fn render_line_chart(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        lines: &[(Vec<f64>, Vec<f64>, bool, usize, usize, u32)],
+        xlabel: Option<&str>,
+        ylabel: Option<&str>,
+        cursor_pos: Option<(f32, f32)>,
+        hovered_point_index: Option<(usize, usize)>, // (line_index, point_index)
+        selected_point_index: Option<(usize, usize)>, // (line_index, point_index)
+    ) {
         if lines.is_empty() {
-            return Ok(());
+            return;
         }
 
         // Validate all lines have matching x and y lengths
         for (x_data, y_data, _, _, _, _) in lines {
             if x_data.is_empty() || y_data.is_empty() || x_data.len() != y_data.len() {
-                return Ok(());
+                return;
             }
         }
 
         // Save scale_factor before mutable borrow
         let scale_factor = self.scale_factor;
-
-        let mut buffer = self.surface.buffer_mut()?;
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
 
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         let bg_color = 0xFF1E1E1E;
@@ -1261,7 +1429,7 @@ impl Renderer {
                 let y2 = to_screen_y(y_data[i + 1]);
 
                 Self::draw_line_segment(
-                    &mut buffer,
+                    buffer,
                     x1,
                     y1,
                     x2,
@@ -1384,7 +1552,7 @@ impl Renderer {
                 Self::draw_text_improved(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     text_x,
                     text_y,
                     &label,
@@ -1412,7 +1580,7 @@ impl Renderer {
                 Self::draw_text_improved(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     text_x,
                     text_y,
                     &label,
@@ -1437,7 +1605,7 @@ impl Renderer {
                 Self::draw_text_improved(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     text_x,
                     text_y,
                     xlabel_text,
@@ -1465,7 +1633,7 @@ impl Renderer {
                     Self::draw_text_improved(
                         &mut self.atlas,
                         self.font.as_ref(),
-                        &mut buffer,
+                        buffer,
                         text_x,
                         current_y,
                         &char_str,
@@ -1568,7 +1736,7 @@ impl Renderer {
                 Self::draw_text_improved(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     tooltip_x,
                     tooltip_y,
                     &tooltip_text,
@@ -1579,9 +1747,6 @@ impl Renderer {
                 );
             }
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Draw bar chart with axes, grid, and labels
@@ -1596,23 +1761,33 @@ impl Renderer {
         ylabel: Option<&str>,
         _window: &Window,
     ) -> Result<(), softbuffer::SoftBufferError> {
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_bar_chart(buffer, width, height, bars, xlabel, ylabel);
+        })
+    }
+
+    fn render_bar_chart(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        bars: &[(Vec<String>, Vec<f64>, u32)],
+        xlabel: Option<&str>,
+        ylabel: Option<&str>,
+    ) {
         if bars.is_empty() {
-            return Ok(());
+            return;
         }
 
         // Validate all bars have matching x_labels and y_data lengths
         for (x_labels, y_data, _) in bars {
             if x_labels.is_empty() || y_data.is_empty() || x_labels.len() != y_data.len() {
-                return Ok(());
+                return;
             }
         }
 
         // Save scale_factor before mutable borrow
         let scale_factor = self.scale_factor;
-
-        let mut buffer = self.surface.buffer_mut()?;
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
 
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         let bg_color = 0xFF1E1E1E;
@@ -1803,7 +1978,7 @@ impl Renderer {
                     Self::draw_text_improved(
                         &mut self.atlas,
                         self.font.as_ref(),
-                        &mut buffer,
+                        buffer,
                         text_x,
                         text_y,
                         &value_label,
@@ -1833,7 +2008,7 @@ impl Renderer {
                 Self::draw_text_improved(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     text_x,
                     text_y,
                     &label,
@@ -1879,7 +2054,7 @@ impl Renderer {
                 Self::draw_text_improved(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     text_x,
                     text_y,
                     &display_label,
@@ -1904,7 +2079,7 @@ impl Renderer {
                 Self::draw_text_improved(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     text_x,
                     text_y,
                     xlabel_text,
@@ -1931,7 +2106,7 @@ impl Renderer {
                     Self::draw_text_improved(
                         &mut self.atlas,
                         self.font.as_ref(),
-                        &mut buffer,
+                        buffer,
                         text_x,
                         current_y,
                         &char_str,
@@ -1944,9 +2119,6 @@ impl Renderer {
                 current_y += char_height;
             }
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Convert HSL to RGB
@@ -2085,23 +2257,32 @@ impl Renderer {
         _window: &Window,
         rotation: f64,
     ) -> Result<(), softbuffer::SoftBufferError> {
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_pie_chart(buffer, width, height, pies, rotation);
+        })
+    }
+
+    fn render_pie_chart(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        pies: &[(Vec<String>, Vec<f64>, u32)],
+        rotation: f64,
+    ) {
         if pies.is_empty() {
-            return Ok(());
+            return;
         }
 
         // Validate all pies have matching x_labels and y_data lengths
         for (x_labels, y_data, _) in pies {
             if x_labels.is_empty() || y_data.is_empty() || x_labels.len() != y_data.len() {
-                return Ok(());
+                return;
             }
         }
 
         // Save scale_factor before mutable borrow
         let scale_factor = self.scale_factor;
-
-        let mut buffer = self.surface.buffer_mut()?;
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
 
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         let bg_color = 0xFF1E1E1E;
@@ -2115,7 +2296,7 @@ impl Renderer {
         // Calculate total sum for normalization
         let total: f64 = y_data.iter().sum();
         if total == 0.0 {
-            return Ok(());
+            return;
         }
 
         // Calculate plot area with adaptive margins (pie charts need less margin)
@@ -2231,7 +2412,7 @@ impl Renderer {
             let start_y =
                 center_y_usize as i32 + (radius_usize as f64 * current_angle.sin()) as i32;
             Self::draw_line_segment(
-                &mut buffer,
+                buffer,
                 center_x_usize,
                 center_y_usize,
                 start_x.max(0) as usize,
@@ -2246,7 +2427,7 @@ impl Renderer {
             let end_x = center_x_usize as i32 + (radius_usize as f64 * end_angle.cos()) as i32;
             let end_y = center_y_usize as i32 + (radius_usize as f64 * end_angle.sin()) as i32;
             Self::draw_line_segment(
-                &mut buffer,
+                buffer,
                 center_x_usize,
                 center_y_usize,
                 end_x.max(0) as usize,
@@ -2340,7 +2521,7 @@ impl Renderer {
                                 Self::draw_text_improved_with_color(
                                     &mut self.atlas,
                                     self.font.as_ref(),
-                                    &mut buffer,
+                                    buffer,
                                     outline_x,
                                     outline_y,
                                     &label_text,
@@ -2359,7 +2540,7 @@ impl Renderer {
                 Self::draw_text_improved_with_color(
                     &mut self.atlas,
                     self.font.as_ref(),
-                    &mut buffer,
+                    buffer,
                     text_x,
                     text_y,
                     &label_text,
@@ -2373,9 +2554,6 @@ impl Renderer {
 
             current_angle = end_angle;
         }
-
-        buffer.present()?;
-        Ok(())
     }
 
     /// Load font - try monospace fonts first for uniform character width, then proportional fonts as fallback
@@ -3533,8 +3711,20 @@ impl Renderer {
         _ylabel: Option<&str>,
         _window: &Window,
     ) -> Result<(), softbuffer::SoftBufferError> {
+        self.draw_to_surface(|renderer, buffer, width, height| {
+            renderer.render_heatmap_chart(buffer, width, height, heatmaps);
+        })
+    }
+
+    fn render_heatmap_chart(
+        &mut self,
+        buffer: &mut [u32],
+        buffer_width: u32,
+        buffer_height: u32,
+        heatmaps: &[(Vec<Vec<f64>>, Option<f64>, Option<f64>, String)],
+    ) {
         if heatmaps.is_empty() {
-            return Ok(());
+            return;
         }
 
         // Use first heatmap data for rendering
@@ -3542,7 +3732,7 @@ impl Renderer {
 
         // Validate data
         if data.is_empty() || data[0].is_empty() {
-            return Ok(());
+            return;
         }
 
         let rows = data.len();
@@ -3551,16 +3741,12 @@ impl Renderer {
         // Validate all rows have the same length
         for row in data.iter() {
             if row.len() != cols {
-                return Ok(());
+                return;
             }
         }
 
         // Save scale_factor before mutable borrow
         let scale_factor = self.scale_factor;
-
-        let mut buffer = self.surface.buffer_mut()?;
-        let buffer_width = buffer.width().get();
-        let buffer_height = buffer.height().get();
 
         // Dark gray background (like matplotlib: rgb(30, 30, 30))
         let bg_color = 0xFF1E1E1E;
@@ -3787,7 +3973,7 @@ impl Renderer {
             Self::draw_text_improved_with_color(
                 &mut self.atlas,
                 self.font.as_ref(),
-                &mut buffer,
+                buffer,
                 min_text_x,
                 min_text_y,
                 &min_label,
@@ -3818,7 +4004,7 @@ impl Renderer {
             Self::draw_text_improved_with_color(
                 &mut self.atlas,
                 self.font.as_ref(),
-                &mut buffer,
+                buffer,
                 max_text_x,
                 max_text_y,
                 &max_label,
@@ -3846,7 +4032,7 @@ impl Renderer {
             Self::draw_text_improved_with_color(
                 &mut self.atlas,
                 self.font.as_ref(),
-                &mut buffer,
+                buffer,
                 mid_text_x,
                 mid_text_y,
                 &mid_label,
@@ -3860,8 +4046,17 @@ impl Renderer {
 
         // Note: xlabel and ylabel rendering would require font rendering
         // For now, we'll skip it as it's optional
-
-        buffer.present()?;
-        Ok(())
     }
+}
+
+/// Convert a softbuffer-style pixel buffer (`0x00RRGGBB`) into an RGBA `Image`.
+fn pixels_to_image(pixels: &[u32], width: u32, height: u32) -> Image {
+    let mut data = Vec::with_capacity(pixels.len() * 4);
+    for &pixel in pixels {
+        data.push(((pixel >> 16) & 0xFF) as u8); // R
+        data.push(((pixel >> 8) & 0xFF) as u8); // G
+        data.push((pixel & 0xFF) as u8); // B
+        data.push(0xFF); // A
+    }
+    Image::new(data, width, height)
 }

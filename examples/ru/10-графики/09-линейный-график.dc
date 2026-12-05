@@ -9,7 +9,10 @@ plot.xlabel("Время")
 plot.ylabel("Значение")
 
 plot.line(x, y, true, color="blue")
-plot.line(x, y1, true, color="green") # blue, green, red, black, white 
+plot.line(x, y1, true, color="green") # blue, green, red, black, white
 plot.line(x, y2, true, color="#a434eb")
-plot.show(title="Мой график")
 
+# Сохраняем график в PNG — работает и в GUI, и в headless-режиме.
+# plot.show(title="Мой график") открыл бы окно (нужен графический сервер).
+plot.save("my_plot.png")
+print("Сохранено: my_plot.png")

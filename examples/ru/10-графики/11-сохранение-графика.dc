@@ -1,0 +1,28 @@
+# Сохранение графиков в PNG без графического окна
+# Работает и в headless-режиме: DISPLAY/WAYLAND_DISPLAY не нужны.
+
+import plot
+
+# --- Линейный график ---
+x = [1, 2, 3, 4, 5]
+y = [2, 4, 1, 6, 3]
+
+plot.xlabel("Время")
+plot.ylabel("Значение")
+plot.line(x, y, true, color="blue")
+
+# plot.show() открыл бы окно и заблокировал скрипт.
+# plot.save() просто записывает PNG и не создаёт окно:
+plot.save("line_chart.png")
+print("Сохранено: line_chart.png")
+
+# --- Фигура с subplots ---
+# В этом примере показаны только заголовки осей и компоновка фигуры;
+# содержимое осей добавляется через axis.imshow(...), как в 06-subplots.dc.
+fig = plot.subplots(1, 2, (8, 4))
+fig.axes[0][0].set_title("Слева")
+fig.axes[0][1].set_title("Справа")
+
+plot.tight_layout(fig)
+plot.save(fig, "subplots.png")
+print("Сохранено: subplots.png")

@@ -4,6 +4,7 @@ use crate::common::value::Value;
 use crate::plot::command::{
     AxisData, ChartData as CommandChartData, ChartType as CommandChartType, FigureData,
 };
+use crate::plot::renderer::Renderer;
 use crate::plot::{system, Figure, GuiCommand, Image, PlotContext, PlotWindowHandle, Window};
 use crate::vm::native_loader::call_abi_native;
 use crate::vm::vm::current_vm_ptr;
@@ -19,6 +20,25 @@ use winit::window::{Icon, WindowId};
 // Helper function to get PlotSystem (panics if not initialized)
 fn get_plot_system() -> system::PlotSystem {
     system::get_plot_system()
+}
+
+/// True when GUI plot operations (windows, `plot.show`, `plot.wait`) are possible.
+/// Requires both GUI execution mode and an initialized event loop proxy.
+fn gui_available() -> bool {
+    crate::plot::ExecutionMode::is_gui() && system::try_get_plot_system().is_some()
+}
+
+/// Report a recoverable DataCode runtime error and return `Value::Null`.
+fn plot_error(message: impl Into<String>) -> Value {
+    crate::websocket::set_native_error(message.into());
+    Value::Null
+}
+
+fn gui_unavailable_error(function: &str) -> Value {
+    plot_error(format!(
+        "{} is unavailable in headless mode. Use plot.save(\"my_plot.png\") to export the graph.",
+        function
+    ))
 }
 
 // Helper functions: delegate to PlotContext (set by VM at run()). Panic if context not set.
@@ -199,6 +219,10 @@ pub fn native_plot_window(args: &[Value]) -> Value {
         _ => "Window".to_string(),
     };
 
+    if !gui_available() {
+        return gui_unavailable_error("plot.window()");
+    }
+
     // Get PlotSystem (EventLoop is created in main.rs)
     let plot_system = get_plot_system();
     let proxy = plot_system.proxy();
@@ -246,6 +270,10 @@ pub fn native_window_draw(args: &[Value]) -> Value {
         return Value::Null;
     }
 
+    if !gui_available() {
+        return gui_unavailable_error("plot.draw()");
+    }
+
     let window_handle = match &args[0] {
         Value::Window(handle) => *handle,
         _ => return Value::Null,
@@ -289,6 +317,10 @@ pub fn native_window_draw(args: &[Value]) -> Value {
 /// **Blocks the runtime thread** until the window is closed (Condvar::wait). While waiting,
 /// the VM does not execute other code. See docs/gil_bottlenecks.md.
 pub fn native_plot_wait(args: &[Value]) -> Value {
+    if !gui_available() {
+        return gui_unavailable_error("plot.wait()");
+    }
+
     if args.len() != 1 {
         return Value::Null;
     }
@@ -327,6 +359,10 @@ pub fn native_plot_wait(args: &[Value]) -> Value {
 /// plot.show(figure) -> Null
 /// plot.show(title="...") -> Null (for line charts)
 pub fn native_plot_show(args: &[Value]) -> Value {
+    if !gui_available() {
+        return gui_unavailable_error("plot.show()");
+    }
+
     // Check if first argument is a Figure
     if !args.is_empty() {
         if let Value::Figure(_) = &args[0] {
@@ -817,6 +853,10 @@ pub fn native_plot_show(args: &[Value]) -> Value {
 /// plot.show_grid(images, rows, cols) -> Null
 /// plot.show_grid(images) -> Null (auto-calculate grid)
 pub fn native_plot_show_grid(args: &[Value]) -> Value {
+    if !gui_available() {
+        return gui_unavailable_error("plot.show_grid()");
+    }
+
     if args.is_empty() || args.len() > 3 {
         return Value::Null;
     }
@@ -944,6 +984,25 @@ pub fn native_plot_show_grid(args: &[Value]) -> Value {
     Value::Null
 }
 
+/// Extract `(width, height)` from a tuple/array value such as `(10, 10)`.
+fn figsize_from_value(value: &Value) -> Option<(f64, f64)> {
+    let (first, second) = match value {
+        Value::Array(arr) => {
+            let arr = arr.borrow();
+            (arr.first().cloned(), arr.get(1).cloned())
+        }
+        Value::Tuple(tuple) => {
+            let tuple = tuple.borrow();
+            (tuple.first().cloned(), tuple.get(1).cloned())
+        }
+        _ => return None,
+    };
+    match (first, second) {
+        (Some(Value::Number(width)), Some(Value::Number(height))) => Some((width, height)),
+        _ => None,
+    }
+}
+
 /// Create a figure with subplots
 /// plot.subplots(rows, cols) -> figure
 /// plot.subplots(rows, cols, figsize=(width, height)) -> figure
@@ -962,50 +1021,17 @@ pub fn native_plot_subplots(args: &[Value]) -> Value {
         _ => return Value::Null,
     };
 
-    // Parse figsize if provided (as named argument or tuple)
+    // Parse figsize if provided (as named argument or positional tuple/array).
+    // `(w, h)` literals are `Value::Tuple`, lists are `Value::Array`.
     let figsize = if args.len() == 3 {
-        match &args[2] {
-            Value::Object(map_rc) => {
-                let map = map_rc.borrow();
-                // Named arguments: figsize=(10, 10) becomes an object
-                if let Some(Value::Array(arr)) = map.str_key_get("figsize") {
-                    let arr_ref = arr.borrow();
-                    if arr_ref.len() >= 2 {
-                        let width = match &arr_ref[0] {
-                            Value::Number(n) => *n,
-                            _ => 10.0,
-                        };
-                        let height = match &arr_ref[1] {
-                            Value::Number(n) => *n,
-                            _ => 10.0,
-                        };
-                        (width, height)
-                    } else {
-                        (10.0, 10.0)
-                    }
-                } else {
-                    (10.0, 10.0)
-                }
-            }
-            Value::Array(arr) => {
-                // Tuple: (10, 10)
-                let arr_ref = arr.borrow();
-                if arr_ref.len() >= 2 {
-                    let width = match &arr_ref[0] {
-                        Value::Number(n) => *n,
-                        _ => 10.0,
-                    };
-                    let height = match &arr_ref[1] {
-                        Value::Number(n) => *n,
-                        _ => 10.0,
-                    };
-                    (width, height)
-                } else {
-                    (10.0, 10.0)
-                }
-            }
-            _ => (10.0, 10.0),
-        }
+        let value = match &args[2] {
+            Value::Object(map_rc) => map_rc.borrow().str_key_get("figsize").cloned(),
+            other => Some(other.clone()),
+        };
+        value
+            .as_ref()
+            .and_then(figsize_from_value)
+            .unwrap_or((10.0, 10.0))
     } else {
         (10.0, 10.0)
     };
@@ -1083,10 +1109,7 @@ fn value_array_to_f32(v: &Value) -> Option<Vec<f32>> {
             let r = arr.borrow();
             let mut out = Vec::with_capacity(r.len());
             for x in r.iter() {
-                match x.as_ieee_f64() {
-                    Some(n) => out.push(n as f32),
-                    None => return None,
-                }
+                out.push(x.as_ieee_f64()? as f32);
             }
             Some(out)
         }
@@ -1288,6 +1311,10 @@ pub fn native_plot_tight_layout(args: &[Value]) -> Value {
 /// plot.show(figure) -> Null
 /// plot.show(figure, title) -> Null
 pub fn native_plot_show_figure(args: &[Value]) -> Value {
+    if !gui_available() {
+        return gui_unavailable_error("plot.show()");
+    }
+
     if args.len() < 1 || args.len() > 2 {
         return Value::Null;
     }
@@ -1995,4 +2022,211 @@ pub fn native_plot_heatmap(args: &[Value]) -> Value {
     });
 
     Value::Null
+}
+
+// ---------------------------------------------------------------------------
+// Headless PNG export: plot.save(path)
+// ---------------------------------------------------------------------------
+
+/// Collect the current plot state into a `ChartData` snapshot.
+/// Priority mirrors `plot.show`: pie -> bar -> heatmap -> line.
+fn pending_chart_data() -> Option<CommandChartData> {
+    PlotContext::with_current(|ctx| {
+        let ps = &ctx.plot_state;
+        if !ps.pie_data.is_empty() {
+            Some(CommandChartData {
+                chart_type: CommandChartType::Pie,
+                lines: Vec::new(),
+                bars: Vec::new(),
+                pies: ps.pie_data.clone(),
+                heatmaps: Vec::new(),
+                xlabel: ps.xlabel.clone(),
+                ylabel: ps.ylabel.clone(),
+                pie_rotation: -std::f64::consts::PI / 2.0,
+            })
+        } else if !ps.bar_data.is_empty() {
+            Some(CommandChartData {
+                chart_type: CommandChartType::Bar,
+                lines: Vec::new(),
+                bars: ps.bar_data.clone(),
+                pies: Vec::new(),
+                heatmaps: Vec::new(),
+                xlabel: ps.xlabel.clone(),
+                ylabel: ps.ylabel.clone(),
+                pie_rotation: 0.0,
+            })
+        } else if !ps.heatmap_data.is_empty() {
+            Some(CommandChartData {
+                chart_type: CommandChartType::Heatmap,
+                lines: Vec::new(),
+                bars: Vec::new(),
+                pies: Vec::new(),
+                heatmaps: ps.heatmap_data.clone(),
+                xlabel: ps.xlabel.clone(),
+                ylabel: ps.ylabel.clone(),
+                pie_rotation: 0.0,
+            })
+        } else if !ps.line_data.is_empty() {
+            Some(CommandChartData {
+                chart_type: CommandChartType::Line,
+                lines: ps.line_data.clone(),
+                bars: Vec::new(),
+                pies: Vec::new(),
+                heatmaps: Vec::new(),
+                xlabel: ps.xlabel.clone(),
+                ylabel: ps.ylabel.clone(),
+                pie_rotation: 0.0,
+            })
+        } else {
+            None
+        }
+    })
+}
+
+/// Extract Send + Sync figure data and grid metadata from a `Figure`.
+fn extract_figure_data(figure: &Rc<RefCell<Figure>>) -> (FigureData, usize, usize, Vec<String>) {
+    let figure_ref = figure.borrow();
+    let rows = figure_ref.axes.len();
+    let cols = if rows > 0 {
+        figure_ref.axes[0].len()
+    } else {
+        0
+    };
+
+    let mut axes_data = Vec::new();
+    let mut titles = Vec::new();
+    for row in &figure_ref.axes {
+        let mut row_data = Vec::new();
+        for axis_rc in row {
+            let axis_ref = axis_rc.borrow();
+            row_data.push(AxisData {
+                image: axis_ref.image.as_ref().map(|img_rc| {
+                    let img = img_rc.borrow();
+                    Arc::new(Mutex::new(Image {
+                        width: img.width,
+                        height: img.height,
+                        data: img.data.clone(),
+                    }))
+                }),
+                title: axis_ref.title.clone(),
+                axis_visible: axis_ref.axis_visible,
+                cmap: axis_ref.cmap.clone(),
+            });
+            titles.push(axis_ref.title.clone().unwrap_or_default());
+        }
+        axes_data.push(row_data);
+    }
+
+    (
+        FigureData {
+            axes: axes_data,
+            tight_layout: figure_ref.tight_layout,
+        },
+        rows,
+        cols,
+        titles,
+    )
+}
+
+fn render_pending_plot_image() -> Result<Image, String> {
+    let chart = pending_chart_data()
+        .ok_or_else(|| "Cannot save plot: no plot data available.".to_string())?;
+    // Same default dimensions as `plot.show` for line/bar/pie/heatmap charts.
+    let mut renderer = Renderer::new_offscreen(1.0);
+    Ok(renderer.render_chart_to_image(&chart, 800, 600))
+}
+
+fn render_figure_image(figure: &Rc<RefCell<Figure>>) -> Image {
+    // Same pixel scale as `plot.show(figure)` (1 figure unit = 100 px).
+    let (width, height) = {
+        let figure_ref = figure.borrow();
+        (
+            (figure_ref.figsize.0 * 100.0).max(1.0) as u32,
+            (figure_ref.figsize.1 * 100.0).max(1.0) as u32,
+        )
+    };
+    let (figure_data, rows, cols, titles) = extract_figure_data(figure);
+    let mut renderer = Renderer::new_offscreen(1.0);
+    renderer.render_figure_data_to_image(figure_data, rows, cols, &titles, width, height)
+}
+
+fn write_png(image: &Image, path: &str) -> Result<(), String> {
+    image::save_buffer_with_format(
+        Path::new(path),
+        &image.data,
+        image.width,
+        image.height,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Save a plot or figure to a PNG file without creating a window.
+///
+/// Supported call forms:
+///   plot.save("my_plot.png")          # current line/bar/pie/heatmap data
+///   plot.save("fig.png", figure)      # figure from plot.subplots(...)
+///   plot.save(figure, "fig.png")
+///   plot.save(path="my_plot.png")
+pub fn native_plot_save(args: &[Value]) -> Value {
+    let mut path: Option<String> = None;
+    let mut figure: Option<Rc<RefCell<Figure>>> = None;
+
+    for arg in args {
+        match arg {
+            Value::String(s) => {
+                if path.is_none() {
+                    path = Some(s.clone());
+                }
+            }
+            Value::Path(p) => {
+                if path.is_none() {
+                    path = Some(p.to_string_lossy().to_string());
+                }
+            }
+            Value::Figure(f) => {
+                if figure.is_none() {
+                    figure = Some(f.clone());
+                }
+            }
+            Value::Object(map_rc) => {
+                let map = map_rc.borrow();
+                if path.is_none() {
+                    for key in ["path", "filename", "file"] {
+                        if let Some(Value::String(s)) = map.str_key_get(key) {
+                            path = Some(s.clone());
+                            break;
+                        }
+                    }
+                }
+                if figure.is_none() {
+                    if let Some(Value::Figure(f)) = map.str_key_get("figure") {
+                        figure = Some(f.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let Some(path) = path else {
+        return plot_error("plot.save() expects a file path, e.g. plot.save(\"my_plot.png\").");
+    };
+
+    let image = match figure {
+        Some(figure) => render_figure_image(&figure),
+        None => match render_pending_plot_image() {
+            Ok(image) => image,
+            Err(message) => return plot_error(message),
+        },
+    };
+
+    match write_png(&image, &path) {
+        Ok(()) => Value::String(path),
+        Err(e) => plot_error(format!(
+            "Cannot save plot: failed to write file '{}': {}",
+            path, e
+        )),
+    }
 }

@@ -1,0 +1,28 @@
+# Saving charts to PNG without a graphical window
+# Works in headless mode: DISPLAY/WAYLAND_DISPLAY are not required.
+
+import plot
+
+# --- Line chart ---
+x = [1, 2, 3, 4, 5]
+y = [2, 4, 1, 6, 3]
+
+plot.xlabel("Time")
+plot.ylabel("Value")
+plot.line(x, y, true, color="blue")
+
+# plot.show() would open a window and block the script.
+# plot.save() just writes a PNG and does not create a window:
+plot.save("line_chart.png")
+print("Saved: line_chart.png")
+
+# --- Figure with subplots ---
+# This example shows only axis titles and figure layout;
+# axis content is added via axis.imshow(...), as in 06-subplots.dc.
+fig = plot.subplots(1, 2, (8, 4))
+fig.axes[0][0].set_title("Left")
+fig.axes[0][1].set_title("Right")
+
+plot.tight_layout(fig)
+plot.save(fig, "subplots.png")
+print("Saved: subplots.png")

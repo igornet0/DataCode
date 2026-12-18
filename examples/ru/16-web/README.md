@@ -17,13 +17,13 @@ datacode examples/ru/16-web/05-browser-navigation.dc
 | Файл | Что показывает |
 |------|----------------|
 | [`01-http.dc`](01-http.dc) | `net.http` GET + JSON, без браузера |
-| [`02-data-html.dc`](02-data-html.dc) | HTML-таблицы/записи через `net.data`, без браузера |
-| [`03-browser.dc`](03-browser.dc) | Первый `browser.open` + `text` / `html` / `screenshot` |
-| [`04-browser-stealth.dc`](04-browser-stealth.dc) | Именованные опции и объект опций |
-| [`05-browser-navigation.dc`](05-browser-navigation.dc) | `goto`, `wait_for`, `wait_for_navigation`, `close` |
-| [`06-browser-forms.dc`](06-browser-forms.dc) | `type`, `fill`, `clear`, `select`, `click`, cookie |
-| [`07-browser-extract.dc`](07-browser-extract.dc) | `find`, `find_all`, `WebElement`, `data.extract` |
-| [`08-browser-screenshots.dc`](08-browser-screenshots.dc) | `screenshot`, постоянный `profile`, `viewport` |
+| [`02-data-html.dc`](dataweb/01-data-html.dc) | HTML-таблицы/записи через `net.data`, без браузера |
+| [`03-browser.dc`](dataweb/02-browser.dc) | Первый `browser.open` + `text` / `html` / `screenshot` |
+| [`04-browser-stealth.dc`](03-browser-stealth.dc) | Именованные опции и объект опций |
+| [`05-browser-navigation.dc`](04-browser-navigation.dc) | `goto`, `wait_for`, `wait_for_navigation`, `close` |
+| [`06-browser-forms.dc`](05-browser-forms.dc) | `type`, `fill`, `clear`, `select`, `click`, cookie |
+| [`07-browser-extract.dc`](06-browser-extract.dc) | `find`, `find_all`, `WebElement`, `data.extract` |
+| [`08-browser-screenshots.dc`](07-browser-screenshots.dc) | `screenshot`, постоянный `profile`, `viewport` |
 
 ## Замечания
 

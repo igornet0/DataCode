@@ -17,6 +17,11 @@ impl RangeSpec {
     pub fn len(&self) -> usize {
         range_len(self.start, self.end, self.step)
     }
+
+    /// Whether the range yields no elements (for example `range(0)` or `range(5, 5)`).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// Parse `range` arguments from evaluated [`Value`]s (1, 2, or 3 args).

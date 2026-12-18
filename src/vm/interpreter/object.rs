@@ -28,10 +28,13 @@ pub(crate) fn plugin_opaque_len_via_plugin_call(opaque: &Value) -> Option<Value>
     if !matches!(opaque, Value::PluginOpaque { .. }) {
         return None;
     }
+    let Value::PluginOpaque { tag, .. } = opaque else {
+        return None;
+    };
     let vm_ptr = current_vm_ptr()?;
     unsafe {
         let vm = &*vm_ptr;
-        let native_idx = vm.plugin_call_native?;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
         let builtin_count = vm.builtin_natives_count();
         let abi = vm.get_abi_natives();
         if native_idx < builtin_count || native_idx >= builtin_count + abi.len() {
@@ -49,8 +52,40 @@ pub(crate) fn plugin_opaque_len_via_plugin_call(opaque: &Value) -> Option<Value>
     }
 }
 
-/// Materializes an indexable plugin opaque (e.g. an ML dataset) for `for ... in`:
-/// `native_plugin_call(opaque, "len")`, then `native_plugin_call(opaque, i)` for each index.
+/// Optional plugin convention: `native_plugin_call(opaque, "__html__")` returns
+/// the opaque rendered as HTML.
+///
+/// `net.data.table(page)` uses it so a browser page/element can be a table
+/// source without DataCode knowing which plugin owns the opaque tag.
+pub(crate) fn plugin_opaque_html_via_plugin_call(opaque: &Value) -> Option<String> {
+    let Value::PluginOpaque { tag, .. } = opaque else {
+        return None;
+    };
+    let vm_ptr = current_vm_ptr()?;
+    unsafe {
+        let vm = &*vm_ptr;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
+        let builtin_count = vm.builtin_natives_count();
+        let abi = vm.get_abi_natives();
+        if native_idx < builtin_count || native_idx >= builtin_count + abi.len() {
+            return None;
+        }
+        let v = call_abi_native(
+            abi[native_idx - builtin_count],
+            &[opaque.clone(), Value::String("__html__".to_string())],
+            Some((vm.value_store(), vm.heavy_store())),
+        );
+        if crate::vm::native_loader::take_last_abi_error().is_some() {
+            return None;
+        }
+        match v {
+            Value::String(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+/// Materializes an indexable plugin opaque (e.g. an ML dataset) for `for ... in`:/// `native_plugin_call(opaque, "len")`, then `native_plugin_call(opaque, i)` for each index.
 /// `None` when the plugin does not report a length for this opaque.
 pub(crate) fn plugin_opaque_items_via_plugin_call(
     opaque: &Value,
@@ -61,13 +96,17 @@ pub(crate) fn plugin_opaque_items_via_plugin_call(
         Value::Float(f) => f.as_f64()?,
         _ => return None,
     };
-    if !(len >= 0.0) {
+    // Reject negative lengths and NaN; `+inf` is left to the allocation below.
+    if len.is_nan() || len < 0.0 {
         return None;
     }
+    let Value::PluginOpaque { tag, .. } = opaque else {
+        return None;
+    };
     let vm_ptr = current_vm_ptr()?;
     unsafe {
         let vm = &*vm_ptr;
-        let native_idx = vm.plugin_call_native?;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
         let builtin_count = vm.builtin_natives_count();
         let abi = vm.get_abi_natives();
         let native = *abi.get(native_idx.checked_sub(builtin_count)?)?;

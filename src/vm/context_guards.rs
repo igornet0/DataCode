@@ -33,10 +33,15 @@ impl Drop for RunContextGuard {
     }
 }
 
-/// Closes any open `web.browser` pages left after a run.
-pub struct WebBrowserCleanupGuard;
-impl Drop for WebBrowserCleanupGuard {
+/// Runs native-module teardown hooks (for example `dataweb.cleanup`) after a run,
+/// on every exit path (success, error, early return).
+pub struct NativeModuleCleanupGuard(pub(crate) *mut crate::vm::Vm);
+impl Drop for NativeModuleCleanupGuard {
     fn drop(&mut self) {
-        crate::web::cleanup_all();
+        if !self.0.is_null() {
+            unsafe {
+                (*self.0).run_native_cleanup_hooks();
+            }
+        }
     }
 }

@@ -1021,7 +1021,7 @@ impl Table {
                 if *num_cols == 0 {
                     return Err("table has no columns".to_string());
                 }
-                if chunk.len() % *num_cols != 0 {
+                if !chunk.len().is_multiple_of(*num_cols) {
                     return Err(format!(
                         "invalid flat chunk length {} for {} columns",
                         chunk.len(),

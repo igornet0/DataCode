@@ -1,6 +1,6 @@
 //! Unpack assignment at statement level inside functions and compound index assign.
 
-use data_code::{run, Value};
+use data_code::run;
 
 fn assert_number(source: &str, expected: f64) {
     match run(source) {

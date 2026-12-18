@@ -427,14 +427,14 @@ struct DictIndex {
 #[inline]
 fn str_hash(s: &str) -> u64 {
     let b = s.as_bytes();
+    let (chunks, remainder) = b.as_chunks::<8>();
     let mut h = b.len() as u64;
-    let mut chunks = b.chunks_exact(8);
-    for c in &mut chunks {
-        let w = u64::from_le_bytes(c.try_into().unwrap());
+    for c in chunks {
+        let w = u64::from_le_bytes(*c);
         h = (h.rotate_left(5) ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     let mut tail = 0u64;
-    for (i, &x) in chunks.remainder().iter().enumerate() {
+    for (i, &x) in remainder.iter().enumerate() {
         tail |= (x as u64) << (8 * i);
     }
     h = (h.rotate_left(5) ^ tail).wrapping_mul(0x517c_c1b7_2722_0a95);

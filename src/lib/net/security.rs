@@ -1,12 +1,11 @@
-//! Network / URL guards for the `web` module.
+//! Network / URL guards for the `net` module.
 
+use crate::net::error::WebError;
+use crate::net::with_vm;
 use crate::vm::permission_policy::PermissionPolicy;
-use crate::web::error::WebError;
-use crate::web::with_vm;
 
 pub const MAX_REDIRECTS: u32 = 10;
 pub const DEFAULT_HTTP_TIMEOUT_SECS: f64 = 30.0;
-pub const DEFAULT_WAIT_TIMEOUT_SECS: f64 = 30.0;
 
 /// Validate that URL uses http/https (file: and others denied by default).
 pub fn validate_url(url: &str) -> Result<(), WebError> {
@@ -44,18 +43,6 @@ pub fn check_net_http() -> Result<(), WebError> {
         Err(WebError::runtime(format!(
             "permission denied: {}",
             PermissionPolicy::NET_HTTP
-        )))
-    }
-}
-
-pub fn check_net_browser() -> Result<(), WebError> {
-    let ok = with_vm(|vm| vm.can_system_permission(PermissionPolicy::NET_BROWSER)).unwrap_or(true);
-    if ok {
-        Ok(())
-    } else {
-        Err(WebError::runtime(format!(
-            "permission denied: {}",
-            PermissionPolicy::NET_BROWSER
         )))
     }
 }

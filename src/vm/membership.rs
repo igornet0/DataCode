@@ -72,7 +72,7 @@ pub fn value_in_container(
         Value::Object(obj) if is_class_instance(container) => {
             if class_has_special(container, "@contains") {
                 if let Ok(Some(result)) =
-                    dispatch_special(container, "@contains", &[member.clone()])
+                    dispatch_special(container, "@contains", std::slice::from_ref(member))
                 {
                     return Ok(special_contains_result(result));
                 }

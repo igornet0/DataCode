@@ -69,7 +69,7 @@ fn lookup_field_on_class_hierarchy(
                 }
             }
         }
-        for (_mod_name, rc) in modules.iter() {
+        for rc in modules.values() {
             if let Some(class_val) = rc.borrow().get_export(&cn) {
                 if let Value::Object(class_rc) = &class_val {
                     if let Some(v) = class_rc.borrow().str_key_get(key) {
@@ -140,7 +140,7 @@ pub(crate) fn get_object(
                                 });
                             let class_val_opt = class_val_opt.or_else(|| {
                                 let modules = unsafe { (*vm_ptr).get_modules() };
-                                for (_mod_name, rc) in modules.iter() {
+                                for rc in modules.values() {
                                     if let Some(class_val) = rc.borrow().get_export(c) {
                                         return Some(class_val);
                                     }
@@ -527,7 +527,7 @@ pub(crate) fn get_object(
                 let instance = Value::Object(map_rc.clone());
                 if class_has_special(&instance, "@get") {
                     if let Ok(Some(result)) =
-                        dispatch_special(&instance, "@get", &[index_value.clone()])
+                        dispatch_special(&instance, "@get", std::slice::from_ref(&index_value))
                     {
                         stack::push_id(
                             stack,
@@ -647,7 +647,7 @@ pub(crate) fn get_object(
                     && !in_special_method(frames, "get")
                 {
                     if let Ok(Some(result)) =
-                        dispatch_special(&instance, "@get", &[index_value.clone()])
+                        dispatch_special(&instance, "@get", std::slice::from_ref(&index_value))
                     {
                         stack::push_id(
                             stack,

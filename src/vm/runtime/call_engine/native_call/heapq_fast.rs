@@ -203,7 +203,7 @@ fn migrate_nested_to_flat(slots: &mut Vec<TaggedValue>, store: &mut ValueStore, 
         return;
     }
     let ctx = SlotCmpCtx { store, heavy };
-    let drained: Vec<TaggedValue> = slots.drain(..).collect();
+    let drained = std::mem::take(slots);
     let mut flat = Vec::with_capacity(drained.len() * 2);
     let mut recycle = Vec::new();
     for tv in drained {
@@ -319,14 +319,14 @@ fn try_tagged_partial_cmp(a: TaggedValue, b: TaggedValue) -> Option<Ordering> {
     }
 }
 
-fn array_slots<'a>(store: &'a ValueStore, id: ValueId) -> Option<&'a [TaggedValue]> {
+fn array_slots(store: &ValueStore, id: ValueId) -> Option<&[TaggedValue]> {
     match store.get(id)? {
         ValueCell::Array(v) => Some(v.as_slice()),
         _ => None,
     }
 }
 
-fn array_slots_mut<'a>(store: &'a mut ValueStore, id: ValueId) -> Option<&'a mut Vec<TaggedValue>> {
+fn array_slots_mut(store: &mut ValueStore, id: ValueId) -> Option<&mut Vec<TaggedValue>> {
     match store.get_mut(id)? {
         ValueCell::Array(v) => Some(v),
         _ => None,

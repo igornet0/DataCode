@@ -20,7 +20,7 @@ use crate::vm::heavy_store::HeavyStore;
 use crate::vm::host::HostEntry;
 use crate::vm::module_cache::CachedModule;
 use crate::vm::module_object::ModuleObject;
-use crate::vm::native_loader::{PluginHookNames, ResolvedNativeParamMeta};
+use crate::vm::native_loader::{PluginHookNames, ResolvedNativeParamMeta, ResolvedOpaqueType};
 use crate::vm::permission_policy::PermissionPolicy;
 use crate::vm::store_convert::load_value;
 use crate::vm::store_convert::tagged_to_value_id;
@@ -92,8 +92,18 @@ pub struct Vm {
     base_path: Option<PathBuf>,
     /// Root directory of the project (entry script dir). Never overwritten; used for absolute imports.
     project_root: Option<PathBuf>,
-    /// Set when native `ml` module loads: ABI indices for callable opaque values (`import ml` dylib).
+    /// Set when a native module exports `native_plugin_call` **without** declaring
+    /// `opaque_types`: legacy single-slot dispatch (used by `ml`).
     pub(crate) plugin_call_native: Option<usize>,
+    /// Per-tag `native_plugin_call` for modules that declare `opaque_types` (ABI 1.5+).
+    ///
+    /// Several modules can own different [`Value::PluginOpaque`] tags at once; tag
+    /// routing takes precedence over [`Self::plugin_call_native`].
+    pub(crate) plugin_opaque_calls: std::collections::HashMap<u8, usize>,
+    /// Per-tag `typeof` / `isinstance` names declared by `opaque_types`.
+    pub(crate) plugin_opaque_type_names: std::collections::HashMap<u8, String>,
+    /// Native indices of module `cleanup` hooks, called on run teardown.
+    pub(crate) plugin_cleanup_hooks: Vec<usize>,
     /// Set when native plugin exports `opaque_type_name` for `typeof()` on `PluginOpaque`.
     pub(crate) plugin_typeof_opaque: Option<usize>,
     /// `ml.opaque_display` — короткая строка для `print` на `PluginOpaque` (например `<tensor tag=0 id=4>`).
@@ -214,6 +224,9 @@ impl Vm {
             base_path: None,
             project_root: None,
             plugin_call_native: None,
+            plugin_opaque_calls: std::collections::HashMap::new(),
+            plugin_opaque_type_names: std::collections::HashMap::new(),
+            plugin_cleanup_hooks: Vec::new(),
             plugin_typeof_opaque: None,
             plugin_opaque_display: None,
             plugin_dataset_len_native: None,
@@ -306,6 +319,17 @@ impl Vm {
         v
     }
 
+    /// Whether the main table has loaded `name`, even while a program module's
+    /// table is active. Used to prebind optional external modules (`web`) into
+    /// `.dc` module tables.
+    pub(crate) fn main_table_loaded_module(&self, name: &str) -> bool {
+        if self.current_module == 0 {
+            self.loaded_modules.contains(name)
+        } else {
+            self.program_modules[0].table.loaded_modules.contains(name)
+        }
+    }
+
     /// Set the slot index used for argv so update_chunk_indices_from_names (e.g. after ImportFrom) always maps "argv" to this slot.
     pub fn set_argv_slot_index(&mut self, slot: Option<usize>) {
         self.argv_slot_index = slot;
@@ -378,19 +402,50 @@ impl Vm {
     pub(crate) fn get_base_path_mut_ptr(&mut self) -> *mut Option<PathBuf> {
         &mut self.base_path as *mut _
     }
-    /// Called when a native module is loaded; wires `import ml` callable handles for Layer / models.
+    /// Called when a native module is loaded; wires callable opaque handles.
+    ///
+    /// Modules that declare `opaque_types` (ABI 1.5+) are routed **per tag**, so a
+    /// second module can own page/element handles without replacing `ml`. Modules
+    /// without declarations keep the historical single-slot hooks.
     pub(crate) fn register_plugin_native_indices_from_module(
         &mut self,
         _module_name: &str,
         module_object: &std::collections::HashMap<String, Value>,
         hook_names: Option<&PluginHookNames>,
+        opaque_types: &[ResolvedOpaqueType],
     ) {
+        let call_export = hook_names
+            .and_then(|h| h.native_plugin_call.as_deref())
+            .unwrap_or("native_plugin_call");
+        if let Some(Value::NativeFunction(i)) = module_object.get(call_export) {
+            if opaque_types.is_empty() {
+                self.plugin_call_native = Some(*i);
+            } else {
+                for declared in opaque_types {
+                    self.plugin_opaque_calls.insert(declared.tag, *i);
+                }
+            }
+        }
+        for declared in opaque_types {
+            self.plugin_opaque_type_names
+                .insert(declared.tag, declared.type_name.clone());
+        }
+        // Teardown hooks are independent of opaque-type ownership and may be
+        // provided by several modules at once.
         if let Some(Value::NativeFunction(i)) = module_object.get(
             hook_names
-                .and_then(|h| h.native_plugin_call.as_deref())
-                .unwrap_or("native_plugin_call"),
+                .and_then(|h| h.cleanup.as_deref())
+                .unwrap_or("cleanup"),
         ) {
-            self.plugin_call_native = Some(*i);
+            if !self.plugin_cleanup_hooks.contains(i) {
+                self.plugin_cleanup_hooks.push(*i);
+            }
+        }
+        // Legacy hooks stay single-slot and are only taken from modules that do
+        // not declare opaque types. Otherwise a later module would steal
+        // `typeof(tensor)` / `len(dataset)` from `ml`.
+        if !opaque_types.is_empty() {
+            return;
         }
         if let Some(Value::NativeFunction(i)) = module_object.get(
             hook_names
@@ -427,6 +482,49 @@ impl Vm {
         meta: std::collections::HashMap<String, ResolvedNativeParamMeta>,
     ) {
         self.abi_export_param_meta.extend(meta);
+    }
+
+    /// `native_plugin_call` index that owns `tag`, falling back to the legacy
+    /// single-slot hook for modules that do not declare `opaque_types`.
+    pub(crate) fn plugin_call_native_for_tag(&self, tag: u8) -> Option<usize> {
+        self.plugin_opaque_calls
+            .get(&tag)
+            .copied()
+            .or(self.plugin_call_native)
+    }
+
+    /// Declared `typeof` / `isinstance` name for a `PluginOpaque` tag.
+    pub(crate) fn plugin_opaque_type_name(&self, tag: u8) -> Option<&str> {
+        self.plugin_opaque_type_names
+            .get(&tag)
+            .map(|name| name.as_str())
+    }
+
+    /// Call every registered module teardown hook (idempotent for well-behaved modules).
+    ///
+    /// Runs on the thread that owns the VM, so module thread-local state is valid.
+    pub(crate) fn run_native_cleanup_hooks(&mut self) {
+        // Keep the hooks: a VM can be reused for another run, and the module
+        // contract says repeated cleanup must be safe.
+        let hooks = self.plugin_cleanup_hooks.clone();
+        if hooks.is_empty() {
+            return;
+        }
+        let builtin_count = self.builtin_natives_count();
+        for idx in hooks {
+            let Some(offset) = idx.checked_sub(builtin_count) else {
+                continue;
+            };
+            let Some(func) = self.get_abi_natives().get(offset).copied() else {
+                continue;
+            };
+            crate::vm::native_loader::clear_last_abi_error();
+            let _ = crate::vm::native_loader::call_abi_native(
+                func,
+                &[],
+                Some((&mut self.value_store, &mut self.heavy_store)),
+            );
+        }
     }
 
     pub(crate) fn take_plot_context(&mut self) -> Option<crate::plot::PlotContext> {
@@ -823,18 +921,101 @@ impl Vm {
             &mut self.heavy_store,
         )?;
         modules::register_module(
-            "web",
+            "net",
             &mut self.natives,
             &mut self.globals,
             &mut self.global_names,
             &mut self.value_store,
             &mut self.heavy_store,
         )?;
+        // `web.browser` is provided by the optional external `dataweb` native
+        // module. If it is not installed no `web` module is registered, so
+        // `from web import browser` reports a missing optional module while
+        // built-in `net` keeps working.
+        self.attach_optional_web_module()?;
         // So `import plot` / `ensure_module_loaded` does not call register_module again and shift natives.len(),
         // which would desync ml native indices (builtin_count) from abi_natives indexing.
         for name in modules::BUILTIN_MODULE_NAMES {
             self.loaded_modules.insert((*name).to_string());
         }
+        Ok(())
+    }
+
+    /// Load the optional `dataweb` native module and expose its `browser`
+    /// namespace through the external `web` module.
+    ///
+    /// The built-in `net` module is never touched: DataWeb only backs
+    /// `web.browser`. A missing module is not an error; importing `web` later
+    /// produces a missing-optional-module message.
+    fn attach_optional_web_module(&mut self) -> Result<(), LangError> {
+        use crate::vm::modules;
+
+        if self.loaded_modules.contains(modules::DATAWEB_NATIVE_MODULE) {
+            return Ok(());
+        }
+        let builtin_count = self.natives.len();
+        let loaded = crate::vm::native_loader::try_load_native_module(
+            modules::DATAWEB_NATIVE_MODULE,
+            self.base_path.as_deref(),
+            builtin_count,
+            &mut self.abi_natives,
+            &mut self.loaded_native_libraries,
+            Some(&mut self.abi_native_export_names),
+        );
+        let (module_object, sidecar) = match loaded {
+            Ok(v) => v,
+            // Optional module: any load failure (missing file, ABI mismatch,
+            // broken install) leaves `web.browser` absent instead of failing
+            // every DataCode run.
+            Err(_) => return Ok(()),
+        };
+        self.register_plugin_native_indices_from_module(
+            modules::DATAWEB_NATIVE_MODULE,
+            &module_object,
+            sidecar.plugin_hooks.as_ref(),
+            &sidecar.opaque_types,
+        );
+        self.merge_abi_export_param_meta(sidecar.export_param_meta);
+
+        let browser = module_object.get("browser").cloned();
+        let module_value = Value::legacy_object(module_object);
+        let module_id = crate::vm::store_convert::store_value(
+            module_value,
+            &mut self.value_store,
+            &mut self.heavy_store,
+        );
+        if let Some(idx) =
+            executor::global_index_by_name(&self.global_names, modules::DATAWEB_NATIVE_MODULE)
+        {
+            if idx < self.globals.len() {
+                self.globals[idx] = GlobalSlot::Heap(module_id);
+            } else {
+                self.globals
+                    .resize(idx + 1, global_slot::default_global_slot());
+                self.globals[idx] = GlobalSlot::Heap(module_id);
+            }
+        } else {
+            let idx = self.globals.len();
+            self.globals.push(GlobalSlot::Heap(module_id));
+            self.global_names
+                .insert(idx, modules::DATAWEB_NATIVE_MODULE.to_string());
+        }
+
+        // Only register the external `web` module when DataWeb actually
+        // provides `browser`. There is deliberately no built-in fallback.
+        if let Some(browser) = browser {
+            modules::register_external_web_module(
+                browser,
+                &mut self.globals,
+                &mut self.global_names,
+                &mut self.value_store,
+                &mut self.heavy_store,
+            );
+            self.loaded_modules
+                .insert(modules::OPTIONAL_WEB_MODULE.to_string());
+        }
+        self.loaded_modules
+            .insert(modules::DATAWEB_NATIVE_MODULE.to_string());
         Ok(())
     }
 
@@ -1038,7 +1219,7 @@ impl Vm {
                 continue;
             };
             let value_id = slot.resolve_to_value_id(&mut self.value_store);
-            let value = load_value(value_id, &mut self.value_store, &self.heavy_store);
+            let value = load_value(value_id, &self.value_store, &self.heavy_store);
             if let Value::Table(table) = value {
                 named_tables.push((var_name.clone(), table));
             }

@@ -207,8 +207,10 @@ fn explode_row(row: HashMap<String, Value>, separator: &str) -> Vec<HashMap<Stri
                 if arr.iter().all(|x| matches!(x, Value::Object(_))) {
                     let mut nested_rows = Vec::new();
                     for item in arr.iter() {
-                        let mut nested_opts = FlattenOptions::default();
-                        nested_opts.separator = separator.to_string();
+                        let nested_opts = FlattenOptions {
+                            separator: separator.to_string(),
+                            ..FlattenOptions::default()
+                        };
                         let nested = flatten_document(item, &nested_opts);
                         let mut prefixed = HashMap::new();
                         for (nk, nv) in nested {
@@ -270,10 +272,9 @@ pub fn parse_filter_ops(filter: &Value) -> Result<BTreeMap<String, FilterOp>, St
                     continue;
                 }
                 // Take first operator entry (and also support multiple via And later).
-                for (op_name, op_val) in entries {
+                if let Some((op_name, op_val)) = entries.into_iter().next() {
                     let op = filter_op_from_name(&op_name, op_val)?;
                     out.insert(field.clone(), op);
-                    break;
                 }
             }
             other => {
@@ -503,8 +504,10 @@ mod tests {
             ("name", Value::String("John".into())),
             ("orders", orders),
         ])];
-        let mut opts = FlattenOptions::default();
-        opts.array_mode = ArrayMode::Explode;
+        let opts = FlattenOptions {
+            array_mode: ArrayMode::Explode,
+            ..FlattenOptions::default()
+        };
         let table = documents_to_table(&docs, &opts);
         assert_eq!(table.len(), 2);
         let headers = table.headers().clone();

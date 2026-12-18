@@ -1,10 +1,10 @@
-//! ureq-based HTTP client for `web.http`.
+//! ureq-based HTTP client for `net.http`.
 
 use crate::file_io::value_serde::value_to_json;
-use crate::web::args::HttpOptions;
-use crate::web::error::WebError;
-use crate::web::security::{validate_url, DEFAULT_HTTP_TIMEOUT_SECS, MAX_REDIRECTS};
-use crate::web::values::HttpResponse;
+use crate::net::args::HttpOptions;
+use crate::net::error::WebError;
+use crate::net::security::{validate_url, DEFAULT_HTTP_TIMEOUT_SECS, MAX_REDIRECTS};
+use crate::net::values::HttpResponse;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -28,7 +28,10 @@ pub fn request(method: &str, url: &str, opts: &HttpOptions) -> Result<HttpRespon
         "HEAD" => agent.head(&final_url),
         "OPTIONS" => agent.request("OPTIONS", &final_url),
         other => {
-            return Err(WebError::value(format!("unsupported HTTP method '{}'", other)));
+            return Err(WebError::value(format!(
+                "unsupported HTTP method '{}'",
+                other
+            )));
         }
     };
 
@@ -39,9 +42,10 @@ pub fn request(method: &str, url: &str, opts: &HttpOptions) -> Result<HttpRespon
     }
 
     let result = if let Some(json) = &opts.json {
-        let body = serde_json::to_string(&value_to_json(json).map_err(|e| {
-            WebError::value(format!("invalid JSON body: {}", e.message()))
-        })?)
+        let body = serde_json::to_string(
+            &value_to_json(json)
+                .map_err(|e| WebError::value(format!("invalid JSON body: {}", e.message())))?,
+        )
         .map_err(|e| WebError::value(format!("JSON encode: {}", e)))?;
         req.set("Content-Type", "application/json")
             .send_string(&body)

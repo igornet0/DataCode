@@ -38,6 +38,9 @@ pub struct FileExecutionConfig {
     pub debug: bool,
     /// When true, run in main thread without GUI event loop (script output visible; no plot windows)
     pub no_gui: bool,
+    /// Explicit execution mode override: `Some(true)` = headless, `Some(false)` = GUI,
+    /// `None` = auto-detect from the environment (see [`resolve_headless`]).
+    pub headless: Option<bool>,
     /// Явный путь к нативной библиотеке (`lib<name>.dylib` / `.so` / `.dll`) для тестирования; имеет приоритет над DPM и поиском по умолчанию.
     pub native_lib: Option<String>,
     pub script_args: Vec<String>, // Аргументы для передачи в скрипт (позиционные + из --имя=значение по первому параметру __main__)
@@ -54,7 +57,8 @@ pub enum CliArgs {
     WebSocket(WebSocketConfig),
     HttpServer(HttpServerConfig),
     FileExecution(FileExecutionConfig),
-    Repl,
+    /// Interactive REPL; `Option<bool>` overrides headless detection (see [`resolve_headless`]).
+    Repl(Option<bool>),
 }
 
 /// Print help message
@@ -68,6 +72,9 @@ pub fn print_help() {
     println!("  datacode main.dc --build_model  # Execute and export tables to SQLite");
     println!("  datacode main.dc --build_model output.db  # Export to specific file");
     println!("  datacode main.dc --no-gui       # Run in main thread (script output visible, no plot windows)");
+    println!("  datacode main.dc --headless     # Never create a GUI event loop; plot.save() still works");
+    println!("  datacode main.dc --gui          # Force GUI mode even if no display is detected");
+    println!("  datacode --headless             # Start REPL without a GUI event loop");
     println!("  datacode --base-dir <dir> main.dc  # Resolve script and .env paths from <dir> (see Path resolution below)");
     println!("  datacode script.dc --lib path/to/libml.dylib  # Load native module from this dylib (testing; overrides DPM search)");
     println!("  datacode --websocket       # Start WebSocket server for remote code execution");
@@ -255,7 +262,7 @@ pub fn map_main_args(
     out
 }
 
-/// Parse --build_model, --debug, --no-gui, --base-dir, --lib and script args from a slice.
+/// Parse --build_model, --debug, --no-gui/--headless/--gui, --base-dir, --lib and script args from a slice.
 /// skip_script_arg_index: if Some(i), args[i] is the .dc filename and is not added to script_args.
 fn parse_file_execution_flags(
     args: &[String],
@@ -266,6 +273,7 @@ fn parse_file_execution_flags(
         Option<String>,
         bool,
         bool,
+        Option<bool>,
         Option<String>,
         Option<String>,
         Vec<String>,
@@ -276,6 +284,7 @@ fn parse_file_execution_flags(
     let mut output_db: Option<String> = None;
     let mut debug = false;
     let mut no_gui = false;
+    let mut headless: Option<bool> = None;
     let mut base_dir: Option<String> = None;
     let mut native_lib: Option<String> = None;
     let mut script_args = Vec::new();
@@ -297,6 +306,15 @@ fn parse_file_execution_flags(
             }
             "--no-gui" => {
                 no_gui = true;
+                headless = Some(true);
+                i += 1;
+            }
+            "--headless" => {
+                headless = Some(true);
+                i += 1;
+            }
+            "--gui" => {
+                headless = Some(false);
                 i += 1;
             }
             "--base-dir" | "--base_dir" => {
@@ -335,10 +353,51 @@ fn parse_file_execution_flags(
         output_db,
         debug,
         no_gui,
+        headless,
         base_dir,
         native_lib,
         script_args,
     ))
+}
+
+/// True when a display server is reachable for `winit` on this platform.
+///
+/// On Linux, `winit` requires `DISPLAY` (X11) or `WAYLAND_DISPLAY` (Wayland).
+/// macOS and Windows always have a window server available.
+pub fn display_available() -> bool {
+    display_available_with(
+        env::var_os("DISPLAY").as_deref(),
+        env::var_os("WAYLAND_DISPLAY").as_deref(),
+    )
+}
+
+/// Platform-aware display check with explicit environment values (testable).
+#[doc(hidden)]
+pub fn display_available_with(
+    display: Option<&std::ffi::OsStr>,
+    wayland_display: Option<&std::ffi::OsStr>,
+) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        display.is_some() || wayland_display.is_some()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (display, wayland_display);
+        true
+    }
+}
+
+/// Resolve whether to run in headless mode.
+///
+/// `override_mode`: `Some(true)` forces headless (`--headless`/`--no-gui`),
+/// `Some(false)` forces GUI (`--gui`), `None` auto-detects from the display
+/// environment.
+pub fn resolve_headless(override_mode: Option<bool>) -> bool {
+    match override_mode {
+        Some(value) => value,
+        None => !display_available(),
+    }
 }
 
 /// Parse WebSocket server flags from full argv (when --websocket appears anywhere).
@@ -530,6 +589,7 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                             output_db,
                             debug,
                             no_gui,
+                            headless,
                             base_dir,
                             native_lib,
                             script_args,
@@ -559,10 +619,20 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                             output_db,
                             debug,
                             no_gui,
+                            headless,
                             native_lib,
                             script_args,
                             raw_args: args.clone(),
                         }));
+                    }
+                    // No script file: allow headless/GUI flags for the REPL.
+                    let repl_mode = match arg.as_str() {
+                        "--headless" | "--no-gui" => Some(true),
+                        "--gui" => Some(false),
+                        _ => None,
+                    };
+                    if let Some(mode) = repl_mode {
+                        return Ok(CliArgs::Repl(Some(mode)));
                     }
                     return Err(format!(
                         "Неизвестная опция: {}\nИспользуйте --help для справки",
@@ -574,7 +644,7 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
 
         // File execution: first arg is the .dc filename
         let filename = arg.clone();
-        let (build_model, output_db, debug, no_gui, base_dir, native_lib, script_args) =
+        let (build_model, output_db, debug, no_gui, headless, base_dir, native_lib, script_args) =
             parse_file_execution_flags(&args[2..], None)?;
 
         // Check file existence: if base_dir set and path relative, resolve relative to base_dir
@@ -604,13 +674,14 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
             output_db,
             debug,
             no_gui,
+            headless,
             native_lib,
             script_args,
             raw_args: args.clone(),
         }))
     } else {
         // REPL mode (interactive)
-        Ok(CliArgs::Repl)
+        Ok(CliArgs::Repl(None))
     }
 }
 

@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use crate::abi::{
     AbiExport, AbiModuleDescriptor, AbiModuleDescriptorV4, AbiNativeParamMeta,
-    AbiPluginHooksDescriptor, AbiValue, DatacodeError, DatacodeModuleEntryFn, DatacodeModuleFn,
-    DatacodeModuleLegacy, NativeAbiFn, VmContext,
+    AbiOpaqueTypeDescriptor, AbiPluginHooksDescriptor, AbiValue, DatacodeError,
+    DatacodeModuleEntryFn, DatacodeModuleFn, DatacodeModuleLegacy, NativeAbiFn, VmContext,
     DATACODE_MODULE_ENTRY_SYMBOL, DATACODE_MODULE_SYMBOL,
 };
 use crate::common::error::LangError;
@@ -22,6 +22,15 @@ use libloading::Library;
 thread_local! {
     /// Ошибка, установленная ABI-нативом через throw_error. Исполнитель проверяет после вызова.
     pub(crate) static LAST_ABI_ERROR: std::cell::RefCell<Option<LangError>> = std::cell::RefCell::new(None);
+    /// Last path returned by `VmContext::resolve_write_path`; valid until the next call.
+    static LAST_RESOLVED_WRITE_PATH: std::cell::RefCell<Option<std::ffi::CString>> =
+        const { std::cell::RefCell::new(None) };
+    /// Last JSON string returned by `VmContext::to_json`; valid until the next call.
+    static LAST_ABI_JSON: std::cell::RefCell<Option<std::ffi::CString>> =
+        const { std::cell::RefCell::new(None) };
+    /// Bridge of the ABI native currently executing (for `to_json` handle lookup).
+    static ACTIVE_ABI_BRIDGE: std::cell::Cell<*const AbiBridgeContext> =
+        const { std::cell::Cell::new(std::ptr::null()) };
 }
 
 /// Resolved [`AbiNativeParamMeta`] for storage in [`crate::vm::Vm`].
@@ -31,11 +40,61 @@ pub struct ResolvedNativeParamMeta {
     pub flags: u32,
 }
 
+/// Declared [`crate::abi::AbiValue::PluginOpaque`] tag (ABI 1.5+ `opaque_types`).
+///
+/// The VM routes `native_plugin_call`, `typeof` and `isinstance` by tag so several
+/// native modules can own different opaque types at once (for example `ml` and
+/// `dataweb`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedOpaqueType {
+    pub tag: u8,
+    pub type_name: String,
+}
+
 /// Optional export-name overrides + param metadata from ABI 1.5+ root descriptor.
 #[derive(Default)]
 pub struct AbiModuleLoadSidecar {
     pub export_param_meta: std::collections::HashMap<String, ResolvedNativeParamMeta>,
     pub plugin_hooks: Option<PluginHookNames>,
+    pub opaque_types: Vec<ResolvedOpaqueType>,
+}
+
+fn parse_opaque_types(
+    ptr: *const AbiOpaqueTypeDescriptor,
+    len: usize,
+    module_name: &str,
+) -> Result<Vec<ResolvedOpaqueType>, LangError> {
+    if ptr.is_null() || len == 0 {
+        return Ok(Vec::new());
+    }
+    let descriptors = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let mut out = Vec::with_capacity(len);
+    for desc in descriptors {
+        if desc.type_name.is_null() {
+            return Err(LangError::runtime_error(
+                format!(
+                    "Native module '{}' declares opaque type tag {} without a type name",
+                    module_name, desc.type_tag
+                ),
+                0,
+            ));
+        }
+        let type_name = unsafe { CStr::from_ptr(desc.type_name).to_string_lossy().into_owned() };
+        if out.iter().any(|t: &ResolvedOpaqueType| t.tag == desc.type_tag) {
+            return Err(LangError::runtime_error(
+                format!(
+                    "Native module '{}' declares opaque type tag {} more than once",
+                    module_name, desc.type_tag
+                ),
+                0,
+            ));
+        }
+        out.push(ResolvedOpaqueType {
+            tag: desc.type_tag,
+            type_name,
+        });
+    }
+    Ok(out)
 }
 
 /// Resolved [`AbiPluginHooksDescriptor`] (UTF-8 export names for VM wiring).
@@ -46,6 +105,7 @@ pub struct PluginHookNames {
     pub opaque_display: Option<String>,
     pub dataset_len: Option<String>,
     pub opaque_binop: Option<String>,
+    pub cleanup: Option<String>,
 }
 
 fn parse_abi_native_param_meta(
@@ -74,7 +134,10 @@ fn parse_abi_native_param_meta(
     })
 }
 
-fn parse_plugin_hooks(ph: &AbiPluginHooksDescriptor) -> Result<PluginHookNames, LangError> {
+fn parse_plugin_hooks(
+    ph: &AbiPluginHooksDescriptor,
+    abi_minor: u16,
+) -> Result<PluginHookNames, LangError> {
     fn opt(p: *const std::ffi::c_char) -> Option<String> {
         if p.is_null() {
             None
@@ -88,6 +151,9 @@ fn parse_plugin_hooks(ph: &AbiPluginHooksDescriptor) -> Result<PluginHookNames, 
         opaque_display: opt(ph.opaque_display),
         dataset_len: opt(ph.dataset_len),
         opaque_binop: opt(ph.opaque_binop),
+        // The field only exists in structs built for ABI 1.14+. Reading it from
+        // an older module would run past its allocation.
+        cleanup: if abi_minor >= 14 { opt(ph.cleanup) } else { None },
     })
 }
 
@@ -166,8 +232,15 @@ pub fn call_abi_native(
         alloc: abi_alloc,
         throw_error: abi_throw_error,
         register_native: abi_register_native_noop,
+        check_permission: abi_check_permission,
+        resolve_write_path: abi_resolve_write_path,
+        to_json: abi_to_json,
     };
+    let previous_bridge = ACTIVE_ABI_BRIDGE.with(|cell| {
+        cell.replace(&bridge as *const AbiBridgeContext)
+    });
     let result_abi = abi_fn(&mut ctx as *mut VmContext, args_ptr, argc);
+    ACTIVE_ABI_BRIDGE.with(|cell| cell.set(previous_bridge));
     match bridge.abi_to_value(result_abi) {
         Ok(v) => v,
         Err(BridgeError::Unrepresentable(msg)) => {
@@ -237,8 +310,10 @@ fn collect_from_root_descriptor(
         let ext = unsafe { &*(desc_ptr as *const AbiModuleDescriptor) };
         if !ext.plugin_hooks.is_null() {
             let ph = unsafe { &*ext.plugin_hooks };
-            sidecar.plugin_hooks = Some(parse_plugin_hooks(ph)?);
+            sidecar.plugin_hooks = Some(parse_plugin_hooks(ph, desc.abi_version.minor)?);
         }
+        sidecar.opaque_types =
+            parse_opaque_types(ext.opaque_types, ext.opaque_types_len, module_name)?;
     }
 
     let mut out_native: Vec<(String, NativeAbiFn)> = Vec::new();
@@ -443,6 +518,67 @@ pub fn infer_module_name_from_dylib_path(lib: &Path) -> Option<String> {
     Some(base.strip_prefix("lib").unwrap_or(base).to_string())
 }
 
+extern "C" fn abi_check_permission(permission: *const std::ffi::c_char) -> bool {
+    if permission.is_null() {
+        return false;
+    }
+    let key = unsafe { CStr::from_ptr(permission) }.to_string_lossy();
+    match crate::vm::vm::current_vm_ptr() {
+        // No VM attached (host tests, tooling): keep the historical allow-by-default
+        // behaviour documented on `VmContext::check_permission`.
+        None => true,
+        Some(vm_ptr) => unsafe { (*vm_ptr).can_system_permission(key.as_ref()) },
+    }
+}
+
+extern "C" fn abi_to_json(value: *const AbiValue) -> *const std::ffi::c_char {
+    if value.is_null() {
+        return std::ptr::null();
+    }
+    let av = unsafe { std::ptr::read(value) };
+    let bridge = ACTIVE_ABI_BRIDGE.with(|cell| cell.get());
+    if bridge.is_null() {
+        return std::ptr::null();
+    }
+    let Ok(v) = (unsafe { (*bridge).abi_to_value(av) }) else {
+        return std::ptr::null();
+    };
+    let Ok(json) = crate::file_io::value_serde::value_to_json(&v) else {
+        return std::ptr::null();
+    };
+    let Ok(text) = serde_json::to_string(&json) else {
+        return std::ptr::null();
+    };
+    let Ok(c) = std::ffi::CString::new(text) else {
+        return std::ptr::null();
+    };
+    LAST_ABI_JSON.with(|slot| {
+        let ptr = c.as_ptr();
+        *slot.borrow_mut() = Some(c);
+        ptr
+    })
+}
+
+extern "C" fn abi_resolve_write_path(path: *const std::ffi::c_char) -> *const std::ffi::c_char {
+    if path.is_null() {
+        return std::ptr::null();
+    }
+    let raw = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+    match crate::file_io::resolve_write_path(Path::new(&raw)) {
+        Ok(resolved) => {
+            let Ok(c) = std::ffi::CString::new(resolved.to_string_lossy().as_bytes()) else {
+                return std::ptr::null();
+            };
+            LAST_RESOLVED_WRITE_PATH.with(|slot| {
+                let ptr = c.as_ptr();
+                *slot.borrow_mut() = Some(c);
+                ptr
+            })
+        }
+        Err(_) => std::ptr::null(),
+    }
+}
+
 extern "C" fn abi_throw_error(code: DatacodeError, msg: *const std::ffi::c_char) {
     let message = if msg.is_null() {
         "ABI error".to_string()
@@ -454,6 +590,10 @@ extern "C" fn abi_throw_error(code: DatacodeError, msg: *const std::ffi::c_char)
         DatacodeError::TypeError => crate::common::error::ErrorType::TypeError,
         DatacodeError::RuntimeError => crate::common::error::ErrorType::RuntimeError,
         DatacodeError::Panic => crate::common::error::ErrorType::RuntimeError,
+        DatacodeError::ValueError => crate::common::error::ErrorType::ValueError,
+        DatacodeError::IOError => crate::common::error::ErrorType::IOError,
+        DatacodeError::KeyError => crate::common::error::ErrorType::KeyError,
+        DatacodeError::PermissionError => crate::common::error::ErrorType::PermissionError,
     };
     set_last_abi_error(LangError::runtime_error_with_type(message, 0, error_type));
 }
@@ -485,13 +625,8 @@ pub fn try_load_native_module(
         format!("lib{}.so", name)
     };
 
-    let path_from_cli_override = crate::vm::file_import::get_native_lib_override().and_then(|ov| {
-        if infer_module_name_from_dylib_path(&ov).as_deref() == Some(name) && ov.exists() {
-            Some(ov)
-        } else {
-            None
-        }
-    });
+    let path_from_cli_override = crate::vm::file_import::get_native_lib_override()
+        .filter(|ov| infer_module_name_from_dylib_path(ov).as_deref() == Some(name) && ov.exists());
 
     let cache_root = crate::dcmodule::dcmodule_cache_root();
     let mut dcmodule_candidates: Vec<std::path::PathBuf> = Vec::new();
@@ -522,6 +657,29 @@ pub fn try_load_native_module(
             candidates.push(pkg_root.join(name).join(&lib_name));
         }
         candidates.push(std::env::current_dir().unwrap_or_default().join(&lib_name));
+        // Explicit plugin directory (tests, custom installs). Mirrors PATH semantics.
+        if let Some(extra) = std::env::var_os("DATACODE_NATIVE_PATH") {
+            for dir in std::env::split_paths(&extra) {
+                candidates.push(dir.join(&lib_name));
+            }
+        }
+        // Installed native modules usually live next to the executable (or in a
+        // `native/` subfolder), not in the script directory. This makes
+        // `import dataweb` work regardless of where the script is run from.
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join(&lib_name));
+                candidates.push(dir.join("native").join(&lib_name));
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            candidates.push(
+                std::path::PathBuf::from(home)
+                    .join(".datacode")
+                    .join("native")
+                    .join(&lib_name),
+            );
+        }
 
         candidates.into_iter().find(|p| p.exists()).ok_or_else(|| {
             LangError::runtime_error(
@@ -553,6 +711,9 @@ pub fn try_load_native_module(
         alloc: extern "C" fn(usize) -> *mut u8,
         throw_error: extern "C" fn(DatacodeError, *const std::ffi::c_char),
         register_native: extern "C" fn(*mut VmContext, *const std::ffi::c_char, NativeAbiFn),
+        check_permission: extern "C" fn(*const std::ffi::c_char) -> bool,
+        resolve_write_path: extern "C" fn(*const std::ffi::c_char) -> *const std::ffi::c_char,
+        to_json: extern "C" fn(*const AbiValue) -> *const std::ffi::c_char,
         entries: Vec<(String, NativeAbiFn)>,
     }
 
@@ -608,6 +769,9 @@ pub fn try_load_native_module(
                             alloc: abi_alloc,
                             throw_error: abi_throw_error,
                             register_native: capture_register_native,
+                            check_permission: abi_check_permission,
+                            resolve_write_path: abi_resolve_write_path,
+                            to_json: abi_to_json,
                             entries: Vec::new(),
                         };
                         (legacy.register)(&mut state as *mut RegisterState as *mut VmContext);
@@ -619,6 +783,9 @@ pub fn try_load_native_module(
                                 alloc: abi_alloc,
                                 throw_error: abi_throw_error,
                                 register_native: capture_register_native,
+                                check_permission: abi_check_permission,
+                                resolve_write_path: abi_resolve_write_path,
+                                to_json: abi_to_json,
                                 entries: Vec::new(),
                             };
                             (cb)(&mut state as *mut RegisterState as *mut VmContext);
@@ -678,6 +845,9 @@ pub fn try_load_native_module(
                 alloc: abi_alloc,
                 throw_error: abi_throw_error,
                 register_native: capture_register_native,
+                check_permission: abi_check_permission,
+                resolve_write_path: abi_resolve_write_path,
+                to_json: abi_to_json,
                 entries: Vec::new(),
             };
             (legacy.register)(&mut state as *mut RegisterState as *mut VmContext);
@@ -707,6 +877,9 @@ pub fn try_load_native_module(
                     alloc: abi_alloc,
                     throw_error: abi_throw_error,
                     register_native: capture_register_native,
+                    check_permission: abi_check_permission,
+                    resolve_write_path: abi_resolve_write_path,
+                    to_json: abi_to_json,
                     entries: Vec::new(),
                 };
                 (reg)(&mut state as *mut RegisterState as *mut VmContext);

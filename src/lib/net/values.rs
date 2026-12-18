@@ -1,15 +1,7 @@
-//! Host structs for `web` runtime values.
+//! Host structs for `net` runtime values.
 
 use crate::common::value::Value;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-
-static NEXT_PAGE_ID: AtomicU64 = AtomicU64::new(1);
-
-pub fn next_page_id() -> u64 {
-    NEXT_PAGE_ID.fetch_add(1, Ordering::Relaxed)
-}
 
 /// HTTP response returned by `http.get` / `post` / …
 #[derive(Debug, Clone)]
@@ -26,9 +18,9 @@ pub struct HttpResponse {
 impl HttpResponse {
     pub fn new(status: u16, url: String, headers: HashMap<String, String>, body: Vec<u8>) -> Self {
         Self {
-            status,
             status_text: status_text(status).to_string(),
             ok: (200..300).contains(&status),
+            status,
             url,
             headers,
             body,
@@ -37,9 +29,8 @@ impl HttpResponse {
     }
 
     pub fn body_string(&self) -> Result<String, String> {
-        String::from_utf8(self.body.clone()).map_err(|e| {
-            format!("ValueError: response body is not valid UTF-8: {}", e)
-        })
+        String::from_utf8(self.body.clone())
+            .map_err(|e| format!("ValueError: response body is not valid UTF-8: {}", e))
     }
 
     pub fn size(&self) -> usize {
@@ -75,51 +66,5 @@ fn status_text(status: u16) -> &'static str {
         503 => "Service Unavailable",
         504 => "Gateway Timeout",
         _ => "Unknown",
-    }
-}
-
-/// Live browser page instance.
-pub struct WebPage {
-    pub id: u64,
-    pub closed: bool,
-    /// Opaque driver handle shared with elements.
-    pub driver: Arc<Mutex<Box<dyn crate::web::browser::driver::BrowserDriver>>>,
-}
-
-impl std::fmt::Debug for WebPage {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WebPage")
-            .field("id", &self.id)
-            .field("closed", &self.closed)
-            .finish()
-    }
-}
-
-impl Drop for WebPage {
-    fn drop(&mut self) {
-        if !self.closed {
-            let _ = self.driver.lock().map(|mut d| d.close());
-            self.closed = true;
-            crate::web::browser::registry::unregister(self.id);
-        }
-    }
-}
-
-/// Element bound to a live page DOM.
-#[derive(Clone)]
-pub struct WebElement {
-    pub page_id: u64,
-    pub selector: String,
-    pub index: usize,
-    pub driver: Arc<Mutex<Box<dyn crate::web::browser::driver::BrowserDriver>>>,
-}
-
-impl std::fmt::Debug for WebElement {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WebElement")
-            .field("page_id", &self.page_id)
-            .field("selector", &self.selector)
-            .field("index", &self.index)
-            .finish()
     }
 }

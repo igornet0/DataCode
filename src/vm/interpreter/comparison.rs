@@ -429,7 +429,7 @@ pub fn op_in(
         if let Ok(Some(result)) = crate::vm::special_methods::dispatch_special(
             &container,
             "@contains",
-            &[member.clone()],
+            std::slice::from_ref(&member),
         ) {
             stack::push_id(
                 stack,

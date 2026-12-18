@@ -30,7 +30,7 @@ Local `save()` / file writes are **blocked** in DCP WebSocket sessions.
 | Paths | Every path a built-in returns, prints or reports in an error is relative to the session root (`./data/a.csv`). `path(...).exists`, `.is_file`, `.is_dir` check the package VFS, never the server disk |
 | Writes | `save()`, `save_csv`, `save_sqlite`, `save_tables_sqlite`, `response.save*`, archive `extract`, `system.fs.write`, file-based `sqlite:` connections are denied under **any** `execute_policy` (protects the server disk). `sqlite::memory:` is allowed. With `allow_write` they go to the session folder (below) |
 | Host details | `system.env.get_home_dir()` / `get_temp_dir()` return `"./"`; `get_username()`, `get_hostname()`, `system.env.get(...)`, `system.net.get_ip()` return `null`; `system.net.get_interfaces()` returns `[]` |
-| Permissions | `execute_policy` defaults to **`restricted`**: `system.fs.read`, `system.process.exec`, `system.env.set_env`, `web.http`, `web.browser` are denied |
+| Permissions | `execute_policy` defaults to **`restricted`**: `system.fs.read`, `system.process.exec`, `system.env.set_env`, `net.http`, `net.browser` are denied |
 
 **Session folder** (`configure({"allow_write": true, "write_quota_mb": 50})`): each client connection gets a private folder, created on the first write only and removed when the client disconnects. Paths must be relative (`out/report.csv`); absolute paths and `..` are rejected. Written files can be read back, listed and probed with `.exists`, and every returned path is `./…`. The folder is limited to `write_quota_mb` (default 50); a write that exceeds it fails and is removed.
 

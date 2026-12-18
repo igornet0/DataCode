@@ -8,7 +8,7 @@ use crate::sqlite_export::type_map::{
     validate_schema_type_pair, value_to_owned_sql, SchemaCache, SchemaColumn, SCHEMA_VERSION,
     TABLE_SCHEMA, TABLE_VERSION,
 };
-use crate::web::browser::runtime::block_on;
+use crate::async_bridge::block_on;
 use postgres::types::ToSql as PgToSql;
 use postgres::{Client as PgClient, NoTls};
 use rusqlite::Connection;
@@ -31,9 +31,13 @@ pub enum SqlDialect {
 /// Backend type
 pub enum DbBackend {
     SQLite(Connection),
-    Postgres(PgClient),
+    /// Boxed: the PostgreSQL client is ~304 bytes; every `DatabaseEngine` is allocated
+    /// inside an `Rc<RefCell<_>>`, so smaller backends do not pay that footprint.
+    Postgres(Box<PgClient>),
     Mysql(mysql::Conn),
-    Mssql(MssqlClient<Compat<TcpStream>>),
+    /// Boxed: the MSSQL client is ~832 bytes, and every `DatabaseEngine` (including SQLite)
+    /// is allocated inside an `Rc<RefCell<_>>`, so this saves ~528 bytes per connection.
+    Mssql(Box<MssqlClient<Compat<TcpStream>>>),
 }
 
 impl std::fmt::Debug for DbBackend {
@@ -117,7 +121,7 @@ impl DatabaseEngine {
                     &[],
                 );
             }
-            (DbBackend::Postgres(client), SqlDialect::Postgres)
+            (DbBackend::Postgres(Box::new(client)), SqlDialect::Postgres)
         } else if lower.starts_with("mysql://") {
             let opts = mysql::Opts::from_url(&url)
                 .map_err(|e| format!("MySQL URL parse failed: {}", e))?;
@@ -131,7 +135,7 @@ impl DatabaseEngine {
             (DbBackend::Mysql(conn), SqlDialect::Mysql)
         } else if lower.starts_with("mssql://") || lower.starts_with("sqlserver://") {
             let client = connect_mssql(&url, timeout)?;
-            (DbBackend::Mssql(client), SqlDialect::Mssql)
+            (DbBackend::Mssql(Box::new(client)), SqlDialect::Mssql)
         } else {
             return Err(format!(
                 "Unsupported database URL scheme (expected sqlite/postgres/mysql/mssql): {}",

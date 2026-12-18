@@ -62,7 +62,7 @@ pub fn native_crypto_bcrypt_hash(args: &[Value]) -> Value {
         set_native_error("bcrypt.hash: expected password: string".to_string());
         return Value::Null;
     };
-    match bcrypt::hash(password, BCRYPT_MIN_COST as u32) {
+    match bcrypt::hash(password, BCRYPT_MIN_COST) {
         Ok(h) => Value::String(h),
         Err(e) => {
             set_native_error(format!("bcrypt.hash: {}", e));

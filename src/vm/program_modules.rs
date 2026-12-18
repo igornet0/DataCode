@@ -450,7 +450,14 @@ fn build_table(
         globals,
         global_names: names,
         explicit_global_names: explicit,
-        loaded_modules: HashSet::new(),
+        // Optional external modules (`web` from DataWeb) are prebound in the
+        // table just like built-ins, so imports inside `.dc` modules resolve
+        // against the prebuilt object instead of reporting the module missing.
+        loaded_modules: builtin_modules
+            .iter()
+            .map(|(name, _)| name.clone())
+            .filter(|name| crate::vm::modules::is_optional_module(name))
+            .collect(),
     }
 }
 
@@ -500,9 +507,15 @@ fn builtin_module_slots(
         let t = &v.program_modules[0].table;
         (&t.globals, &t.global_names)
     };
+    // Main table's loaded modules: optional modules (`web`) are only present
+    // there once the native plugin (DataWeb) has registered them at startup.
     names
         .iter()
-        .filter(|(i, n)| **i < globals.len() && crate::vm::modules::is_known_module(n))
+        .filter(|(i, n)| {
+            **i < globals.len()
+                && (crate::vm::modules::is_known_module(n)
+                    || (crate::vm::modules::is_optional_module(n) && v.main_table_loaded_module(n)))
+        })
         .map(|(i, n)| (n.clone(), globals[*i]))
         .collect()
 }

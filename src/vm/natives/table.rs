@@ -1982,7 +1982,7 @@ fn sorted_indices_by_key(keys: Vec<u64>, ascending: bool) -> Vec<usize> {
             counts[((k >> shift) as usize) & (BUCKETS - 1)] += 1;
         }
         // All keys share this digit: the pass would not move anything.
-        if counts.iter().any(|&c| c == n) {
+        if counts.contains(&n) {
             shift += BITS;
             continue;
         }

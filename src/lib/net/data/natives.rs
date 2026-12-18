@@ -1,43 +1,34 @@
-//! Natives for `web.data`.
+//! Natives for `net.data`.
 
 use crate::common::value::Value;
 use crate::datasource::get_table::table_from_value;
-use crate::web::data::extract::{
-    extract_many, extract_one, parse_field_schema, table_from_html,
-};
-use crate::web::error::{raise, WebError};
-use crate::web::http::natives::ensure_json;
+use crate::net::data::extract::{extract_many, extract_one, parse_field_schema, table_from_html};
+use crate::net::error::{raise, WebError};
+use crate::net::http::natives::ensure_json;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 fn html_from_source(source: &Value) -> Result<String, WebError> {
     match source {
         Value::String(s) => Ok(s.clone()),
-        Value::WebPage(page) => {
-            let page = page.borrow();
-            if page.closed {
-                return Err(WebError::runtime("browser page is closed"));
-            }
-            let mut driver = page
-                .driver
-                .lock()
-                .map_err(|_| WebError::runtime("browser driver lock poisoned"))?;
-            driver.html(None)
-        }
-        Value::WebElement(el) => {
-            let el = el.borrow();
-            let mut driver = el
-                .driver
-                .lock()
-                .map_err(|_| WebError::runtime("browser driver lock poisoned"))?;
-            driver.html(Some(&el.selector))
+        // Plugin convention: `native_plugin_call(opaque, "__html__")` renders the
+        // opaque as HTML. DataWeb implements it for pages and elements, so
+        // `data.table(page)` keeps working without DataCode knowing its tags.
+        Value::PluginOpaque { .. } => {
+            crate::vm::interpreter::object::plugin_opaque_html_via_plugin_call(source).ok_or_else(
+                || {
+                    WebError::type_err(
+                        "data.* expects HTML string, browser page/element, HttpResponse, or tabular data",
+                    )
+                },
+            )
         }
         Value::HttpResponse(rc) => {
             let resp = rc.borrow();
             resp.body_string().map_err(WebError::value)
         }
         _ => Err(WebError::type_err(
-            "data.* expects HTML string, WebPage, WebElement, HttpResponse, or tabular data",
+            "data.* expects HTML string, browser page/element, HttpResponse, or tabular data",
         )),
     }
 }
@@ -73,9 +64,9 @@ pub fn native_data_table(args: &[Value]) -> Value {
             }
             Value::HttpResponse(rc) => {
                 let mut resp = rc.borrow_mut();
-                match ensure_json(&mut resp).and_then(|j| {
-                    table_from_value(&j).map_err(|e| WebError::value(e.display()))
-                }) {
+                match ensure_json(&mut resp)
+                    .and_then(|j| table_from_value(&j).map_err(|e| WebError::value(e.display())))
+                {
                     Ok(t) => return Value::Table(Rc::new(RefCell::new(t))),
                     Err(e) => {
                         // Fall through to HTML parse of body

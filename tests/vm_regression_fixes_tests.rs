@@ -13,15 +13,6 @@ mod tests {
         }
     }
 
-    fn assert_number(source: &str, expected: f64) {
-        let result = run(source);
-        match result {
-            Ok(Value::Number(n)) => assert_eq!(n, expected, "expr:\n{}", source),
-            Ok(v) => panic!("expected Number({}), got {:?}\n{}", expected, v, source),
-            Err(e) => panic!("error {:?}\n{}", e, source),
-        }
-    }
-
     #[test]
     fn array_from_set_materializes() {
         let source = r#"

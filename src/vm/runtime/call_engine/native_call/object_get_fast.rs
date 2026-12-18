@@ -147,7 +147,7 @@ fn try_invoke_class_instance_get(
     }
 }
 
-/// Plain / module maps with an **own callable** `get` (e.g. `web.http`, `system.env`):
+/// Plain / module maps with an **own callable** `get` (e.g. `net.http`, `system.env`):
 /// invoke it instead of treating `.get` as dict key-lookup.
 /// Args are `[key]` or `[key, default]` (no dict receiver), matching module-style Call.
 /// Returns `Ok(true)` when handled; `Ok(false)` to fall through to plain-dict semantics.

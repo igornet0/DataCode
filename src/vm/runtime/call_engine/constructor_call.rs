@@ -65,7 +65,7 @@ pub(crate) fn set_constructing_class_for_call(
             })
         }).or_else(|| {
             let modules = unsafe { (*vm_ptr).get_modules() };
-            for (_mod_key, rc) in modules.iter() {
+            for rc in modules.values() {
                 if let Some(v) = rc.borrow().get_export(class_name) {
                     if let Value::Object(obj_rc) = &v {
                         let o = obj_rc.borrow();

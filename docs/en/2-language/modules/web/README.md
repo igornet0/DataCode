@@ -1,60 +1,42 @@
-# Module `web`
+# External module `web`
 
-Built-in module for HTTP requests, real browser automation, and converting web/HTML data into DataCode tables.
-
-```datacode
-from web import http, browser, data
-```
-
-## Namespaces
-
-| Namespace | Role |
-|-----------|------|
-| `http` | HTTP client (`get` / `post` / …) → `HttpResponse` |
-| `browser` | Launch Chromium and automate pages → `WebPage` / `WebElement` |
-| `data` | HTML / JSON / page → table or record arrays |
-
-## HTTP
+`web` is **not** built into DataCode. It is an optional external module
+provided by [DataWeb](https://github.com/igornet0/DataWeb), which runs the
+Servo-based `rust-browser` runtime. It exposes exactly one namespace:
 
 ```datacode
-from web import http
-
-response = http.get(
-    "https://api.example.com/users",
-    { params: { page: 1 }, headers: { Authorization: "Bearer TOKEN" }, timeout: 30 }
-)
-
-if response.ok {
-    print(response.status)
-    print(response.json)
-}
-
-# Shortcut: GET + JSON → Table
-users = http.get_table("https://api.example.com/users")
+from web import browser
 ```
 
-Methods: `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `get_table`.
-
-Optional second argument may be an options object with keys `params`, `headers`, `body`, `json`, `timeout`, or the same values as positional arguments after `url` (in that order).
-
-### `HttpResponse` properties
-
-| Property | Description |
-|----------|-------------|
-| `status` | HTTP status code |
-| `status_text` | Reason phrase |
-| `ok` | `true` if status is 2xx |
-| `headers` | Object of header strings |
-| `body` | Response body as UTF-8 string |
-| `json` | Parsed JSON value (cached) |
-| `url` | Final URL after redirects |
-| `size` | Body size in bytes |
-
-Only `http://` and `https://` URLs are allowed. Under `PermissionPolicy::Restricted`, `net.http` is denied.
+Built-in networking lives in a separate module: `from net import http, data`
+(see the [`net` documentation](../net/README.md)). `web` never provides `http`
+or `data`, and `net` never provides `browser`.
 
 ## Browser
 
-Requires a local Chrome/Chromium installation (CDP via chromiumoxide).
+`web.browser` is **not** part of the DataCode build. It is provided by the
+optional [DataWeb](https://github.com/igornet0/DataWeb) native module, which
+runs the Servo-based `rust-browser` runtime.
+
+### Installation
+
+DataWeb must be installed separately. Build the native module and the
+`rust-browser` runtime, then put both where DataCode can find them:
+
+```sh
+cargo build --manifest-path DataWeb/Cargo.toml --release
+# copy libdataweb.dylib / libdataweb.so / dataweb.dll to ~/.datacode/native/
+# copy the rust-browser binary to ~/.datacode/dataweb/ or PATH
+```
+
+`rust-browser` is a runtime dependency: DataWeb starts it as a child process.
+See the [DataWeb README](https://github.com/igornet0/DataWeb) for the pinned
+RustBrowser revision, platform matrix, version compatibility, search paths,
+`DATACODE_NATIVE_PATH` / `DATAWEB_BROWSER_BIN`, and update/remove steps.
+
+Without DataWeb, `from web import browser` fails with a
+missing-optional-module error that points to DataWeb. `net.http` and `net.data`
+are unaffected and work without any optional module.
 
 ```datacode
 from web import browser
@@ -71,9 +53,7 @@ page.close()
 
 `browser.open(url, headless?, user_agent?, headers?, stealth?, options?, profile?)` or an options object.
 
-### Stealth mode
-
-Anti-bot / stealth automation (Chromium flags + JS patches + optional persistent profile). HTTP client is unaffected.
+### Options
 
 ```datacode
 from web import browser
@@ -94,12 +74,14 @@ page.close()
 
 | Option | Description |
 |--------|-------------|
-| `stealth` | Enable `StealthBrowserDriver` layer |
-| `profile` | Chromium user-data dir (cookies, localStorage, prefs) |
-| `locale` / `timezone` / `viewport` | Environment fingerprint helpers |
-| `headless` | Headless Chromium (`false` by default) |
+| `stealth` | Accepted for API compatibility |
+| `profile` | Persistent browser data dir (cookies, storage) |
+| `locale` / `timezone` / `viewport` | Environment hints (`viewport` resizes the tab) |
+| `headless` | Accepted for API compatibility; the Servo content process is offscreen either way |
+| `user_agent` / `headers` | Accepted for API compatibility |
 
-Stealth is a swappable driver layer (`Standard` → `StealthBrowserDriver` → Chromium). Page API (`goto`, `click`, `type`, …) does not change.
+The page API (`goto`, `click`, `type`, …) is unchanged by the Servo-based
+runtime.
 
 ### `WebPage` methods / properties
 
@@ -109,14 +91,19 @@ Stealth is a swappable driver layer (`Standard` → `StealthBrowserDriver` → C
 
 Returned by `find` / `find_all`: `click`, `text`, `html`, `type`, `fill`, `clear`, `attr`, property `attributes`.
 
-Open pages are closed automatically when the DataCode run finishes (and on WebSocket client cleanup).
+Open pages are closed automatically when the DataCode run finishes, via the
+module's `cleanup` hook; `page.close()` closes one page explicitly. Repeated
+cleanup is safe.
 
-Under Restricted policy, `net.browser` is denied.
+Under Restricted policy, `net.browser` is denied before any page operation.
 
-## Data
+## Data and browser pages
+
+HTML/JSON processing lives in the built-in `net` module, not in `web`:
 
 ```datacode
-from web import browser, data
+from web import browser
+from net import data
 
 page = browser.open("https://example.com/products", true)
 products = data.extract(page, ".product", {
@@ -127,13 +114,19 @@ products = data.extract(page, ".product", {
 table products = data.table(products)
 ```
 
-- `data.table(source, selector?)` — HTML `<table>`, `WebPage`/`WebElement`, `HttpResponse` JSON, or array of objects → `Table`
-- `data.extract(source, schema)` — one record (wrapped in an array)
-- `data.extract(source, item_selector, schema)` — all matching items
-
-`typeof`: `"http_response"`, `"web_page"`, `"web_element"`.
+See [`net`](../net/README.md) for `data.table` / `data.extract` and the HTTP
+client.
 
 ## Examples
 
-- [examples/en/16-web/](../../../../examples/en/16-web/)
-- RU: [examples/ru/16-web/](../../../../examples/ru/16-web/)
+Full runnable examples: [`examples/en/16-web/`](../../../../../examples/en/16-web/)
+(RU: [`examples/ru/16-web/`](../../../../../examples/ru/16-web/)).
+
+| File | What it shows |
+|------|---------------|
+| `03-browser.dc` | First `browser.open`, `text` / `html` / `screenshot` |
+| `04-browser-stealth.dc` | Named options and an options object |
+| `05-browser-navigation.dc` | `goto`, `wait_for`, `wait_for_navigation`, `close` |
+| `06-browser-forms.dc` | `type`, `fill`, `clear`, `select`, `click`, cookies |
+| `07-browser-extract.dc` | `find`, `find_all`, `WebElement`, `data.extract` |
+| `08-browser-screenshots.dc` | `screenshot`, persistent `profile`, `viewport` |

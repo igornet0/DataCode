@@ -558,158 +558,6 @@ pub fn get_global_tables(
     Ok(tables)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{export_to_sqlite, get_global_tables, FkCheckMode};
-    use rusqlite::Connection;
-
-    #[test]
-    fn get_global_tables_finds_script_local_tables() {
-        let source = r#"
-users = table([[1, "Alice"]], ["id", "name"])
-orders = table([[1, 100]], ["user_id", "amount"])
-"#;
-        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
-        let tables = get_global_tables(&mut vm).expect("get_global_tables should succeed");
-        assert!(
-            tables.contains_key("users") && tables.contains_key("orders"),
-            "expected users and orders, got keys={:?}",
-            tables.keys().collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn exported_tables_are_explicit_globals_only() {
-        let source = r#"
-global g = table([[1]], ["a"])
-tmp = table([[2]], ["b"])
-global merged = table([], ["a"])
-merged = merge_tables(tables=[merged, g])
-"#;
-        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
-        let tables = super::get_exported_tables(&mut vm).expect("get_exported_tables");
-        let mut names: Vec<_> = tables.keys().cloned().collect();
-        names.sort();
-        assert_eq!(names, vec!["g".to_string(), "merged".to_string()]);
-        assert_eq!(tables["merged"].borrow().len(), 1, "reassigned global keeps its latest value");
-        // Name lookup for save_tables_sqlite still sees locals.
-        assert!(get_global_tables(&mut vm).unwrap().contains_key("tmp"));
-    }
-
-    #[test]
-    fn get_global_tables_falls_back_to_global_names() {
-        let source = r#"
-global users = table([
-    [1, "Алиса", "Разработка"],
-    [2, "Боб", "Маркетинг"]
-], ["id", "name", "department"])
-print(len(users))
-"#;
-
-        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
-        let tables = get_global_tables(&mut vm).expect("get_global_tables should succeed");
-        assert!(
-            tables.contains_key("users"),
-            "expected users table in globals, got keys={:?}",
-            tables.keys().collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn build_model_exports_scalar_globals_to_datacode_variables() {
-        let source = r#"
-global categories = table([], ["id", "name"])
-global sum_amount_sum = 0
-sum_amount_sum = 10000
-"#;
-        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
-        assert!(
-            vm.get_explicit_global_names()
-                .values()
-                .any(|n| n == "sum_amount_sum"),
-            "expected sum_amount_sum in explicit_global_names, got {:?}",
-            vm.get_explicit_global_names().values().collect::<Vec<_>>()
-        );
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let db_path = dir.path().join("scalars.db");
-        export_to_sqlite(
-            &mut vm,
-            db_path.to_str().unwrap(),
-            false,
-            FkCheckMode::Strict,
-        )
-        .expect("export");
-
-        let conn = Connection::open(&db_path).expect("open db");
-        let (var_type, value): (String, String) = conn
-            .query_row(
-                "SELECT variable_type, value FROM _datacode_variables WHERE variable_name = 'sum_amount_sum'",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .expect("sum_amount_sum row in _datacode_variables");
-        assert_eq!(value, "10000");
-        assert!(
-            var_type == "Int" || var_type == "Number" || var_type == "Float",
-            "unexpected type {var_type}"
-        );
-
-        let names: Vec<String> = {
-            let mut stmt = conn
-                .prepare("SELECT variable_name FROM _datacode_variables ORDER BY variable_name")
-                .unwrap();
-            stmt.query_map([], |r| r.get(0))
-                .unwrap()
-                .map(|x| x.unwrap())
-                .collect()
-        };
-        assert!(
-            names.contains(&"categories".to_string()),
-            "expected categories table metadata, got {names:?}"
-        );
-        assert!(
-            names.contains(&"sum_amount_sum".to_string()),
-            "expected sum_amount_sum metadata, got {names:?}"
-        );
-    }
-
-    #[test]
-    fn sqlite_export_one_pass_and_foreign_key_list() {
-        let source = r#"
-global users = table([[1, "a"], [2, "b"]], ["id", "name"])
-global orders = table([[1, 1, 100], [2, 2, 200]], ["id", "user_id", "amount"])
-"#;
-        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
-        let dir = tempfile::tempdir().expect("tempdir");
-        let db_path = dir.path().join("export_test.db");
-        export_to_sqlite(
-            &mut vm,
-            db_path.to_str().unwrap(),
-            false,
-            FkCheckMode::Strict,
-        )
-        .expect("export");
-
-        let conn = Connection::open(&db_path).expect("open db");
-        conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
-        let mut stmt = conn
-            .prepare("SELECT COUNT(*) FROM pragma_foreign_key_list('orders')")
-            .unwrap();
-        let n: i64 = stmt.query_row([], |r| r.get(0)).unwrap();
-        assert!(n >= 1, "expected at least one FK on orders, got {}", n);
-
-        let user_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
-            .unwrap();
-        let order_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM orders", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(user_count, 2);
-        assert_eq!(order_count, 2);
-    }
-}
-
 /// Таблицы в VM могут быть `TableData::View` (например `table([...])`); для экспорта нужен flat-owned ряд.
 fn materialize_view_tables_for_sqlite(vm: &Vm, table_infos: &[TableInfo]) -> Result<(), String> {
     use crate::vm::store_convert::load_value;
@@ -1539,11 +1387,165 @@ fn get_value_type_name(value: &Value) -> &str {
         Value::DataSource(_) => "DataSource",
         Value::DataSourceResponse(_) => "DataSourceResponse",
         Value::HttpResponse(_) => "HttpResponse",
-        Value::WebPage(_) => "WebPage",
-        Value::WebElement(_) => "WebElement",
         Value::Enumerate { .. } => "Enumerate",
         Value::Iterable(_) => "Iterable",
         Value::Generator(_) => "Generator",
         Value::Ellipsis => "Ellipsis",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{export_to_sqlite, get_global_tables, FkCheckMode};
+    use rusqlite::Connection;
+
+    #[test]
+    fn get_global_tables_finds_script_local_tables() {
+        let source = r#"
+users = table([[1, "Alice"]], ["id", "name"])
+orders = table([[1, 100]], ["user_id", "amount"])
+"#;
+        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
+        let tables = get_global_tables(&mut vm).expect("get_global_tables should succeed");
+        assert!(
+            tables.contains_key("users") && tables.contains_key("orders"),
+            "expected users and orders, got keys={:?}",
+            tables.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn exported_tables_are_explicit_globals_only() {
+        let source = r#"
+global g = table([[1]], ["a"])
+tmp = table([[2]], ["b"])
+global merged = table([], ["a"])
+merged = merge_tables(tables=[merged, g])
+"#;
+        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
+        let tables = super::get_exported_tables(&mut vm).expect("get_exported_tables");
+        let mut names: Vec<_> = tables.keys().cloned().collect();
+        names.sort();
+        assert_eq!(names, vec!["g".to_string(), "merged".to_string()]);
+        assert_eq!(
+            tables["merged"].borrow().len(),
+            1,
+            "reassigned global keeps its latest value"
+        );
+        // Name lookup for save_tables_sqlite still sees locals.
+        assert!(get_global_tables(&mut vm).unwrap().contains_key("tmp"));
+    }
+
+    #[test]
+    fn get_global_tables_falls_back_to_global_names() {
+        let source = r#"
+global users = table([
+    [1, "Алиса", "Разработка"],
+    [2, "Боб", "Маркетинг"]
+], ["id", "name", "department"])
+print(len(users))
+"#;
+
+        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
+        let tables = get_global_tables(&mut vm).expect("get_global_tables should succeed");
+        assert!(
+            tables.contains_key("users"),
+            "expected users table in globals, got keys={:?}",
+            tables.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn build_model_exports_scalar_globals_to_datacode_variables() {
+        let source = r#"
+global categories = table([], ["id", "name"])
+global sum_amount_sum = 0
+sum_amount_sum = 10000
+"#;
+        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
+        assert!(
+            vm.get_explicit_global_names()
+                .values()
+                .any(|n| n == "sum_amount_sum"),
+            "expected sum_amount_sum in explicit_global_names, got {:?}",
+            vm.get_explicit_global_names().values().collect::<Vec<_>>()
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("scalars.db");
+        export_to_sqlite(
+            &mut vm,
+            db_path.to_str().unwrap(),
+            false,
+            FkCheckMode::Strict,
+        )
+        .expect("export");
+
+        let conn = Connection::open(&db_path).expect("open db");
+        let (var_type, value): (String, String) = conn
+            .query_row(
+                "SELECT variable_type, value FROM _datacode_variables WHERE variable_name = 'sum_amount_sum'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("sum_amount_sum row in _datacode_variables");
+        assert_eq!(value, "10000");
+        assert!(
+            var_type == "Int" || var_type == "Number" || var_type == "Float",
+            "unexpected type {var_type}"
+        );
+
+        let names: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT variable_name FROM _datacode_variables ORDER BY variable_name")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(|x| x.unwrap())
+                .collect()
+        };
+        assert!(
+            names.contains(&"categories".to_string()),
+            "expected categories table metadata, got {names:?}"
+        );
+        assert!(
+            names.contains(&"sum_amount_sum".to_string()),
+            "expected sum_amount_sum metadata, got {names:?}"
+        );
+    }
+
+    #[test]
+    fn sqlite_export_one_pass_and_foreign_key_list() {
+        let source = r#"
+global users = table([[1, "a"], [2, "b"]], ["id", "name"])
+global orders = table([[1, 1, 100], [2, 2, 200]], ["id", "user_id", "amount"])
+"#;
+        let (_v, mut vm) = crate::run_with_vm(source).expect("run_with_vm should succeed");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("export_test.db");
+        export_to_sqlite(
+            &mut vm,
+            db_path.to_str().unwrap(),
+            false,
+            FkCheckMode::Strict,
+        )
+        .expect("export");
+
+        let conn = Connection::open(&db_path).expect("open db");
+        conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT COUNT(*) FROM pragma_foreign_key_list('orders')")
+            .unwrap();
+        let n: i64 = stmt.query_row([], |r| r.get(0)).unwrap();
+        assert!(n >= 1, "expected at least one FK on orders, got {}", n);
+
+        let user_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+            .unwrap();
+        let order_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM orders", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(user_count, 2);
+        assert_eq!(order_count, 2);
     }
 }

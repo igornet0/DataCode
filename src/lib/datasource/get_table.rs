@@ -61,7 +61,7 @@ pub fn table_from_value_flattened(
                 table_from_value(value)
             }
         }
-        Value::Object(_) => Ok(documents_to_table(&[value.clone()], &opts)),
+        Value::Object(_) => Ok(documents_to_table(std::slice::from_ref(value), &opts)),
         _ => table_from_value(value),
     }
 }
@@ -91,11 +91,9 @@ fn extract_json_root(bytes: &[u8], root: &str) -> Result<Vec<u8>, DataSourceErro
     for part in root.split('.') {
         value = navigate_json(value, part)?;
     }
-  Ok(serde_json::to_vec(&value_to_json(&value)).map_err(|e| {
-        DataSourceError::Parse {
-            message: format!("JSON serialize: {}", e),
-        }
-    })?)
+    serde_json::to_vec(&value_to_json(&value)).map_err(|e| DataSourceError::Parse {
+        message: format!("JSON serialize: {}", e),
+    })
 }
 
 fn navigate_json(value: Value, key: &str) -> Result<Value, DataSourceError> {
@@ -195,7 +193,7 @@ pub fn table_from_value(value: &Value) -> Result<Table, DataSourceError> {
                 message: "cannot convert array to table".to_string(),
             })
         }
-        Value::Object(_) => json_array_objects_to_table(&[value.clone()]),
+        Value::Object(_) => json_array_objects_to_table(std::slice::from_ref(value)),
         _ => Err(DataSourceError::Parse {
             message: format!(
                 "expected table data, got {}",

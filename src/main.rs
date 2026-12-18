@@ -39,8 +39,13 @@ fn main() {
             debug::set_debug(config.debug);
             execute_file(config);
         }
-        Ok(cli::CliArgs::Repl) => {
-            if let Err(e) = gui::run_with_event_loop(repl::run_repl) {
+        Ok(cli::CliArgs::Repl(force_headless)) => {
+            if cli::resolve_headless(force_headless) {
+                // No display / explicit headless: run REPL directly, no `winit` event loop.
+                if let Err(e) = repl::run_repl() {
+                    eprintln!("Ошибка: {}", e);
+                }
+            } else if let Err(e) = gui::run_with_event_loop(repl::run_repl) {
                 eprintln!("Ошибка: {}", e);
             }
         }
@@ -57,6 +62,12 @@ fn execute_file(config: cli::FileExecutionConfig) {
         resolve_env_and_packages,
     };
     use std::path::Path;
+
+    // Until the GUI event loop is actually created (see `gui::run_with_event_loop`,
+    // which calls `init_plot_system` and flips the mode to GUI), treat the process
+    // as headless so no plot native touches an uninitialized plot system.
+    let headless = config.no_gui || cli::resolve_headless(config.headless);
+    data_code::plot::ExecutionMode::set(data_code::plot::ExecutionMode::Headless);
 
     let native_lib_resolved: Option<PathBuf> = config.native_lib.as_ref().map(|s| {
         let p = Path::new(s);
@@ -244,8 +255,9 @@ fn execute_file(config: cli::FileExecutionConfig) {
                 }
             } else {
                 // Normal execution without export
-                if config.no_gui {
-                    // Run in main thread: script output (print) is visible; no plot windows
+                if headless {
+                    // Run in main thread: script output (print) is visible; no plot windows.
+                    // `plot.save()` still works (offscreen renderer).
                     match data_code::run_with_vm_with_main_args_and_lib(
                         &source,
                         Some(script_args),

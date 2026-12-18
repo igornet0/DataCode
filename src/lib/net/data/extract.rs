@@ -2,8 +2,8 @@
 
 use crate::common::table::Table;
 use crate::common::value::Value;
-use crate::web::args::object_entries;
-use crate::web::error::WebError;
+use crate::net::args::object_entries;
+use crate::net::error::WebError;
 use scraper::{Html, Selector};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -57,9 +57,11 @@ fn parse_field_spec(spec: &Value) -> Result<FieldSpec, WebError> {
 pub fn table_from_html(html: &str, selector: Option<&str>) -> Result<Table, WebError> {
     let document = Html::parse_document(html);
     let table_sel = if let Some(sel) = selector {
-        Selector::parse(sel).map_err(|e| WebError::value(format!("invalid selector '{}': {:?}", sel, e)))?
+        Selector::parse(sel)
+            .map_err(|e| WebError::value(format!("invalid selector '{}': {:?}", sel, e)))?
     } else {
-        Selector::parse("table").map_err(|e| WebError::value(format!("invalid selector: {:?}", e)))?
+        Selector::parse("table")
+            .map_err(|e| WebError::value(format!("invalid selector: {:?}", e)))?
     };
     let table_el = document
         .select(&table_sel)
@@ -103,7 +105,7 @@ pub fn table_from_html(html: &str, selector: Option<&str>) -> Result<Table, WebE
 pub fn extract_one(html: &str, schema: &HashMap<String, FieldSpec>) -> Result<Value, WebError> {
     let document = Html::parse_document(html);
     let root = document.root_element();
-    Ok(extract_from_element(&root, schema)?)
+    extract_from_element(&root, schema)
 }
 
 /// Extract all items matching `item_selector`, each with relative field schema.

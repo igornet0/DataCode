@@ -204,7 +204,7 @@ pub fn merge_global_names(
         }
         global_names.insert(*idx, name.clone());
     }
-    for (_chunk_idx, name) in chunk_explicit_global_names {
+    for name in chunk_explicit_global_names.values() {
         if explicit_global_names.values().any(|n| n == name) {
             continue;
         }

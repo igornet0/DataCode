@@ -1,6 +1,6 @@
 # Пример HTTP-клиента (нужен доступ в сеть)
 
-from web import http
+from net import http
 
 response = http.get("https://httpbin.org/get", {
     params: { foo: "bar" },

@@ -130,9 +130,9 @@ fn inline_pairs(map: &ObjectKind) -> Vec<(String, Value)> {
     match map {
         ObjectKind::Inline(pairs) => pairs
             .iter()
-            .filter_map(|(k, v)| match k {
-                Value::String(s) => Some((s.clone(), v.clone())),
-                _ => Some((k.to_string(), v.clone())),
+            .map(|(k, v)| match k {
+                Value::String(s) => (s.clone(), v.clone()),
+                _ => (k.to_string(), v.clone()),
             })
             .collect(),
         ObjectKind::Legacy(hm) => hm

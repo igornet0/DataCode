@@ -20,6 +20,11 @@ impl ArchiveData {
         }
     }
 
+    /// Whether the archive source is empty (zero-byte file or buffer).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn as_slice(&self) -> &[u8] {
         match self {
             ArchiveData::Mmap(m) => m.as_ref(),

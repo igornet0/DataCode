@@ -61,8 +61,8 @@ pub(super) fn dispatch_call_arms(
                 vm_ptr,
             )
         }
-        Value::PluginOpaque { .. } => {
-            let Some(native_idx) = (unsafe { (*vm_ptr).plugin_call_native }) else {
+        Value::PluginOpaque { tag, .. } => {
+            let Some(native_idx) = (unsafe { (*vm_ptr).plugin_call_native_for_tag(tag) }) else {
                 let error = ExceptionHandler::runtime_error(
                     &frames,
                     "Plugin opaque call requires a native module that exports native_plugin_call"

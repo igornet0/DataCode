@@ -1233,7 +1233,7 @@ len(s)
         assert!(r.is_ok(), "run failed: {:?}", r);
         if let Ok(data_code::Value::Number(v)) = r {
             // range(n) is 0..n-1; id > n/2 yields (n/2 - 1) rows, +1 push
-            let expected = (N / 2) as u32;
+            let expected = N / 2;
             assert_eq!(v as u32, expected, "expected {} rows", expected);
         }
         println!(
@@ -1485,7 +1485,7 @@ len(m)
 
         let start = Instant::now();
         for _ in 0..100 {
-            let _ = native_primary_key(&[pk_col.clone()]);
+            let _ = native_primary_key(std::slice::from_ref(&pk_col));
             let _ = native_relate(&[pk_col.clone(), fk_col.clone()]);
         }
         let elapsed = start.elapsed();

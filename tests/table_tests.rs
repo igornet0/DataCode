@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_with_headerT_transposed_csv() {
+    fn test_read_with_header_t_transposed_csv() {
         let csv_path = get_test_data_path("transposed_source.csv");
         let source = format!(
             r#"
@@ -603,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_with_headerT_transposed_data() {
+    fn test_read_with_header_t_transposed_data() {
         let csv_path = get_test_data_path("transposed_source.csv");
         let source = format!(
             r#"
@@ -616,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_with_headerT_column_filter() {
+    fn test_read_with_header_t_column_filter() {
         let csv_path = get_test_data_path("transposed_source.csv");
         let source = format!(
             r#"
@@ -629,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_header_and_headerT_mutual_exclusion() {
+    fn test_read_header_and_header_t_mutual_exclusion() {
         let csv_path = get_test_data_path("sample.csv");
         let source = format!(
             r#"

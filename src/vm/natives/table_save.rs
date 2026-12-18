@@ -137,9 +137,7 @@ fn binding_name_for_table(table_rc: &Rc<RefCell<Table>>) -> Option<String> {
     if let Some(name) = table_rc.borrow().name.clone().filter(|n| !n.is_empty()) {
         return Some(name);
     }
-    let Some(ptr) = current_vm_ptr() else {
-        return None;
-    };
+    let ptr = current_vm_ptr()?;
     let vm = unsafe { &mut *ptr };
     let global_len = vm.get_globals().len();
     let global_name_map: std::collections::BTreeMap<usize, String> = vm

@@ -8,7 +8,7 @@ use crate::common::{
     value_store::{ValueId, NULL_VALUE_ID},
 };
 use crate::vm::context_guards::{
-    ClearScriptArgvGuard, PlotContextGuard, RunContextGuard, WebBrowserCleanupGuard,
+    ClearScriptArgvGuard, NativeModuleCleanupGuard, PlotContextGuard, RunContextGuard,
 };
 use crate::vm::frame::{CallFrame, CALL_FRAME_FUNCTION_INDEX_MAIN};
 use crate::vm::global_slot::GlobalSlot;
@@ -61,7 +61,7 @@ pub fn execute_run(
     crate::plot::PlotContext::set_current(plot_ctx);
     let plot_ctx_ptr = vm.get_plot_context_mut_ptr();
     let _plot_guard = PlotContextGuard(plot_ctx_ptr);
-    let _web_browser_guard = WebBrowserCleanupGuard;
+    let _native_cleanup_guard = NativeModuleCleanupGuard(vm as *mut Vm);
 
     vm.merge_global_names_from_chunk(chunk);
     vm.mark_unassigned_globals(chunk);

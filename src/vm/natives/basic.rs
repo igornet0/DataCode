@@ -575,7 +575,15 @@ fn plugin_opaque_type_name_via_abi(arg: &Value) -> Option<String> {
     let vm_ptr = current_vm_ptr();
     let vm_ptr = vm_ptr?;
     unsafe {
-        let vm = &mut *vm_ptr;
+        let vm = &*vm_ptr;
+        // ABI 1.5+: the module declared its opaque tags, so the name is static and
+        // no per-call hook is needed. This keeps several modules (`ml`, `dataweb`)
+        // from fighting over the legacy single-slot hook.
+        if let Value::PluginOpaque { tag, .. } = arg {
+            if let Some(name) = vm.plugin_opaque_type_name(*tag) {
+                return Some(name.to_string());
+            }
+        }
         let native_idx = vm.plugin_typeof_opaque?;
         let builtin_count = vm.builtin_natives_count();
         let abi_natives = vm.get_abi_natives();
@@ -707,8 +715,6 @@ pub fn native_typeof(args: &[Value]) -> Value {
         Value::DataSource(_) => "datasource",
         Value::DataSourceResponse(_) => "response",
         Value::HttpResponse(_) => "http_response",
-        Value::WebPage(_) => "web_page",
-        Value::WebElement(_) => "web_element",
         Value::Enumerate { .. } => "enumerate",
         Value::Generator(_) => "generator",
         Value::Ellipsis => "ellipsis",
@@ -898,8 +904,6 @@ fn native_isinstance_impl(args: &[Value]) -> Value {
         Value::DataSource(_) => type_name_lower == "datasource",
         Value::DataSourceResponse(_) => type_name_lower == "response",
         Value::HttpResponse(_) => type_name_lower == "http_response",
-        Value::WebPage(_) => type_name_lower == "web_page",
-        Value::WebElement(_) => type_name_lower == "web_element",
         Value::Enumerate { .. } => type_name_lower == "enumerate",
         Value::Iterable(_) => type_name_lower == "iterable",
         Value::Generator(_) => type_name_lower == "generator",

@@ -25,7 +25,7 @@ datacode examples/ru/07-websocket/dc/ws_app.dc --websocket --host 0.0.0.0 --port
 | Пути | Любой путь, который встроенная функция возвращает, печатает или пишет в ошибке, — относительно корня сессии (`./data/a.csv`). `path(...).exists`, `.is_file`, `.is_dir` проверяют VFS пакета, а не диск сервера |
 | Запись | `save()`, `save_csv`, `save_sqlite`, `save_tables_sqlite`, `response.save*`, `extract` архива, `system.fs.write`, файловые подключения `sqlite:` запрещены при **любой** `execute_policy` (защита диска сервера). `sqlite::memory:` разрешён. С `allow_write` запись идёт в папку сессии (ниже) |
 | Сведения о хосте | `system.env.get_home_dir()` / `get_temp_dir()` возвращают `"./"`; `get_username()`, `get_hostname()`, `system.env.get(...)`, `system.net.get_ip()` — `null`; `system.net.get_interfaces()` — `[]` |
-| Разрешения | `execute_policy` по умолчанию **`restricted`**: запрещены `system.fs.read`, `system.process.exec`, `system.env.set_env`, `web.http`, `web.browser` |
+| Разрешения | `execute_policy` по умолчанию **`restricted`**: запрещены `system.fs.read`, `system.process.exec`, `system.env.set_env`, `net.http`, `net.browser` |
 
 **Папка сессии** (`configure({"allow_write": true, "write_quota_mb": 50})`): у каждого клиентского соединения своя папка. Она создаётся только при первой записи и удаляется, когда клиент отключается. Пути — только относительные (`out/report.csv`), абсолютные пути и `..` отклоняются. Записанные файлы можно прочитать, вывести через `list_files` и проверить `.exists`; все возвращаемые пути имеют вид `./…`. Размер папки ограничен `write_quota_mb` (по умолчанию 50): запись сверх квоты завершается ошибкой, а файл удаляется.
 

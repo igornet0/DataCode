@@ -133,8 +133,13 @@ These modules are built into the runtime; no matching `.dc` file or package is n
 | `uuid` | UUID generation (v4, v7), parse, to_string, bytes, v3/v5 |
 | `system` | OS, runtime, paths, hardware, network, processes, FS, logs, permissions ([documentation](../2-language/modules/system/README.md)) |
 | `database_engine` | DB engine and DatabaseCluster |
-| `web` | HTTP, browser automation, HTML→table ([documentation](../2-language/modules/web/README.md)) |
+| `net` | HTTP client, HTML/JSON→table ([documentation](../2-language/modules/net/README.md)) |
 | `websocket` / `ws` | WebSocket server and DCP session helpers |
+
+Optional external modules are **not** built in and must be installed
+separately: `web` provides `web.browser` through
+[DataWeb](https://github.com/igornet0/DataWeb). It is never available as
+`net.browser`. See the [external `web` documentation](../2-language/modules/web/README.md).
 
 Example:
 

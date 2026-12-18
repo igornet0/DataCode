@@ -32,7 +32,7 @@ mod tests {
         let (base, handle) = spawn_tiny_http_server();
         let code = format!(
             r##"
-from web import http
+from net import http
 url = "{}"
 response = http.get(url)
 if typeof(response) != "http_response" {{
@@ -56,7 +56,7 @@ if response.ok != true {{
         let (base, handle) = spawn_tiny_http_server();
         let code = format!(
             r##"
-from web import http
+from net import http
 url = "{}"
 opts = {{ "timeout": 10.0 }}
 response = http.get(url, opts)
@@ -78,7 +78,7 @@ if response.status != 200 {{
         let (base, handle) = spawn_tiny_http_server();
         let code = format!(
             r##"
-from web import http
+from net import http
 response = http.get("{}")
 if response.status != 200 {{
     throw "bad status"

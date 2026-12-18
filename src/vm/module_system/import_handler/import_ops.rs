@@ -159,6 +159,12 @@ fn ensure_module_loaded(
         loaded_modules.insert(module_name.to_string());
         return Ok(());
     }
+    // Optional external modules are provided by native plugins (for example
+    // DataWeb owns `web.browser`) and must never fall back to a local file or a
+    // built-in implementation.
+    if modules::is_optional_module(module_name) {
+        return Err(modules::optional_module_missing_error(module_name, line));
+    }
     // `.dc` files and packages are program modules (`program_modules::import_dc_module`); what
     // is left here is a native plugin module.
     let base_path =
@@ -176,6 +182,7 @@ fn ensure_module_loaded(
                 module_name,
                 &module_object,
                 sidecar.plugin_hooks.as_ref(),
+                &sidecar.opaque_types,
             );
             (*vm_ptr).merge_abi_export_param_meta(sidecar.export_param_meta);
         }
@@ -246,6 +253,12 @@ pub(crate) fn handle_import(
 
     if loaded_modules.contains(&module_name) {
         return Ok(VMStatus::Continue);
+    }
+    // Optional external module (provided at startup by a native plugin, e.g.
+    // DataWeb -> `web.browser`). Distinguish it from built-ins and from local
+    // `.dc` modules so a missing plugin yields a clear install hint.
+    if modules::is_optional_module(&module_name) {
+        return Err(modules::optional_module_missing_error(&module_name, line));
     }
     if !modules::is_known_module(&module_name) {
         use crate::vm::program_modules::{self as pm, DcImport};
@@ -340,7 +353,25 @@ pub(crate) fn handle_import_from(
     };
     let module_name = ops.module_name;
     let items_array = ops.items_array;
-    if !modules::is_known_module(&module_name) {
+    // The optional external `web` module is backed by DataWeb only. Report a
+    // clear install hint instead of silently loading a local `web.dc`.
+    if modules::is_optional_module(&module_name) && !loaded_modules.contains(&module_name) {
+        let error = ExceptionHandler::runtime_error(
+            &frames,
+            modules::optional_module_missing_message(&module_name),
+            line,
+        );
+        return ExceptionHandler::handle_exception_vm(
+            stack,
+            frames,
+            exception_handlers,
+            error,
+            value_store,
+            heavy_store,
+        );
+    }
+    // Optional external modules are never resolved as local `.dc` files.
+    if !modules::is_known_module(&module_name) && !modules::is_optional_module(&module_name) {
         use crate::vm::program_modules::{self as pm, DcImport};
         match pm::import_dc_module(
             &module_name,
@@ -498,6 +529,7 @@ pub(crate) fn handle_import_from(
                                     &module_name,
                                     &module_object,
                                     sidecar.plugin_hooks.as_ref(),
+                                    &sidecar.opaque_types,
                                 );
                                 (*vm_ptr)
                                     .merge_abi_export_param_meta(sidecar.export_param_meta);

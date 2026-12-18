@@ -1,17 +1,17 @@
 [workspace]
-members = [
-    "datacode_sdk",
-    "datacode_sdk/datacode_abi",
-]
+members = []
 
 exclude = [
+    "crates/datacode_sdk",
     "tests/test_lib/math_native",
     "tests/test_lib/ml_native",
 ]
 
+resolver = "2"
+
 [package]
 name = "data-code"
-version = "2.4.11"
+version = "2.5.0"
 edition = "2021"
 description = "ДатаКод - Интерактивный язык программирования для быстрой обработки данных"
 license = "MIT"
@@ -51,7 +51,7 @@ name = "datacode-server"
 path = "src/datacode_server_main.rs"
 
 [dependencies]
-datacode_abi = { path = "datacode_sdk/datacode_abi" }
+datacode_abi = { path = "crates/datacode_sdk/crates/datacode_abi" }
 
 # Async runtime for WebSocket server
 tokio = { version = "1", features = ["full"] }
@@ -99,7 +99,7 @@ rusqlite = { version = "0.30", features = ["bundled"] }
 # DataSource SQL / MongoDB drivers
 postgres = "0.19"
 bytes = "1"
-mysql = "25"
+mysql = { version = "25.0.1", default-features = false, features = ["rustls-tls","bigdecimal","binlog","buffer-pool","derive","frunk","rust_decimal","time"] }
 tiberius = { version = "0.12", default-features = false, features = ["chrono", "tds73", "rustls"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 mongodb = { version = "3", default-features = true }
@@ -140,10 +140,8 @@ unrar-ng = { version = "0.7", optional = true }
 # Registry index for `dpm add <name>` (same crate as DPM binary)
 ureq = { version = "2", default-features = true, features = ["tls"] }
 
-# Built-in `web` module: HTML parse + Chromium CDP automation
+# Built-in `net` module: HTML/JSON processing (browser automation lives in DataWeb's `web`)
 scraper = "0.20"
-chromiumoxide = { version = "0.7", default-features = true, features = ["tokio-runtime"] }
-futures = "0.3"
 
 # Global allocator: reduces contention under multi-threaded load (--features allocator_jemalloc)
 jemallocator = { version = "0.5", optional = true }

@@ -1003,8 +1003,8 @@ pub fn unary_negate(
     let line = get_line(frames);
     match value {
         Value::Number(n) => Ok(Value::Number(-n)),
-        Value::Int(i) => Ok(Value::Int(i.neg())),
-        Value::Float(f) => Ok(Value::Float(f.neg())),
+        Value::Int(i) => Ok(Value::Int(-*i)),
+        Value::Float(f) => Ok(Value::Float(-*f)),
         _ => {
             let error = ExceptionHandler::runtime_error(
                 frames,

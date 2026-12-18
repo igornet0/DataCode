@@ -1,0 +1,22 @@
+# Навигация и жизненный цикл страницы (нужен DataWeb)
+#
+# Страница — это opaque-дескриптор. `goto` переходит в той же вкладке,
+# `wait_for_navigation` ждёт загрузки нового документа, а `close` идемпотентен.
+
+from web import browser
+
+HOME = "https://httpbin.org/html"
+NEXT = "https://httpbin.org/links/10/0"
+
+page = browser.open(HOME, true)
+page.wait_for("h1", 30)
+print("заголовок:", page.text("h1"))
+print("длина html:", len(page.html()))
+
+page.goto(NEXT)
+page.wait_for_navigation(30)
+print("перешли, длина текста body:", len(page.text()))
+
+page.close()
+page.close()  # безопасно: повторное закрытие ничего не делает
+print("закрыто")

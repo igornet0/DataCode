@@ -1,6 +1,6 @@
 # HTML → таблицы / записи (без сети)
 
-from web import data
+from net import data
 
 html = """
 <table id="products">

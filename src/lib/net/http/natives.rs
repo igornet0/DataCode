@@ -1,13 +1,13 @@
-//! Natives for `web.http`.
+//! Natives for `net.http`.
 
 use crate::common::value::Value;
 use crate::datasource::get_table::table_from_value;
 use crate::file_io::value_serde::json_to_value;
-use crate::web::args::{parse_http_options, require_string};
-use crate::web::error::{raise, WebError};
-use crate::web::http::client;
-use crate::web::security::check_net_http;
-use crate::web::values::HttpResponse;
+use crate::net::args::{parse_http_options, require_string};
+use crate::net::error::{raise, WebError};
+use crate::net::http::client;
+use crate::net::security::check_net_http;
+use crate::net::values::HttpResponse;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -97,8 +97,8 @@ pub fn ensure_json(resp: &mut HttpResponse) -> Result<Value, WebError> {
     if text.trim().is_empty() {
         return Err(WebError::value("response body is empty; cannot parse JSON"));
     }
-    let parsed: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| WebError::value(format!("invalid JSON: {}", e)))?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| WebError::value(format!("invalid JSON: {}", e)))?;
     let value = json_to_value(parsed).map_err(|e| WebError::value(e.message()))?;
     resp.json_cache = Some(value.clone());
     Ok(value)

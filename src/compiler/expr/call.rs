@@ -738,83 +738,6 @@ fn resolve_same_class_delegate_ctor(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    #[test]
-    fn resolve_constructor_name_uses_unique_typed_overload_when_arg_type_unknown() {
-        let function_names = vec!["Deque::new_1_int".to_string()];
-        let globals = HashMap::new();
-        let args = vec![Arg::Positional(Expr::Binary {
-            left: Box::new(Expr::Call {
-                name: "len".to_string(),
-                args: vec![Arg::Positional(Expr::Variable {
-                    name: "s".to_string(),
-                    line: 1,
-                })],
-                line: 1,
-            }),
-            op: crate::parser::ast::BinaryOpKind::Builtin(crate::lexer::TokenKind::Plus),
-            right: Box::new(Expr::Literal {
-                value: Value::Number(4.0),
-                line: 1,
-            }),
-            line: 1,
-        })];
-        assert_eq!(
-            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
-            "Deque::new_1_int"
-        );
-    }
-
-    #[test]
-    fn resolve_constructor_name_prefers_inferred_literal_type() {
-        let function_names = vec![
-            "Deque::new_1".to_string(),
-            "Deque::new_1_int".to_string(),
-        ];
-        let globals = HashMap::new();
-        let args = vec![Arg::Positional(Expr::Literal {
-            value: Value::Number(4.0),
-            line: 1,
-        })];
-        assert_eq!(
-            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
-            "Deque::new_1_int"
-        );
-    }
-
-    #[test]
-    fn constructor_arity_from_name_parses_typed_suffix() {
-        assert_eq!(
-            constructor_arity_from_name("HashSet", "HashSet::new_1"),
-            Some(1)
-        );
-        assert_eq!(
-            constructor_arity_from_name("Deque", "Deque::new_1_int"),
-            Some(1)
-        );
-    }
-
-    fn resolve_constructor_name_keeps_base_when_multiple_typed_overloads() {
-        let function_names = vec![
-            "Foo::new_1_int".to_string(),
-            "Foo::new_1_str".to_string(),
-        ];
-        let globals = HashMap::new();
-        let args = vec![Arg::Positional(Expr::Variable {
-            name: "x".to_string(),
-            line: 1,
-        })];
-        assert_eq!(
-            resolve_constructor_name("Foo", &args, &function_names, &globals, None),
-            "Foo::new_1"
-        );
-    }
-}
-
 /// True if class name is "Settings" or has Settings as an ancestor (used for 1-arg call expansion).
 fn is_in_settings_chain(
     name: &str,
@@ -2043,5 +1966,77 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
             line: expr.line(),
             file: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn resolve_constructor_name_uses_unique_typed_overload_when_arg_type_unknown() {
+        let function_names = vec!["Deque::new_1_int".to_string()];
+        let globals = HashMap::new();
+        let args = vec![Arg::Positional(Expr::Binary {
+            left: Box::new(Expr::Call {
+                name: "len".to_string(),
+                args: vec![Arg::Positional(Expr::Variable {
+                    name: "s".to_string(),
+                    line: 1,
+                })],
+                line: 1,
+            }),
+            op: crate::parser::ast::BinaryOpKind::Builtin(crate::lexer::TokenKind::Plus),
+            right: Box::new(Expr::Literal {
+                value: Value::Number(4.0),
+                line: 1,
+            }),
+            line: 1,
+        })];
+        assert_eq!(
+            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
+            "Deque::new_1_int"
+        );
+    }
+
+    #[test]
+    fn resolve_constructor_name_prefers_inferred_literal_type() {
+        let function_names = vec!["Deque::new_1".to_string(), "Deque::new_1_int".to_string()];
+        let globals = HashMap::new();
+        let args = vec![Arg::Positional(Expr::Literal {
+            value: Value::Number(4.0),
+            line: 1,
+        })];
+        assert_eq!(
+            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
+            "Deque::new_1_int"
+        );
+    }
+
+    #[test]
+    fn constructor_arity_from_name_parses_typed_suffix() {
+        assert_eq!(
+            constructor_arity_from_name("HashSet", "HashSet::new_1"),
+            Some(1)
+        );
+        assert_eq!(
+            constructor_arity_from_name("Deque", "Deque::new_1_int"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn resolve_constructor_name_keeps_base_when_multiple_typed_overloads() {
+        let function_names = vec!["Foo::new_1_int".to_string(), "Foo::new_1_str".to_string()];
+        let globals = HashMap::new();
+        let args = vec![Arg::Positional(Expr::Variable {
+            name: "x".to_string(),
+            line: 1,
+        })];
+        assert_eq!(
+            resolve_constructor_name("Foo", &args, &function_names, &globals, None),
+            "Foo::new_1"
+        );
     }
 }

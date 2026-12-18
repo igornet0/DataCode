@@ -1,10 +1,16 @@
-# Browser automation (requires Chrome/Chromium)
+# Browser automation (requires DataWeb: https://github.com/igornet0/DataWeb)
+#
+# `browser.open()` returns a page handle. `true` is the headless flag; the
+# Servo content process is offscreen either way, so it only keeps the call
+# compatible with the historical DataCode API.
 
-from web import browser, data
+from web import browser
 
-page = browser.open("https://example.com", true)
-print("title text:", page.text("h1"))
+page = browser.open("https://httpbin.org/html", true)
+page.wait_for("h1", 30)
+
+print("heading:", page.text("h1"))
+print("html length:", len(page.html()))
+
 page.screenshot("./example.png")
-html = page.html()
 page.close()
-print("html length:", len(html))

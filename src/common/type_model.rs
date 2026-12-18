@@ -67,8 +67,6 @@ pub fn is_mutable_value(v: &Value) -> bool {
         | Value::DataSource(_)
         | Value::DataSourceResponse(_)
         | Value::HttpResponse(_)
-        | Value::WebPage(_)
-        | Value::WebElement(_)
         | Value::Enumerate { .. }
         | Value::Iterable(_)
         | Value::Generator(_)

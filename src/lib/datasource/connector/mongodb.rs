@@ -12,7 +12,7 @@ use crate::datasource::normalize::{
 };
 use crate::datasource::request::{GetTableSpec, RequestSpec, SendTableSpec};
 use crate::datasource::response::DataSourceResponse;
-use crate::web::browser::runtime::block_on;
+use crate::async_bridge::block_on;
 use bson::{Bson, Document};
 use chrono::{FixedOffset, TimeZone, Utc};
 use futures_util::TryStreamExt;
@@ -302,7 +302,7 @@ impl ConnectorBackend for MongoConnector {
                 block_on(async { coll.drop().await.map_err(map_mongo_err) })?;
                 format!("{{\"dropped\": \"{}\"}}", coll_name)
             }
-            "find" | _ => {
+            _ => {
                 let coll_name = self.collection_name(spec.collection.as_deref())?.to_string();
                 let filter = Self::build_filter_doc(spec.filter.as_ref(), spec.native.as_ref())?;
                 let docs = if let Some(agg) = &spec.aggregation {

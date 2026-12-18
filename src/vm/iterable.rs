@@ -658,7 +658,7 @@ pub fn iterable_next(inner: &mut IterableInner, vm: &mut Vm) -> Result<Option<Va
         }
         IterableInner::SpecialInstance { receiver_id } => {
             match crate::vm::special_methods::dispatch_special_by_id(*receiver_id, "@next", &[]) {
-                Ok(Some(v)) if matches!(v, Value::Null) => Ok(None),
+                Ok(Some(Value::Null)) => Ok(None),
                 Ok(Some(v)) => Ok(Some(v)),
                 Ok(None) => Err(runtime(0, "missing `@next` during iteration")),
                 Err(e) => Err(e),

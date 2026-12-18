@@ -46,6 +46,7 @@ Examples are organized by topics, progressing from simple to complex (same numbe
 - **14-modules / 14-модули** — Modules and packages / Модули и пакеты
 - **15-datasource** — HTTP / file / SQLite DataSource
 - **16-crypto / 16-крипто** — Cryptography globals and `crypto` module
+- **16-web** — `net.http` / `net.data` and `web.browser` via DataWeb
 - **17-process-gpu** — `system` GPU and benchmarks
 - **18-debug** — VM debugging (`debug.operators()`)
 

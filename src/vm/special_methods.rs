@@ -150,7 +150,7 @@ pub fn try_dispatch_binary_arithmetic(
     method_name: &str,
     other: &Value,
 ) -> Result<Option<Value>, LangError> {
-    dispatch_special(receiver, method_name, &[other.clone()])
+    dispatch_special(receiver, method_name, std::slice::from_ref(other))
 }
 
 pub fn try_dispatch_binary_compare(
@@ -158,7 +158,7 @@ pub fn try_dispatch_binary_compare(
     method_name: &str,
     other: &Value,
 ) -> Result<Option<Value>, LangError> {
-    dispatch_special(receiver, method_name, &[other.clone()])
+    dispatch_special(receiver, method_name, std::slice::from_ref(other))
 }
 
 pub fn try_dispatch_unary_special(

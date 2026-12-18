@@ -333,7 +333,7 @@ pub fn set_to_repr_string(map: &SetMap, store: &mut ValueStore, heap: &HeavyStor
         .into_iter()
         .map(|id| load_value(id, store, heap))
         .collect();
-    items.sort_by(|a, b| a.to_string().cmp(&b.to_string()));
+    items.sort_by_cached_key(|v| v.to_string());
     if items.is_empty() {
         return "()".to_string();
     }

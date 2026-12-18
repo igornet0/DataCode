@@ -2540,7 +2540,7 @@ pub fn compile_class(
                 constructor_name
             );
             for (idx, method) in methods.iter().filter(|m| !m.is_special_method()).enumerate() {
-                if method_indices.get(&method.name).is_some() {
+                if method_indices.contains_key(&method.name) {
                     debug_println!(
                         "[DEBUG compile_class] Метод #{}: '{}' на this",
                         idx,
@@ -2724,7 +2724,7 @@ pub fn compile_class(
         // Конструкторы (new_0, new_1, ...) в объекте класса, чтобы Call(arity) в рантайме разрешался по ключу "new_{arity}".
         // Добавляем в class_metadata до создания константы; при мерже модуля Value::Function заменятся на ModuleFunction.
         let ctor_prefix_meta = format!("{}::new_", name);
-        for (global_name, _) in ctx.scope.globals.iter() {
+        for global_name in ctx.scope.globals.keys() {
             if let Some(suffix) = global_name.strip_prefix(&ctor_prefix_meta) {
                 // `new_v<k>`: constructor with *args / **kwargs, key kept as is.
                 if let Some(fixed) = suffix.strip_prefix('v') {

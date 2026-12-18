@@ -161,7 +161,7 @@ impl AbiBridgeContext {
             }),
             Value::Duration(d) => Ok(AbiValue::Duration {
                 secs: d.num_seconds(),
-                nanos: d.subsec_nanos() as i32,
+                nanos: d.subsec_nanos(),
             }),
             Value::Path(p) => {
                 let s = p.to_string_lossy();
@@ -286,6 +286,16 @@ impl AbiBridgeContext {
                         .checked_add(&ChronoDuration::nanoseconds(nanos as i64))
                         .unwrap_or_else(ChronoDuration::zero),
                 ))
+            }
+            AbiValue::Json(p) => {
+                if p.is_null() {
+                    return Ok(Value::Null);
+                }
+                let s = unsafe { CStr::from_ptr(p) }
+                    .to_str()
+                    .map_err(|_| BridgeError::InvalidUtf8)?;
+                crate::file_io::value_serde::parse_json_str(s)
+                    .map_err(|_| BridgeError::Unrepresentable("invalid JSON return value"))
             }
         }
     }

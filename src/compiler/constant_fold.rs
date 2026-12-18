@@ -187,8 +187,8 @@ pub fn evaluate_constant_expr(expr: &Expr) -> Result<Option<Value>, LangError> {
             if let Some(r) = right_val {
                 match op {
                     TokenKind::Minus => Ok(Some(match r {
-                        Value::Int(iv) => Value::Int(iv.neg()),
-                        Value::Float(fv) => Value::Float(fv.neg()),
+                        Value::Int(iv) => Value::Int(-iv),
+                        Value::Float(fv) => Value::Float(-fv),
                         _ => return Ok(None),
                     })),
                     TokenKind::Bang => Ok(Some(Value::Bool(!r.is_truthy()))),

@@ -283,7 +283,7 @@ pub fn build_view_flat_from_row_slots(
     } else {
         first_len
     };
-    if flat_values.len() % num_cols.max(1) != 0 {
+    if !flat_values.len().is_multiple_of(num_cols.max(1)) {
         return None;
     }
     let flat_cell_ids: Vec<ValueId> = flat_values

@@ -1,0 +1,37 @@
+# Работа с формами: type / fill / clear / select / click (нужен DataWeb)
+#
+# Используется публичная тестовая форма Selenium, созданная для демонстрации
+# автоматизации.
+
+from web import browser
+
+FORM = "https://www.selenium.dev/selenium/web/web-form.html"
+
+page = browser.open(FORM, true)
+page.wait_for("form", 30)
+
+# `type` дописывает символы, `fill` заменяет значение поля
+page.type("input[name=my-text]", "DataWeb")
+page.fill("input[name=my-password]", "secret")
+page.fill("textarea[name=my-textarea]", "Заполнено через DataWeb")
+
+# Выбор опции по value
+page.select("select[name=my-select]", "2")
+
+# Чекбоксы и радиокнопки кликаются как обычные элементы
+page.click("#my-check-2")
+page.click("#my-radio-2")
+
+page.click("button[type=submit]")
+page.wait_for("#message", 30)
+
+print("результат:", page.text("#message"))
+print("заголовок:", page.text("h1"))
+
+# Cookie живут в сессии страницы
+page.set_cookie("session", "abc")
+print("cookies:", page.cookies)
+page.delete_cookie("session")
+
+page.close()
+print("готово")

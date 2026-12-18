@@ -25,7 +25,13 @@ where
 {
     let event_loop = EventLoopBuilder::<GuiCommand>::with_user_event()
         .build()
-        .map_err(|e| format!("Failed to create event loop: {:?}", e))?;
+        .map_err(|e| {
+            format!(
+                "Failed to create event loop: {:?}. If no display is available, run with --headless \
+                 (plot.save(\"my_plot.png\") still works).",
+                e
+            )
+        })?;
 
     let proxy = event_loop.create_proxy();
     system::init_plot_system(proxy.clone());

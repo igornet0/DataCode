@@ -1842,8 +1842,8 @@ pub(crate) fn op_get_array_element(
                 index_value,
             );
         }
-        Value::PluginOpaque { .. } => {
-            let Some(native_idx) = (unsafe { (*vm_ptr).plugin_call_native }) else {
+        Value::PluginOpaque { tag, .. } => {
+            let Some(native_idx) = (unsafe { (*vm_ptr).plugin_call_native_for_tag(tag) }) else {
                 let error = ExceptionHandler::runtime_error(
                     &frames,
                     "GetArrayElement on plugin opaque values requires native_plugin_call (import a native module that exports it)".to_string(),
@@ -1973,32 +1973,6 @@ pub(crate) fn op_get_array_element(
                 value_store,
                 heavy_store,
                 resp_rc,
-                index_value,
-            );
-        }
-        Value::WebPage(page_rc) => {
-            return indexing_lib::get_web_page(
-                line,
-                stack,
-                frames,
-                exception_handlers,
-                value_store,
-                heavy_store,
-                natives,
-                page_rc,
-                index_value,
-            );
-        }
-        Value::WebElement(el_rc) => {
-            return indexing_lib::get_web_element(
-                line,
-                stack,
-                frames,
-                exception_handlers,
-                value_store,
-                heavy_store,
-                natives,
-                el_rc,
                 index_value,
             );
         }

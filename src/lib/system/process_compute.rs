@@ -26,7 +26,7 @@ fn is_module_receiver(v: &Value) -> bool {
     native_count >= 3
 }
 
-fn data_args<'a>(args: &'a [Value]) -> Vec<&'a Value> {
+fn data_args(args: &[Value]) -> Vec<&Value> {
     args.iter().filter(|v| !is_module_receiver(v)).collect()
 }
 

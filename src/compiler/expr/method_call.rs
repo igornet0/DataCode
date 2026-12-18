@@ -699,21 +699,20 @@ fn compile_module_method(
 ) -> Result<(), LangError> {
     // Generic method call (module functions or class instance methods): pass receiver as first arg so method receives (self, arg_1, ...).
     let normalized_args = crate::compiler::natives::normalize_method_kwargs(method, args);
-    let method_param_owned = override_native_param_names
-        .is_none()
-        .then(|| crate::compiler::natives::get_method_param_names(method))
-        .flatten();
+    let method_param_owned = if override_native_param_names.is_none() {
+        crate::compiler::natives::get_method_param_names(method)
+    } else {
+        None
+    };
     let method_param_refs: Vec<&str> = method_param_owned
         .as_ref()
         .map(|v| v.iter().map(|s| s.as_str()).collect())
         .unwrap_or_default();
-    let effective_override = override_native_param_names.or_else(|| {
-        if method_param_refs.is_empty() {
-            None
-        } else {
-            Some(method_param_refs.as_slice())
-        }
-    });
+    let effective_override = match override_native_param_names {
+        Some(names) => Some(names),
+        None if method_param_refs.is_empty() => None,
+        None => Some(method_param_refs.as_slice()),
+    };
 
     let resolved_args = match args::resolve_function_args(
         method,
@@ -887,7 +886,7 @@ fn compile_module_method(
         ) {
             let elements = match pair_expr {
                 Expr::TupleLiteral { elements, .. } => Some(elements.as_slice()),
-                Expr::ArrayLiteral { elements: _, .. } => None,
+                Expr::ArrayLiteral { .. } => None,
                 _ => None,
             };
             if let Some(elements) = elements {

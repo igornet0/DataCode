@@ -551,7 +551,7 @@ pub(crate) fn remap_function_indices_in_exports(
                 seen.insert(ptr);
                 match &mut *rc.borrow_mut() {
                     ObjectKind::Legacy(map) => {
-                        for (_, inner) in map.iter_mut() {
+                        for inner in map.values_mut() {
                             remap_value(inner, start_idx, root_rc, seen);
                         }
                     }

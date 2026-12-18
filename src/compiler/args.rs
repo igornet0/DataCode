@@ -7,7 +7,7 @@ use crate::parser::ast::Expr;
 use crate::vm::variadic_bind::function_accepts_variadic;
 
 fn clone_call_args(args: &[Arg]) -> Vec<Arg> {
-    args.iter().cloned().collect()
+    args.to_vec()
 }
 
 fn has_runtime_spread(args: &[Arg]) -> bool {
@@ -144,7 +144,7 @@ pub fn resolve_function_args(
             .any(|a| matches!(a, Arg::Named { .. } | Arg::UnpackObject(_) | Arg::UnpackArray(_)));
 
         if has_named {
-            if let Some(_) = natives::get_native_varkw_param(function_name) {
+            if natives::get_native_varkw_param(function_name).is_some() {
                 if has_runtime_spread(args) {
                     return Ok(clone_call_args(args));
                 }

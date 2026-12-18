@@ -160,9 +160,7 @@ pub fn try_compile_negated_grid_bounds(
     Ok(true)
 }
 
-fn match_dict_get_one_key<'a>(
-    expr: &'a Expr,
-) -> Option<(&'a Expr, &'a Expr)> {
+fn match_dict_get_one_key(expr: &Expr) -> Option<(&Expr, &Expr)> {
     let Expr::MethodCall {
         object,
         method,
@@ -325,7 +323,7 @@ pub fn try_compile_not_in_integral(
     Ok(true)
 }
 
-fn match_dict_get_call<'a>(expr: &'a Expr) -> Option<(&'a Expr, &'a [Arg])> {
+fn match_dict_get_call(expr: &Expr) -> Option<(&Expr, &[Arg])> {
     match expr {
         Expr::MethodCall {
             object,

@@ -96,16 +96,6 @@ impl FloatValue {
         matches!(self, FloatValue::NaN)
     }
 
-    #[inline]
-    pub fn neg(self) -> Self {
-        match self {
-            FloatValue::Finite(n) => FloatValue::Finite(-n),
-            FloatValue::NaN => FloatValue::NaN,
-            FloatValue::PosInfinity => FloatValue::NegInfinity,
-            FloatValue::NegInfinity => FloatValue::PosInfinity,
-        }
-    }
-
     pub fn to_display_string(self) -> String {
         match self {
             FloatValue::PosInfinity => "inf".into(),
@@ -134,16 +124,21 @@ pub fn number_is_int_surface(n: f64) -> bool {
     f64_is_whole(n)
 }
 
-impl IntValue {
+impl std::ops::Neg for FloatValue {
+    type Output = Self;
+
     #[inline]
-    pub fn neg(self) -> Self {
+    fn neg(self) -> Self {
         match self {
-            IntValue::Finite(n) => IntValue::Finite(-n),
-            IntValue::PosInfinity => IntValue::NegInfinity,
-            IntValue::NegInfinity => IntValue::PosInfinity,
+            FloatValue::Finite(n) => FloatValue::Finite(-n),
+            FloatValue::NaN => FloatValue::NaN,
+            FloatValue::PosInfinity => FloatValue::NegInfinity,
+            FloatValue::NegInfinity => FloatValue::PosInfinity,
         }
     }
+}
 
+impl IntValue {
     #[inline]
     pub fn is_infinity(self) -> bool {
         matches!(self, IntValue::PosInfinity | IntValue::NegInfinity)
@@ -165,6 +160,19 @@ impl IntValue {
             IntValue::Finite(n) => format!("{}", n),
             IntValue::PosInfinity => "inf".into(),
             IntValue::NegInfinity => "-inf".into(),
+        }
+    }
+}
+
+impl std::ops::Neg for IntValue {
+    type Output = Self;
+
+    #[inline]
+    fn neg(self) -> Self {
+        match self {
+            IntValue::Finite(n) => IntValue::Finite(-n),
+            IntValue::PosInfinity => IntValue::NegInfinity,
+            IntValue::NegInfinity => IntValue::PosInfinity,
         }
     }
 }
@@ -513,10 +521,36 @@ pub fn parse_special_float_string(s: &str) -> Option<FloatValue> {
     }
 }
 
+/// Why a numeric lexeme could not be parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseNumberError {
+    Empty,
+    UnderscoreAtEdge,
+    UnderscoreNotBetweenDigits,
+    InvalidCharacter,
+    InvalidLiteral,
+}
+
+impl std::fmt::Display for ParseNumberError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ParseNumberError::Empty => "empty numeric literal",
+            ParseNumberError::UnderscoreAtEdge => "underscore at edge of numeric literal",
+            ParseNumberError::UnderscoreNotBetweenDigits => {
+                "underscore not between digits in numeric literal"
+            }
+            ParseNumberError::InvalidCharacter => "invalid character in numeric literal",
+            ParseNumberError::InvalidLiteral => "invalid numeric literal",
+        })
+    }
+}
+
+impl std::error::Error for ParseNumberError {}
+
 /// Parse a numeric literal lexeme, allowing `_` separators between digits (not at edges).
-pub fn parse_number_lexeme(lexeme: &str) -> Result<f64, ()> {
+pub fn parse_number_lexeme(lexeme: &str) -> Result<f64, ParseNumberError> {
     if lexeme.is_empty() {
-        return Err(());
+        return Err(ParseNumberError::Empty);
     }
     let bytes = lexeme.as_bytes();
     let mut compact = String::with_capacity(lexeme.len());
@@ -524,17 +558,19 @@ pub fn parse_number_lexeme(lexeme: &str) -> Result<f64, ()> {
         match b {
             b'_' => {
                 if i == 0 || i + 1 >= bytes.len() {
-                    return Err(());
+                    return Err(ParseNumberError::UnderscoreAtEdge);
                 }
                 if !bytes[i - 1].is_ascii_digit() || !bytes[i + 1].is_ascii_digit() {
-                    return Err(());
+                    return Err(ParseNumberError::UnderscoreNotBetweenDigits);
                 }
             }
             b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-' => compact.push(b as char),
-            _ => return Err(()),
+            _ => return Err(ParseNumberError::InvalidCharacter),
         }
     }
-    compact.parse::<f64>().map_err(|_| ())
+    compact
+        .parse::<f64>()
+        .map_err(|_| ParseNumberError::InvalidLiteral)
 }
 
 /// `float(...)` coercion: preserves NaN / ±∞ on `Number` and strings; `Int` widens via [`IntValue::widen_to_float`].

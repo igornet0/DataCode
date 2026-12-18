@@ -1,0 +1,7 @@
+  # Simple DataCode program
+  fn greet(name) {
+      return 'Hello, ' + name + '!'
+  }
+
+  global message = greet('DataCode')
+  print(message)

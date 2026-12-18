@@ -745,10 +745,9 @@ fn perform_anti_join(
     let mut flat = Vec::new();
     let left_rr = left_table.rows_ref().unwrap();
     for left_row in left_rr.iter() {
-        let include = match right_index.lookup(left_row, &plan.left_indices, nulls_equal) {
-            None => true,
-            Some(_) => false,
-        };
+        let include = right_index
+            .lookup(left_row, &plan.left_indices, nulls_equal)
+            .is_none();
         if include {
             flat.extend_from_slice(left_row);
         }

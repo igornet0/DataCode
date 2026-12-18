@@ -50,9 +50,7 @@ const LANGUAGE_PRIMITIVE_TYPES: &[&str] = &[
 /// True if `type_name` is a built-in language type, not a user-defined class name.
 pub fn is_language_primitive_type(type_name: &str) -> bool {
     let lower = type_name.to_ascii_lowercase();
-    LANGUAGE_PRIMITIVE_TYPES
-        .iter()
-        .any(|p| *p == lower.as_str())
+    LANGUAGE_PRIMITIVE_TYPES.contains(&lower.as_str())
 }
 
 /// `__class_name` on class instances.
@@ -141,8 +139,6 @@ fn check_primitive_value_type(value: &Value, type_name_lower: &str) -> bool {
         (Value::DataSource(_), "datasource") => true,
         (Value::DataSourceResponse(_), "response") => true,
         (Value::HttpResponse(_), "http_response") => true,
-        (Value::WebPage(_), "web_page") => true,
-        (Value::WebElement(_), "web_element") => true,
         (Value::ColumnReference { .. }, "column") => true,
         (Value::ColumnsReference { .. }, "columns") => true,
         (Value::Generator(_), "generator") => true,
@@ -172,12 +168,30 @@ pub fn value_matches_user_class_name(
     matches!(value, Value::Table(_) if type_name == "Table")
 }
 
+/// Declared opaque type name (`AbiOpaqueTypeDescriptor`) for a `PluginOpaque` value.
+fn declared_opaque_type_name(value: &Value) -> Option<String> {
+    let Value::PluginOpaque { tag, .. } = value else {
+        return None;
+    };
+    let vm_ptr = crate::vm::vm::current_vm_ptr()?;
+    unsafe {
+        (*vm_ptr)
+            .plugin_opaque_type_name(*tag)
+            .map(|name| name.to_string())
+    }
+}
+
 /// Match a value against a single type name (primitive or user class).
 pub fn value_matches_type_name(
     value: &Value,
     type_name: &str,
     class_chain: Option<&[String]>,
 ) -> bool {
+    if let Some(declared) = declared_opaque_type_name(value) {
+        if declared.eq_ignore_ascii_case(type_name) {
+            return true;
+        }
+    }
     if is_language_primitive_type(type_name) {
         check_primitive_value_type(value, &type_name.to_ascii_lowercase())
     } else {
@@ -223,6 +237,9 @@ pub fn value_matches_type_parts(
 pub fn display_value_type(value: &Value) -> String {
     if let Some(class_name) = instance_class_name(value) {
         return class_name;
+    }
+    if let Some(declared) = declared_opaque_type_name(value) {
+        return declared;
     }
     if let Value::Object(map_rc) = value {
         let map = map_rc.borrow();
@@ -271,8 +288,6 @@ pub fn primitive_display_value_type(value: &Value) -> &'static str {
         Value::DataSource(_) => "datasource",
         Value::DataSourceResponse(_) => "response",
         Value::HttpResponse(_) => "http_response",
-        Value::WebPage(_) => "web_page",
-        Value::WebElement(_) => "web_element",
         Value::ColumnReference { .. } => "column",
         Value::ColumnsReference { .. } => "columns",
         Value::Enumerate { .. } => "enumerate",

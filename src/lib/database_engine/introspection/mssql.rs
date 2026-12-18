@@ -4,7 +4,7 @@ use super::types::{
     append_fk_column, append_index_column, ColumnInfo, ForeignKeyInfo, IndexInfo, RelationKind,
     SchemaInfo, TableInfo,
 };
-use crate::web::browser::runtime::block_on;
+use crate::async_bridge::block_on;
 use tiberius::{Client as MssqlClient, Query};
 use tokio::net::TcpStream;
 use tokio_util::compat::Compat;

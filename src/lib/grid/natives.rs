@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
 
-fn data_args<'a>(args: &'a [Value]) -> &'a [Value] {
+fn data_args(args: &[Value]) -> &[Value] {
     if args.len() > 1 {
         if let Value::Object(o) = &args[0] {
             let map = o.borrow();

@@ -73,8 +73,8 @@ pub fn extremum_over_iterable(coll: &Value, key_fn: Option<&Value>, is_max: bool
         };
 
         let mut best_elem = first;
-        let mut best_key_val = match (&slot_opt, &arity_opt) {
-            (&Some(ref slot), &Some(arity)) => {
+        let mut best_key_val = match (slot_opt.as_ref(), arity_opt) {
+            (Some(slot), Some(arity)) => {
                 let k = compute_key(slot, arity, &best_elem, 0_u64, vm);
                 match k {
                     Ok(v) => {

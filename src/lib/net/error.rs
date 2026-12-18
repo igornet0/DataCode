@@ -1,4 +1,4 @@
-//! Errors for the built-in `web` module.
+//! Errors for the built-in `net` module.
 
 use crate::websocket::set_native_error;
 

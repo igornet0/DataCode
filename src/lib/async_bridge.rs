@@ -1,4 +1,8 @@
-//! Sync bridge for async chromiumoxide / MongoDB / MSSQL calls.
+//! Sync bridge for async database / network calls (MongoDB, MSSQL, WebSocket).
+//!
+//! Historically this lived in `web::browser::runtime`, but browser automation
+//! moved to the optional DataWeb native module, so the bridge is a standalone
+//! helper that has nothing to do with browsers.
 
 use std::future::Future;
 use std::sync::OnceLock;

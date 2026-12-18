@@ -335,7 +335,7 @@ fn load_class_object_for_name(
         }
     }
     let modules = unsafe { (*vm_ptr).get_modules() };
-    for (_mod_key, rc) in modules.iter() {
+    for rc in modules.values() {
         if let Some(v) = rc.borrow().get_export(class_name) {
             if let Value::Object(obj_rc) = &v {
                 let o = obj_rc.borrow();
@@ -927,7 +927,7 @@ pub(super) fn resolve_call_callee(
             let cname = constructor_name.clone();
             let modules = unsafe { (*vm_ptr).get_modules() };
             let found: Option<Value> = cname.as_ref().and_then(|name| {
-                for (_mod_key, rc) in modules.iter() {
+                for rc in modules.values() {
                     if let Some(exp) = rc.borrow().get_export(name) {
                         return Some(exp);
                     }
@@ -996,9 +996,8 @@ pub(super) fn resolve_call_callee(
                     let obj_ref = class_rc.borrow();
                     find_variadic_constructor(&obj_ref, class_name.as_deref(), arity, functions, vm_ptr)
                 };
-                found.map(|idx| {
+                found.inspect(|_| {
                     constructing_class_opt = Some(Value::Object(class_rc.clone()));
-                    idx
                 })
             })
         }) {

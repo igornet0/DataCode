@@ -127,12 +127,7 @@ impl IntegralMap {
         if self.len == 0 {
             return None;
         }
-        for &k in &self.keys {
-            if k != EMPTY_KEY {
-                return Some(k);
-            }
-        }
-        None
+        self.keys.iter().find(|&&k| k != EMPTY_KEY).copied()
     }
 
     /// All occupied canonical keys (order unspecified).

@@ -13,13 +13,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 fn plugin_opaque_min_max_via_abi(arg: &Value, op: &str) -> Option<Value> {
-    let Value::PluginOpaque { .. } = arg else {
+    let Value::PluginOpaque { tag, .. } = arg else {
         return None;
     };
     let vm_ptr = current_vm_ptr()?;
     unsafe {
         let vm = &*vm_ptr;
-        let native_idx = vm.plugin_call_native?;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
         let builtin_count = vm.builtin_natives_count();
         let abi = vm.get_abi_natives();
         if native_idx < builtin_count || native_idx >= builtin_count + abi.len() {

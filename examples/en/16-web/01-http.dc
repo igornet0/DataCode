@@ -1,6 +1,6 @@
 # HTTP client example (needs network or a local API)
 
-from web import http
+from net import http
 
 response = http.get("https://httpbin.org/get", {
     params: { foo: "bar" },

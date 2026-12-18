@@ -13,8 +13,16 @@ Documentation for modules shipped with DataCode.
 | [pathfind](./pathfind/README.md) | Native grid A* (production SLA) |
 | [grid](./grid/README.md) | Flat buffers + `grid.astar` for DC A* |
 | [crypto](./crypto/README.md) | Argon2id, bcrypt, `secure_compare` |
-| [web](./web/README.md) | HTTP client, Chromium browser automation, HTML→table |
+| [net](./net/README.md) | HTTP client, HTML/JSON→table |
 | [debug](./debug/README.md) | `debug.operators()` — VM operator table |
+
+### Optional external modules
+
+These are **not** built into DataCode and must be installed separately:
+
+| Module | Description |
+|--------|-------------|
+| [web](./web/README.md) | `web.browser` — browser automation via [DataWeb](https://github.com/igornet0/DataWeb) |
 
 ### Installable packages (DPM)
 

@@ -1,10 +1,16 @@
-# Автоматизация браузера (нужен Chrome/Chromium)
+# Автоматизация браузера (нужен DataWeb: https://github.com/igornet0/DataWeb)
+#
+# `browser.open()` возвращает дескриптор страницы. `true` — флаг headless;
+# контент-процесс Servo в любом случае работает offscreen, поэтому флаг нужен
+# только для совместимости с историческим API DataCode.
 
-from web import browser, data
+from web import browser
 
-page = browser.open("https://example.com", true)
-print("текст h1:", page.text("h1"))
+page = browser.open("https://httpbin.org/html", true)
+page.wait_for("h1", 30)
+
+print("заголовок:", page.text("h1"))
+print("длина html:", len(page.html()))
+
 page.screenshot("./example.png")
-html = page.html()
 page.close()
-print("длина html:", len(html))

@@ -18,6 +18,10 @@ datacode examples/en/16-web/05-browser-navigation.dc
 |------|---------------|
 | [`01-http.dc`](01-http.dc) | `net.http` GET + JSON, no browser |
 | [`02-data-html.dc`](02-data-html.dc) | `net.data` HTML tables/records, no browser |
+| [`03-api/01-app.dc`](03-api/01-app.dc) | `net.api.App`, `@app.get`, response objects, no network |
+| [`03-api/02-router.dc`](03-api/02-router.dc) | `net.api.Router`, `@router.get`/`@router.post`, `include_router` |
+| [`03-api/03-schema.dc`](03-api/03-schema.dc) | `net.schema` validators + `HTTPException`, no network |
+| [`03-api/04-decorators.dc`](03-api/04-decorators.dc) | Generic decorators (expressions, calls, stacking) |
 | [`03-browser.dc`](03-browser.dc) | First `browser.open` + `text` / `html` / `screenshot` |
 | [`04-browser-stealth.dc`](04-browser-stealth.dc) | Named options and an options object |
 | [`05-browser-navigation.dc`](05-browser-navigation.dc) | `goto`, `wait_for`, `wait_for_navigation`, `close` |

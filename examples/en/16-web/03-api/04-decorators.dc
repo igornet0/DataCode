@@ -1,0 +1,30 @@
+# Generic decorators — expressions, calls, multiple decorators (runnable, no network)
+
+# A decorator is a function that takes a function and returns a function.
+# This one replaces the function with a tagged version (no captured call).
+fn add_tag(f) {
+    fn wrapped(x) {
+        return "[tag] " + x
+    }
+    return wrapped
+}
+
+# A decorator factory: @shout("!") returns a decorator.
+fn shout(suffix) {
+    fn dec(f) {
+        fn wrapped(x) {
+            return x + suffix
+        }
+        return wrapped
+    }
+    return dec
+}
+
+# Decorators apply bottom-up: the closest wraps first.
+@add_tag
+@shout("!")
+fn greet(name) {
+    return "Hi " + name
+}
+
+print(greet("Ada"))

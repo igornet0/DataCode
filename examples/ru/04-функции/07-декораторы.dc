@@ -1,0 +1,116 @@
+# Декораторы: оборачивание функций
+# Декоратор — это функция, которая принимает другую функцию
+# и возвращает новую (или ту же) функцию.
+
+# --- Базовый декоратор: принимает функцию и возвращает её же ---
+fn identity(f) {
+    return f
+}
+
+@identity
+fn add_one(a) {
+    return a + 1
+}
+
+print("identity: add_one(3) =", add_one(3))  # 4
+
+# --- Декоратор заменяет функцию целиком ---
+fn replace(f) {
+    fn other(a) {
+        return a + 100
+    }
+    return other
+}
+
+@replace
+fn add(a) {
+    return a + 1
+}
+
+print("replace: add(3) =", add(3))  # 103
+
+# --- Несколько декораторов применяются снизу вверх ---
+# Запись сверху вниз: @first @second — порядок применения: second, затем first.
+fn first(f) {
+    fn a(x) { return x + 1 }
+    return a
+}
+
+fn second(f) {
+    fn b(x) { return x * 10 }
+    return b
+}
+
+@first
+@second
+fn base(a) {
+    return a
+}
+
+print("bottom-up: base(2) =", base(2))  # second(2*10) -> first(+1) = 3
+
+# --- Фабрика декораторов: @make(5) — вызов возвращает декоратор ---
+fn make(k) {
+    fn dec(f) {
+        fn w(a) { return a + 1 }
+        return w
+    }
+    return dec
+}
+
+@make(5)
+fn id(a) {
+    return a
+}
+
+print("factory: id(1) =", id(1))  # 2
+
+# --- Декоратор через атрибут объекта: @registry.wrap ---
+fn wrap(f) {
+    fn w(a) { return a + 7 }
+    return w
+}
+
+registry = {"wrap": wrap}
+
+@registry.wrap
+fn f(a) {
+    return a
+}
+
+print("attribute: f(1) =", f(1))  # 8
+
+# --- Встроенный декоратор @cache: мемоизация результата ---
+# Повторный вызов с теми же аргументами не выполняет тело функции.
+# Классический пример — рекурсивные числа Фибоначчи: без @cache
+# вычисление повторяется экспоненциально, с @cache — за линейное время.
+
+@cache
+fn fib(n) {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+print("cache: fib(10) =", fib(10))   # 55
+print("cache: fib(30) =", fib(30))   # 832040 (вычисляется быстро благодаря кэшу)
+
+# --- Декоратор @route: метаданные HTTP-маршрута ---
+# `route` — не ключевое слово языка: его нужно импортировать из `datacode_server`.
+# Применяется при запуске через datacode-server / datacode --http.
+# Декоратор записывает метаданные маршрута в функцию и возвращает её же,
+# поэтому `index` остаётся обычной вызываемой функцией.
+from datacode_server import route
+
+@route("GET", "/")
+fn index(req) {
+    return "Hello"
+}
+
+print("route: index({}) =", index({}))  # "Hello" (вне сервера работает как обычная функция)
+
+# Примечание: декоратор-«обёртка», который вызывает переданную функцию
+# из вложенной функции или лямбды (fn wrapper(x) { return f(x) }),
+# в текущей версии не поддерживается: вызов захваченной функции
+# из замыкания даёт ошибку "Can only call functions".

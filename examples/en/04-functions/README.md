@@ -88,6 +88,19 @@ datacode examples/en/05-functions/stream_functions.dc
 datacode examples/en/04-functions/variadic_arguments.dc
 ```
 
+### 7. `decorators.dc` - Decorators
+**Description**: Demonstrates function decorators with `@`.
+
+**What you'll learn**:
+- `@dec` — wrapping/replacing a function, bottom-up application order
+- Decorator factories `@make(5)` and decorators from objects `@registry.wrap`
+- Built-in `@cache` (memoization) and `@route` (HTTP route, imported via `from datacode_server import route`)
+
+**Run**:
+```bash
+datacode examples/en/04-functions/decorators.dc
+```
+
 ## 🎯 Concepts Covered
 
 ### Function Declaration

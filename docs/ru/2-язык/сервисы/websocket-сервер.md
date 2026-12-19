@@ -36,7 +36,7 @@ datacode examples/ru/07-websocket/dc/ws_app.dc --websocket --host 0.0.0.0 --port
 Опциональный скрипт настройки. Выполняется один раз при старте.
 
 ```dc
-from websocket import configure, disable_builtin
+from websocket import configure, disable_builtin, ws_route
 
 configure({"execute_policy": "restricted"})
 
@@ -51,6 +51,9 @@ fn ping(req) {
 | `websocket.configure({...})` | `execute_policy`: `"restricted"` (по умолчанию) или `"allow_all"`; `allow_write`: `false` (по умолчанию) / `true` — папка сессии; `write_quota_mb` (по умолчанию 50). Действует для всех клиентских соединений |
 | `websocket.disable_builtin("type")` | Отключить встроенный JSON-обработчик |
 | `websocket.enable_builtin("type")` | Включить обратно |
+| `websocket.ws_route("type")` | Декоратор (импортируется через `from websocket import ws_route`) |
+
+**`@ws_route("type")`** — пользовательский JSON-обработчик. Получает объект запроса, возвращает объект ответа. `ws_route` — обычная функция встроенного модуля `websocket` (не ключевое слово), поэтому её нужно сначала импортировать; декоратор записывает маршрут в обработчик и возвращает саму функцию.
 
 ## Протокол
 

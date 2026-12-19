@@ -1,9 +1,11 @@
 # Модуль `net`
 
-Встроенный модуль для сетевых операций, выполнения HTTP-запросов и преобразования HTML/JSON-данных в структуры DataCode.
+Встроенный модуль для сетевых операций, выполнения HTTP-запросов, нативного
+веб-фреймворка (`net.api`), валидации запросов (`net.schema`), сетевых ошибок
+(`net.error`) и преобразования HTML/JSON-данных в структуры DataCode.
 
 ```datacode
-from net import http, data
+from net import http, data, api, schema, error
 ```
 
 `net` поставляется вместе с DataCode: он доступен всегда и не требует
@@ -16,9 +18,16 @@ from net import http, data
 |-----------|------------|
 | `http` | HTTP-клиент (`get` / `post` / …) → `HttpResponse` |
 | `data` | HTML / JSON / HTTP-ответ → таблица или массив записей |
+| `api` | Веб-фреймворк — `App`, `Router`, ответы, middleware |
+| `schema` | Валидаторы-дескрипторы (`Int`, `Str`, `List`, …) для параметров и тел |
+| `error` | Иерархия сетевых ошибок (`NetError`, `HTTPException`, `ValidationError`, …) и `error.validate` |
 
 `http` и `data` не зависят от опционального внешнего модуля `web`, который
 предоставляет DataWeb. Установка или удаление DataWeb не влияет на `net`.
+
+Все ошибки встроенных сетевых модулей (`net.http`, `net.api`, `net.schema`,
+`net.data`, WebSocket-сервер) принадлежат иерархии `net.error`. Ошибки VM,
+файловой системы и компилятора остаются в своих подсистемах.
 
 ## HTTP
 
@@ -88,6 +97,195 @@ table products = data.table(html, "#products")
 здесь нет.
 
 Если селектор ничего не нашёл, соответствующее поле получает пустую строку.
+
+## Веб-фреймворк (`api` и `schema`)
+
+`net.api` — нативный веб-фреймворк: объекты `App` и `Router` регистрируют
+маршруты декораторами, а `net.schema` собирает валидаторы-дескрипторы для
+параметров и тел запросов. Обработчик маршрута возвращает обычное значение
+(объект, строку, число), которое фреймворк сериализует, либо явный объект
+ответа.
+
+```datacode
+from net import api
+from net import schema
+from net import error
+
+app = api.App(
+    title = "Демо API",
+    version = "0.1.0",
+    debug = true
+)
+
+@app.get("/hello")
+fn hello(name = "мир") {
+    return { "message": "Привет, " + name + "!" }
+}
+
+@app.get("/users/{id}")
+fn get_user(id) {
+    # Валидаторы параметров (net.schema) и ошибки из net.error.
+    if id == "0" {
+        raise error.HTTPException(404, "пользователь не найден")
+    }
+    return { "id": id, "name": "Алекс" }
+}
+
+app.run(host = "127.0.0.1", port = 8080)
+```
+
+`app.run(...)` лишь фиксирует намерение запустить сервер; сам HTTP-сервер
+стартует из CLI-обёртки (`datacode-server` или `datacode --http`). При запуске
+скрипта напрямую через `datacode` вызов `app.run` ничего не делает, поэтому
+файл остаётся обычным запускаемым скриптом.
+
+### `App` и `Router`
+
+| Объект | Назначение |
+|--------|------------|
+| `api.App(title, description, version, host, port, workers, body_limit, timeout, debug)` | Приложение: реестр маршрутов и конфигурация сервера |
+| `api.Router(prefix, tags)` | Группа маршрутов с общим префиксом; подключается через `app.include_router(router, prefix)` |
+
+Методы маршрутов у `App` и `Router` одинаковые: `get`, `post`, `put`, `patch`,
+`delete`, `head`, `options` и универсальный `route(method, path)`. Каждый
+возвращает декоратор, поэтому они используются как `@app.get("/path")` над
+функцией.
+
+```datacode
+router = api.Router(prefix = "/users", tags = "users")
+
+@router.get("/{id}")
+fn get_user(id) { return { "id": id } }
+
+app.include_router(router, prefix = "/api")
+```
+
+### Объекты ответов
+
+Обработчик может вернуть обычное значение (сериализуется как JSON) или один
+из следующих объектов:
+
+| Конструктор | Описание |
+|-------------|----------|
+| `api.Response(content, status_code, headers, media_type)` | Универсальный ответ |
+| `api.JSONResponse(content, status_code, headers)` | Тело JSON |
+| `api.HTMLResponse(content, status_code, headers)` | Тело HTML |
+| `api.RedirectResponse(url, status_code)` | Редирект |
+| `api.FileResponse(path, filename, media_type, headers)` | Тело файла |
+
+### `net.error` — иерархия сетевых ошибок
+
+`net.error` — единственный namespace ошибок сетевой подсистемы. Все классы
+наследуются от `NetError` и имеют поля `message`, `code`, `type`, `details`,
+`cause`; у `HTTPException` дополнительно есть `status_code`, `detail` и
+`headers`.
+
+| Класс | Назначение |
+|-------|------------|
+| `NetError` | Базовый класс всех сетевых ошибок |
+| `HTTPException(status_code, detail, headers?)` | HTTP-ошибка: фреймворк превращает её в ответ с этим статусом и заголовками |
+| `NetworkError` | Сетевой сбой на уровне транспорта |
+| `ConnectionError` | Соединение не установлено или потеряно (подтип `NetworkError`) |
+| `TimeoutError` | Истекло время ожидания операции (подтип `NetworkError`) |
+| `RequestError` | Некорректный или невалидный запрос |
+| `ResponseError` | Некорректный или непригодный ответ |
+| `ValidationError` | Ошибка валидации (`net.schema`, `error.validate`) |
+| `SerializationError` | Ошибка JSON/сериализации |
+| `ServerError` | Серверная ошибка, поднятая фреймворком |
+| `WebSocketError` | Ошибка WebSocket (рукопожатие/сессия/кадр) |
+
+Конструкторы:
+
+- `error.HTTPException(status_code, detail, headers?)` — `detail` это строка
+  или обычный объект (он же становится `details`); `message` — строка detail.
+- Остальные классы: `error.Class(message, details?, cause?, code?, type?)` или
+  один объект полей `{ message, code, type, details, cause }` первым
+  аргументом.
+
+Возбуждение, перехват и проверка типа:
+
+```datacode
+from net import error
+
+try {
+    raise error.TimeoutError("request timed out")
+} catch err: error.NetworkError {
+    print(err.type, err.code, err.message)   # TimeoutError ERR_TIMEOUT request timed out
+}
+
+print(isinstance(error.ConnectionError("x"), error.NetworkError))  # true
+```
+
+```datacode
+try {
+    error.validate(schema.Int(min = 1), "abc")
+} catch e: error.ValidationError {
+    print("validation:", e.message, e.details)
+}
+```
+
+`error.validate(schema, value)` проверяет `value` по дескриптору `net.schema`
+и возбуждает структурированную `ValidationError` с
+`details = { loc, msg, type }`; при успехе возвращает `true`.
+
+#### Обработка ошибок во фреймворке
+
+`@app.exception_handler(error.Class)` регистрирует обработчик, который
+вызывается до стандартного сопоставления ошибок. Обработчик с одним аргументом
+получает объект ошибки; с двумя — `(request, error)`. Он может вернуть объект
+ответа или обычное значение, заменяющее стандартный ответ.
+
+```datacode
+from net import api, error
+
+@app.exception_handler(error.ValidationError)
+fn on_validation(err) {
+    return api.JSONResponse({ "message": err.message, "details": err.details }, 422)
+}
+
+@app.exception_handler(error.HTTPException)
+fn on_http(req, err) {
+    return api.JSONResponse({ "path": req.path, "status": err.status_code }, err.status_code)
+}
+```
+
+Стандартное сопоставление, если обработчик не найден:
+
+| Ошибка | Ответ |
+|--------|-------|
+| `HTTPException` | Свой `status_code` и `headers`; тело `{"detail": detail}` |
+| `ValidationError` | `422` с `{"detail": [details]}` |
+| `ConnectionError` / `NetworkError` | `502 Bad Gateway` |
+| `TimeoutError` | `504 Gateway Timeout` |
+| `RequestError` | `400 Bad Request` |
+| Прочие ошибки / неожиданные сбои | Логируются на сервере, клиент получает общий `500 Internal Server Error` (детали наружу не попадают) |
+
+Клиентские/транспортные сбои (например, `ConnectionError`) никогда не
+выдаются как HTTP `500`; HTTP-ошибки создаются только `HTTPException` или
+сопоставлением фреймворка.
+
+### Валидаторы `net.schema`
+
+Дескрипторы — обычные host-объекты, описывающие форму значения; их можно
+переиспользовать как runtime-валидаторы или передавать как аннотации
+параметров и тел маршрутов.
+
+| Конструктор | Описание |
+|-------------|----------|
+| `schema.Int(min, max)` | Целое в `[min, max]` |
+| `schema.Float(min, max)` | Вещественное в `[min, max]` |
+| `schema.Str(min_len, max_len, pattern)` | Строка с ограничением длины / regex |
+| `schema.Bool()` | Логическое значение |
+| `schema.List(schema)` | Массив из `schema` |
+| `schema.Optional(schema, default)` | Необязательное значение |
+| `schema.Dict()` | Объект |
+
+### Универсальные декораторы
+
+`@app.get(...)` основан на универсальных декораторах DataCode: декоратор — это
+функция, которая принимает функцию и возвращает функцию, а несколько
+декораторов применяются снизу вверх (ближний оборачивает первым). См.
+`examples/ru/16-web/03-api/04-decorators.dc`.
 
 ## Внешний модуль браузера (`web`)
 

@@ -1,0 +1,26 @@
+# net.api — роутеры, route() и шаблоны параметров (запускается, без сети)
+
+from net import api
+
+app = api.App()
+
+# Роутер с общим префиксом и тегами.
+router = api.Router(prefix = "/users", tags = "users")
+
+# route(method, path) — общая форма; get/post/... — сокращения.
+@router.get("/{id}")
+fn get_user(id) {
+    return { "id": id, "name": "Алекс" }
+}
+
+@router.post("/{id}")
+fn update_user(id) {
+    return { "id": id, "updated": true }
+}
+
+# Подключаем роутер к приложению.
+app.include_router(router, prefix = "/api")
+
+print("typeof(router):", typeof(router))
+print("get_user:", get_user("7"))
+print("update_user:", update_user("7"))

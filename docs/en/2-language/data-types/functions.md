@@ -138,6 +138,8 @@ print(map(a, double))
 
 Built-in global function names are defined by **`BUILTIN_GLOBAL_NAMES`** in `src/vm/globals.rs`. Plugin natives may be added at runtime.
 
+Decorators are functions applied to other functions via `@`: [decorators](../../0-syntax/06-functions.md#decorators).
+
 ---
 
 ## Limitation

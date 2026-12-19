@@ -13,8 +13,10 @@ Documentation for modules shipped with DataCode.
 | [pathfind](./pathfind/README.md) | Native grid A* (production SLA) |
 | [grid](./grid/README.md) | Flat buffers + `grid.astar` for DC A* |
 | [crypto](./crypto/README.md) | Argon2id, bcrypt, `secure_compare` |
-| [net](./net/README.md) | HTTP client, HTML/JSON→table |
+| [net](./net/README.md) | HTTP client, web framework (`net.api`), validation (`net.schema`), errors (`net.error`), HTML/JSON→table |
 | [debug](./debug/README.md) | `debug.operators()` — VM operator table |
+| `datacode_server` | `route(method, path)` — HTTP route decorator for `datacode-server` / `--http` |
+| `websocket` | `configure`, `disable_builtin`, `enable_builtin`, `ws_route(type)` — WebSocket server app script |
 
 ### Optional external modules
 

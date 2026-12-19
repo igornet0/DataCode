@@ -1,0 +1,21 @@
+# net.schema — дескрипторы-валидаторы для параметров и тел запросов (запускается, без сети)
+
+from net import api
+from net import schema
+from net import error
+
+# Дескрипторы: создаём один раз, используем как аннотации или runtime-валидаторы.
+count = schema.Int(min = 1, max = 100)
+name = schema.Str(min_len = 1, max_len = 32)
+enabled = schema.Bool()
+tags = schema.List(schema.Str())
+
+print("typeof(count):", typeof(count))
+print("typeof(name):", typeof(name))
+print("typeof(tags):", typeof(tags))
+
+# HTTPException (из net.error) несёт код ответа, который фреймворк превратит в HTTP-ответ.
+not_found = error.HTTPException(404, "пользователь не найден")
+print("typeof(not_found):", typeof(not_found))
+print("status_code:", not_found.status_code)
+print("isinstance NetError:", isinstance(not_found, error.NetError))

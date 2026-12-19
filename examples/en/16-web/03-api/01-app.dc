@@ -1,0 +1,28 @@
+# net.api — App and router objects (runnable, no network)
+
+from net import api
+
+# 1. Create an application object.
+app = api.App(
+    title = "Demo API",
+    description = "Shows the net.api object model",
+    version = "0.1.0",
+    debug = true
+)
+
+# 2. Register a route with the `@app.get` decorator. The decorator records the
+#    route in the VM registry and keeps the function bound to its name.
+@app.get("/hello")
+fn hello(name = "world") {
+    return "Hello, " + name + "!"
+}
+
+# 3. Explicit response objects.
+ok = api.JSONResponse({ ok: true, items: [1, 2, 3] })
+page = api.HTMLResponse("<h1>Hi</h1>")
+moved = api.RedirectResponse("/new-location", 307)
+
+print("typeof(app):", typeof(app))
+print("typeof(ok):", typeof(ok))
+print("hello():", hello())
+print("app has title:", app.title)

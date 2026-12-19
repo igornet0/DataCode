@@ -13,8 +13,10 @@
 | [pathfind](./pathfind/README.md) | Native A* на сетке (production SLA) |
 | [grid](./grid/README.md) | Плоские буферы + `grid.astar` для DC A* |
 | [crypto](./crypto/README.md) | Argon2id, bcrypt, `secure_compare` |
-| [net](./net/README.md) | HTTP-клиент, HTML/JSON→таблица |
+| [net](./net/README.md) | HTTP-клиент, веб-фреймворк (`net.api`), валидация (`net.schema`), ошибки (`net.error`), HTML/JSON→таблица |
 | [debug](./debug/README.md) | `debug.operators()` — таблица операторов VM |
+| `datacode_server` | `route(method, path)` — декоратор HTTP-маршрута для `datacode-server` / `--http` |
+| `websocket` | `configure`, `disable_builtin`, `enable_builtin`, `ws_route(type)` — скрипт приложения WebSocket-сервера |
 
 ### Опциональные внешние модули
 

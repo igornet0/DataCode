@@ -1,0 +1,28 @@
+# net.api — объекты App и Router (запускается, без сети)
+
+from net import api
+
+# 1. Создаём приложение.
+app = api.App(
+    title = "Демо API",
+    description = "Показывает объектную модель net.api",
+    version = "0.1.0",
+    debug = true
+)
+
+# 2. Регистрируем маршрут декоратором @app.get. Декоратор записывает маршрут
+#    в реестр VM и оставляет функцию привязанной к своему имени.
+@app.get("/hello")
+fn hello(name = "мир") {
+    return "Привет, " + name + "!"
+}
+
+# 3. Явные объекты ответов.
+ok = api.JSONResponse({ ok: true, items: [1, 2, 3] })
+page = api.HTMLResponse("<h1>Привет</h1>")
+moved = api.RedirectResponse("/new-location", 307)
+
+print("typeof(app):", typeof(app))
+print("typeof(ok):", typeof(ok))
+print("hello():", hello())
+print("app имеет title:", app.title)

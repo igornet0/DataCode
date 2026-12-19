@@ -841,7 +841,7 @@ cargo run examples/ru/09-создание\ модели\ данных/05-table-j
 - **[docs/ru/2-язык/таблицы/](docs/ru/2-язык/таблицы/README.md)** — таблицы и JOIN
 - **[docs/ru/2-язык/сервисы/websocket-сервер.md](docs/ru/2-язык/сервисы/websocket-сервер.md)** — WebSocket
 - **[docs/ru/2-язык/модули/system/](docs/ru/2-язык/модули/system/README.md)** — модуль `system`; [English](docs/en/system-lib/README.md)
-- **HTTP сервер (datacode-server)** — маршрутизация `@route("METHOD", "/path")`, Request/Response, примеры в [sandbox/web_api](sandbox/web_api), Nginx: [packaging/nginx](packaging/nginx)
+- **HTTP сервер (datacode-server)** — маршрутизация `@route("METHOD", "/path")` (импорт `from datacode_server import route`), Request/Response, примеры в [sandbox/web_api](sandbox/web_api), Nginx: [packaging/nginx](packaging/nginx)
 
 ---
 

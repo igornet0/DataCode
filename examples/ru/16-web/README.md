@@ -18,6 +18,10 @@ datacode examples/ru/16-web/05-browser-navigation.dc
 |------|----------------|
 | [`01-http.dc`](01-http.dc) | `net.http` GET + JSON, без браузера |
 | [`02-data-html.dc`](dataweb/01-data-html.dc) | HTML-таблицы/записи через `net.data`, без браузера |
+| [`03-api/01-app.dc`](03-api/01-app.dc) | `net.api.App`, `@app.get`, объекты ответов, без сети |
+| [`03-api/02-router.dc`](03-api/02-router.dc) | `net.api.Router`, `@router.get`/`@router.post`, `include_router` |
+| [`03-api/03-schema.dc`](03-api/03-schema.dc) | Валидаторы `net.schema` + `HTTPException`, без сети |
+| [`03-api/04-decorators.dc`](03-api/04-decorators.dc) | Универсальные декораторы (выражения, вызовы, стекирование) |
 | [`03-browser.dc`](dataweb/02-browser.dc) | Первый `browser.open` + `text` / `html` / `screenshot` |
 | [`04-browser-stealth.dc`](03-browser-stealth.dc) | Именованные опции и объект опций |
 | [`05-browser-navigation.dc`](04-browser-navigation.dc) | `goto`, `wait_for`, `wait_for_navigation`, `close` |

@@ -43,7 +43,7 @@ Optional setup script. Runs once at startup before accepting connections.
 **Example** [`examples/en/07-websocket/dc/ws_app.dc`](../../../examples/en/07-websocket/dc/ws_app.dc):
 
 ```dc
-from websocket import configure, disable_builtin
+from websocket import configure, disable_builtin, ws_route
 
 configure({"execute_policy": "restricted"})
 
@@ -58,8 +58,9 @@ fn ping(req) {
 | `websocket.configure({...})` | `execute_policy`: `"restricted"` (default) or `"allow_all"`; `allow_write`: `false` (default) / `true` — session folder; `write_quota_mb` (default 50). Applies to every client connection |
 | `websocket.disable_builtin("type")` | Disable built-in JSON handler (e.g. `smb_connect`) |
 | `websocket.enable_builtin("type")` | Re-enable |
+| `websocket.ws_route("type")` | Decorator (imported via `from websocket import ws_route`) |
 
-**`@ws_route("type")`** — custom JSON handler. Receives the request object, returns a response object.
+**`@ws_route("type")`** — custom JSON handler. Receives the request object, returns a response object. `ws_route` is an ordinary function from the built-in `websocket` module (not a keyword), so import it first; the decorator stamps the route on the handler and returns the function itself.
 
 ## Protocol
 

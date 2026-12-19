@@ -70,7 +70,13 @@ pub fn op_end_try(
                 frame.ip = else_ip;
             }
         }
-        exception_handlers.pop();
+        // With a `finally` block the handler must stay on the stack until the single
+        // `PopExceptionHandler` after the finally body runs for both the normal and the
+        // exception paths (END_TRY is only executed on the normal path; the catch/else
+        // paths reach that POP directly without END_TRY).
+        if handler.finally_ip.is_none() {
+            exception_handlers.pop();
+        }
     }
     Ok(VMStatus::Continue)
 }
@@ -93,10 +99,41 @@ pub fn op_throw(
 ) -> Result<VMStatus, LangError> {
     let error_value_id =
         pop_to_value_id(stack, frames, exception_handlers, value_store, heavy_store)?;
+    // `throw`/`raise` terminates the current statement: the throw expression is not a
+    // continuation value. If no handler catches it, the resumed frame (an outer `try` or
+    // the caller) must not see the throw operand sitting above its `stack_start`.
+    // If the stack has no active watermark, `active_sp_for` is `None`; the throw expression
+    // still pushed its operand (plus any leftover temporaries above the frame base), so use
+    // the physical length as the top and truncate to the frame base.
+    // The throw operand was popped by `pop_to_value_id` above, so any remaining slots above
+    // the frame base are dead expression temporaries. Physically truncate them too (the
+    // watermark is already at the base, so `truncate_to` would leave the backing Vec slots).
+    if let Some(frame) = frames.last() {
+        if stack.len() > frame.stack_start {
+            let base = frame.stack_start;
+            if let Some(sp) = crate::vm::stack::active_sp_for(stack) {
+                crate::vm::stack::truncate_to(stack, sp, base.min(*sp));
+            }
+            if stack.len() > base {
+                stack.truncate(base);
+            }
+        }
+    }
     let error_value = load_value(error_value_id, value_store, heavy_store);
     let error = match thrown_error_object(&error_value) {
-        Some((error_type, message)) => LangError::runtime_error_with_type(message, line, error_type),
-        None => LangError::runtime_error(error_value.to_string(), line),
+        Some((error_type, message)) => {
+            let mut err = LangError::runtime_error_with_type(message, line, error_type);
+            // Preserve the original host error object so a matching `catch e` binds the object.
+            if crate::net::error::classes::error_class_name(&error_value).is_some() {
+                err = err.with_error_value(error_value.clone());
+            }
+            err
+        }
+        None => {
+            // Non-host throws: still bind the thrown string/code to the catch variable (the
+            // `catch e` form binds the thrown value; uncaught errors format it for display).
+            LangError::runtime_error(error_value.to_string(), line).with_error_value(error_value.clone())
+        }
     };
 
     match ExceptionHandler::handle_exception(
@@ -110,6 +147,18 @@ pub fn op_throw(
         Ok(()) => {}
         Err(e) => return Err(e),
     }
+    // A handler may be attached to an outer frame: frames of the unwound calls were popped and
+    // the handler's frame is now on top. If the active error-type table is empty (e.g. the
+    // unwinding path cleared it), restore it from the handler's frame chunk so later typed
+    // catches in that frame resolve against the right table.
+    if let Some(frame) = frames.last() {
+        if !frame.function.chunk.error_type_table.is_empty() {
+            if let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() {
+                let vm = unsafe { &mut *vm_ptr };
+                vm.restore_error_type_table_if_empty(&frame.function.chunk.error_type_table);
+            }
+        }
+    }
     Ok(VMStatus::Continue)
 }
 
@@ -120,12 +169,33 @@ fn thrown_error_object(value: &crate::common::value::Value) -> Option<(ErrorType
         return None;
     };
     let obj = rc.borrow();
-    let crate::common::value::Value::String(type_name) = obj.str_key_get(ERROR_TYPE_KEY)? else {
-        return None;
+    let type_name = match obj.str_key_get(ERROR_TYPE_KEY) {
+        Some(crate::common::value::Value::String(t)) => t.clone(),
+        _ => {
+            // Host error objects from `net.error` also carry `__dc_host__` + `type`.
+            let tag = obj
+                .str_key_get(crate::common::web_host::HOST_MARKER)
+                .and_then(|v| match v {
+                    crate::common::value::Value::String(s) => {
+                        s.strip_prefix("net.error.").map(|r| r.to_string())
+                    }
+                    _ => None,
+                });
+            match tag {
+                Some(t) => t,
+                None => obj
+                    .str_key_get("type")
+                    .and_then(|v| match v {
+                        crate::common::value::Value::String(s) => Some(s.clone()),
+                        _ => None,
+                    })?,
+            }
+        }
     };
-    let error_type = ErrorType::from_name(type_name)?;
+    let error_type = ErrorType::from_name(&type_name)?;
     let message = obj
         .str_key_get(ERROR_MESSAGE_KEY)
+        .or_else(|| obj.str_key_get("message"))
         .map(|m| m.to_string())
         .unwrap_or_default();
     Some((error_type, message))

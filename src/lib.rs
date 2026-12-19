@@ -52,6 +52,8 @@ pub mod websocket;
 pub mod async_bridge;
 #[path = "lib/net/mod.rs"]
 pub mod net;
+#[path = "lib/route_decorator.rs"]
+pub mod route_decorator;
 
 mod run_api;
 

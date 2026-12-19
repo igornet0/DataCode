@@ -73,6 +73,9 @@ pub fn native_http_get_table(args: &[Value]) -> Value {
         return Value::Null;
     };
     let mut resp = rc.borrow_mut();
+    if !resp.ok {
+        return resp.raise_as_error();
+    }
     let json = match ensure_json(&mut resp) {
         Ok(v) => v,
         Err(e) => {
@@ -93,13 +96,19 @@ pub fn ensure_json(resp: &mut HttpResponse) -> Result<Value, WebError> {
     if let Some(cached) = &resp.json_cache {
         return Ok(cached.clone());
     }
-    let text = resp.body_string().map_err(WebError::value)?;
+    let text = resp
+        .body_string()
+        .map_err(|e| WebError::net("ResponseError", e))?;
     if text.trim().is_empty() {
-        return Err(WebError::value("response body is empty; cannot parse JSON"));
+        return Err(WebError::net(
+            "SerializationError",
+            "response body is empty; cannot parse JSON",
+        ));
     }
-    let parsed: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| WebError::value(format!("invalid JSON: {}", e)))?;
-    let value = json_to_value(parsed).map_err(|e| WebError::value(e.message()))?;
+    let parsed: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| WebError::net("SerializationError", format!("invalid JSON: {}", e)))?;
+    let value = json_to_value(parsed)
+        .map_err(|e| WebError::net("SerializationError", e.message()))?;
     resp.json_cache = Some(value.clone());
     Ok(value)
 }

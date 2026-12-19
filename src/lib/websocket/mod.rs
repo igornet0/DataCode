@@ -22,6 +22,11 @@ thread_local! {
     static USER_SESSION_PATH: std::cell::RefCell<Option<PathBuf>> = std::cell::RefCell::new(None);
     static USE_VE_FLAG: std::cell::RefCell<bool> = std::cell::RefCell::new(false);
     static NATIVE_ERROR: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    /// Structured host error object (e.g. a `net.error` instance) raised by a native alongside
+    /// its `"<Type>: <message>"` text. The VM attaches it to the caught exception so `catch e`
+    /// binds the object with all its fields instead of a plain string.
+    static NATIVE_ERROR_VALUE: std::cell::RefCell<Option<crate::common::value::Value>> =
+        std::cell::RefCell::new(None);
 }
 
 pub fn set_user_session_path(path: Option<PathBuf>) {
@@ -53,6 +58,21 @@ pub fn set_native_error(msg: String) {
 
 pub fn take_native_error() -> Option<String> {
     NATIVE_ERROR.with(|e| e.borrow_mut().take())
+}
+
+/// Raise a structured host error object from a native (used by `net.error`).
+pub fn set_native_error_value(msg: String, value: crate::common::value::Value) {
+    NATIVE_ERROR.with(|e| *e.borrow_mut() = Some(msg));
+    NATIVE_ERROR_VALUE.with(|e| *e.borrow_mut() = Some(value));
+}
+
+/// Replace the pending structured error payload without touching the text channel.
+pub fn set_native_error_value_only(value: crate::common::value::Value) {
+    NATIVE_ERROR_VALUE.with(|e| *e.borrow_mut() = Some(value));
+}
+
+pub fn take_native_error_value() -> Option<crate::common::value::Value> {
+    NATIVE_ERROR_VALUE.with(|e| e.borrow_mut().take())
 }
 
 /// Start the WebSocket server on the given address.

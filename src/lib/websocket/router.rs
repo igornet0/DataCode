@@ -81,10 +81,18 @@ fn json_to_value(v: &serde_json::Value) -> Value {
 }
 
 fn value_to_serde_json(v: &Value) -> Result<serde_json::Value, ()> {
+    use crate::common::numeric::{FloatValue, IntValue};
     Ok(match v {
         Value::Null => json!(null),
         Value::Bool(b) => json!(b),
         Value::Number(n) => json!(*n),
+        Value::Int(IntValue::Finite(i)) => json!(*i),
+        Value::Int(IntValue::PosInfinity) => json!("inf"),
+        Value::Int(IntValue::NegInfinity) => json!("-inf"),
+        Value::Float(FloatValue::Finite(f)) => json!(*f),
+        Value::Float(FloatValue::NaN) => json!(null),
+        Value::Float(FloatValue::PosInfinity) => json!("inf"),
+        Value::Float(FloatValue::NegInfinity) => json!("-inf"),
         Value::String(s) => json!(s),
         Value::Array(rc) => {
             let arr = rc.borrow();
@@ -96,7 +104,7 @@ fn value_to_serde_json(v: &Value) -> Result<serde_json::Value, ()> {
             let out: Result<HashMap<String, _>, _> = map
                 .str_key_pairs()
                 .into_iter()
-                .map(|(k, v)| value_to_serde_json(v).map(|j| (k, j)))
+                .map(|(k, v)| value_to_serde_json(v).map(|j| (k.clone(), j)))
                 .collect();
             json!(out?)
         }

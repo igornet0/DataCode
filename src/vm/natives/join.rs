@@ -1422,7 +1422,7 @@ pub fn native_apply_join(args: &[Value]) -> Value {
         // Восстанавливаем контекст перед каждым вызовом
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
             });
         }
 

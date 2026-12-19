@@ -78,6 +78,8 @@ pub struct Compiler {
     function_compile_pass: std::collections::HashMap<String, usize>,
     /// Local slot index -> user function index (nested fn bindings and self-recursion).
     local_fn_by_slot: std::collections::HashMap<usize, usize>,
+    /// Names of functions with generic decorators (bypass static call fast paths).
+    decorated_functions: std::collections::HashSet<String>,
     /// When true (script entry), emit a call to `fn __main__` at end of the main chunk. When false (imported .dc module), only compile `__main__` without invoking it.
     invoke_main_entry: bool,
 }
@@ -138,6 +140,7 @@ impl Compiler {
             compile_time_bindings: std::collections::HashMap::new(),
             function_compile_pass: std::collections::HashMap::new(),
             local_fn_by_slot: std::collections::HashMap::new(),
+            decorated_functions: std::collections::HashSet::new(),
             invoke_main_entry: true,
         };
         compiler.register_natives();
@@ -438,6 +441,7 @@ impl Compiler {
                     is_cached,
                     route,
                     ws_route,
+                    decorators,
                     ..
                 }
                 | Stmt::StreamFunction {
@@ -448,6 +452,7 @@ impl Compiler {
                     is_cached,
                     route,
                     ws_route,
+                    decorators,
                     ..
                 } => {
                     // Объявляем функцию с правильной сигнатурой сразу
@@ -465,6 +470,11 @@ impl Compiler {
                     if matches!(stmt, Stmt::StreamFunction { .. }) {
                         function.is_stream = true;
                     }
+                    // Generic decorators: the name is rebound at runtime, so static call
+                    // resolution must not treat this function as a direct constant callee.
+                    if !decorators.is_empty() {
+                        self.decorated_functions.insert(name.clone());
+                    }
 
                     // Устанавливаем имена и типы параметров сразу
                     function.param_names = param_names;
@@ -472,13 +482,9 @@ impl Compiler {
                     function.return_type = return_type.clone();
                     // Инициализируем default_values как None для всех параметров (обработаем позже)
                     function.default_values = vec![None; params.len()];
-                    if let Some((ref method, ref path)) = route {
-                        function.route_method = Some(method.clone());
-                        function.route_path = Some(path.clone());
-                    }
-                    if let Some(ref ws_type) = ws_route {
-                        function.ws_route_type = Some(ws_type.clone());
-                    }
+                    // `route`/`ws_route` metadata is stamped by the runtime decorators
+                    // (`datacode_server.route`, `websocket.ws_route`), not the compiler.
+                    let _ = (route, ws_route);
 
                     self.functions.push(function);
                     self.function_names.push(name.clone());
@@ -644,6 +650,7 @@ impl Compiler {
             compile_time_bindings: &mut self.compile_time_bindings,
             function_compile_pass: &mut self.function_compile_pass,
             local_fn_by_slot: &mut self.local_fn_by_slot,
+            decorated_functions: &mut self.decorated_functions,
         }
     }
 
@@ -1154,6 +1161,7 @@ impl Compiler {
                 route,
                 ws_route,
                 line,
+                decorators: _,
             } => {
                 self.current_line = *line;
                 // Находим индекс функции (она уже объявлена в первом проходе)
@@ -1171,13 +1179,8 @@ impl Compiler {
                 let mut function = self.functions[function_index].clone();
                 function.arity = params.len();
                 function.is_cached = *is_cached;
-                if let Some((ref method, ref path)) = route {
-                    function.route_method = Some(method.clone());
-                    function.route_path = Some(path.clone());
-                }
-                if let Some(ref ws_type) = ws_route {
-                    function.ws_route_type = Some(ws_type.clone());
-                }
+                // `route`/`ws_route` metadata is stamped by the runtime decorators.
+                let _ = (route, ws_route);
                 function.param_types = params
                     .iter()
                     .map(|p| p.type_annotation.clone())

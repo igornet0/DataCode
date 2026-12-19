@@ -166,7 +166,13 @@ impl ExceptionHandler {
                     Some(Some(expected_type_index)) => {
                         // Типизированный catch - проверяем тип ошибки
                         if let Some(error_type_name) = error_type_table.get(*expected_type_index) {
-                            if let Some(et) = ErrorType::from_name(error_type_name) {
+                            // Qualified names like `error.ValidationError` / `net.error.HTTPException`:
+                            // match on the final segment (the error class name).
+                            let short = error_type_name
+                                .rsplit('.')
+                                .next()
+                                .unwrap_or(error_type_name);
+                            if let Some(et) = ErrorType::from_name(short) {
                                 error.is_instance_of(&et)
                             } else {
                                 false
@@ -202,11 +208,36 @@ impl ExceptionHandler {
                     while vm_frames.len() > handler_frame_index + 1 {
                         vm_frames.pop();
                     }
+                    // The catch block starts at the statement boundary of the handler's
+                    // frame: drop any dangling expression value above its `stack_start`
+                    // (e.g. a throw operand popped by `op_throw` or an aborted call's
+                    // continuation slots) so the first statement sees a clean stack.
+                    if let Some(frame) = vm_frames.last() {
+                        let stack_start = frame.stack_start;
+                        if crate::vm::stack::logical_len(vm_stack) > stack_start {
+                            if let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() {
+                                let vm = unsafe { &mut *vm_ptr };
+                                crate::vm::stack::truncate_to(
+                                    vm_stack,
+                                    &mut vm.stack_sp,
+                                    stack_start,
+                                );
+                            } else {
+                                vm_stack.truncate(stack_start);
+                            }
+                        }
+                    }
 
-                    // Сохраняем ошибку в переменную (если указана)
+                    // Сохраняем ошибку в переменную (если указана):
+                    // - если брошенное значение было host-объектом ошибки (net.error), привязываем сам
+                    //   объект, чтобы работали `e.status_code`, `e.message`, `e.details`, ...;
+                    // - иначе — строковое представление ошибки.
                     if let Some(Some(slot)) = error_var_slot {
-                        let error_string = format!("{}", error);
-                        let id = store_value(Value::String(error_string), value_store, heavy_store);
+                        let caught_value = match error.error_value() {
+                            Some(v) => v.clone(),
+                            None => Value::String(format!("{}", error)),
+                        };
+                        let id = store_value(caught_value, value_store, heavy_store);
                         let frame = vm_frames.last_mut().unwrap();
                         if *slot >= frame.slots.len() {
                             frame.slots.resize(*slot + 1, TaggedValue::null());
@@ -217,13 +248,35 @@ impl ExceptionHandler {
                     // Переходим к catch блоку в правильном фрейме
                     let frame = vm_frames.last_mut().unwrap();
                     frame.ip = *catch_ip;
-
                     return Ok(());
                 }
             }
         }
 
-        // Обработчик не найден - возвращаем ошибку
+        // No in-VM handler caught the error. If we are inside a nested run (host->VM call:
+        // HTTP handler, native callback) and the error escaped the frame that nested run
+        // activated (the depth below it is the boundary), finish unwinding here: drop every
+        // frame of the nested run, restore the logical stack top to the boundary watermark
+        // and leave the ephemeral call scope the call had entered. The nested run loop then
+        // sees the frame depth below its starting depth and returns `Err(error)` with a
+        // clean VM, so a later host->VM call starts from consistent state.
+        if let Some(ctx) = crate::vm::execution_context::current_vm_context() {
+            if ctx.nested_depth != usize::MAX && vm_frames.len() == ctx.nested_depth.saturating_add(1) {
+                let base = vm_frames
+                    .first()
+                    .map(|f| f.stack_start)
+                    .unwrap_or(0);
+                if let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() {
+                    let vm = unsafe { &mut *vm_ptr };
+                    crate::vm::stack::truncate_to(vm_stack, &mut vm.stack_sp, base);
+                    vm.restore_after_nested_unwind(ctx.nested_handlers_depth);
+                } else {
+                    vm_stack.truncate(base);
+                }
+                vm_frames.clear();
+                exception_handlers.truncate(ctx.nested_handlers_depth);
+            }
+        }
         Err(error)
     }
 

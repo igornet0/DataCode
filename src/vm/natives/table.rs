@@ -1219,7 +1219,7 @@ pub fn table_map_impl(table: &Table, column: &str, func: &Value) -> Result<Table
                 let cell = out[idx].clone();
                 if let Some(vm_ptr) = vm_ptr {
                     VM_CALL_CONTEXT.with(|ctx| {
-                        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                        let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
                     });
                 }
                 let new_val = match invoke_value_callable(func, &[cell]) {
@@ -1247,7 +1247,7 @@ pub fn table_map_impl(table: &Table, column: &str, func: &Value) -> Result<Table
         let cell = row[col_idx].clone();
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
             });
         }
         let new_val = match invoke_value_callable(func, &[cell]) {
@@ -1302,7 +1302,7 @@ pub fn column_map_impl(
         let cell = row[col_idx].clone();
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
             });
         }
         let new_val = match invoke_value_callable(func, &[cell]) {
@@ -1379,7 +1379,7 @@ pub fn columns_map_impl(
         })?;
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
             });
         }
         let new_val = match invoke_value_callable(func, &args) {
@@ -1566,7 +1566,7 @@ pub fn table_split_column_impl(
         let cell = row[col_idx].clone();
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
             });
         }
         let parts_val = match invoke_value_callable(iter_fn, &[cell]) {
@@ -2712,7 +2712,7 @@ fn apply_aggregate_op_on_table(
             for v in &col_values {
                 if let Some(vm_ptr) = vm_ptr {
                     VM_CALL_CONTEXT.with(|ctx| {
-                        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                        let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
                     });
                 }
                 let pred_res = invoke_value_callable(where_fn, std::slice::from_ref(v)).map_err(|e| {
@@ -2803,7 +2803,7 @@ fn apply_aggregate_op(
             for v in &col_values {
                 if let Some(vm_ptr) = vm_ptr {
                     VM_CALL_CONTEXT.with(|ctx| {
-                        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                        let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
                     });
                 }
                 let pred_res = invoke_value_callable(where_fn, std::slice::from_ref(v)).map_err(|e| {
@@ -3436,7 +3436,7 @@ pub fn table_replace_nulls_impl(
                     });
                     if let Some(vm_ptr) = vm_ptr {
                         VM_CALL_CONTEXT.with(|ctx| {
-                            ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                            let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
                         });
                     }
                     match invoke_value_callable(replacement, std::slice::from_ref(&*row_value)) {

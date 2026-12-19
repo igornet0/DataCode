@@ -63,7 +63,7 @@ impl Resolver {
                 self.resolve_expr(expr)?;
             }
             Stmt::Function {
-                name, params, body, ..
+                name, params, body, decorators, ..
             } => {
                 self.declare(name);
                 self.define(name);
@@ -73,10 +73,13 @@ impl Resolver {
                         self.resolve_expr(default_expr)?;
                     }
                 }
+                for dec in decorators {
+                    self.resolve_expr(dec)?;
+                }
                 self.resolve_function(params, body, FunctionType::Function)?;
             }
             Stmt::StreamFunction {
-                name, params, body, ..
+                name, params, body, decorators, ..
             } => {
                 self.declare(name);
                 self.define(name);
@@ -84,6 +87,9 @@ impl Resolver {
                     if let Some(ref default_expr) = param.default_value {
                         self.resolve_expr(default_expr)?;
                     }
+                }
+                for dec in decorators {
+                    self.resolve_expr(dec)?;
                 }
                 self.resolve_function(params, body, FunctionType::Stream)?;
             }

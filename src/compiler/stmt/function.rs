@@ -4,10 +4,11 @@ use crate::common::value::Value;
 use crate::compiler::closure;
 use crate::compiler::context::CompilationContext;
 use crate::compiler::defaults;
+use crate::compiler::expr;
 use crate::compiler::stmt;
 use crate::compiler::stream_fn;
 /// Компиляция function statements
-use crate::parser::ast::Stmt;
+use crate::parser::ast::{Expr, Stmt};
 
 fn resolve_function_index_by_name(
     ctx: &mut CompilationContext,
@@ -50,11 +51,104 @@ fn emit_function_value_to_slot(
     ctx.local_fn_by_slot.insert(slot, function_index);
 }
 
+/// Store a compiled function value to its home slot (global, parent local, or none for `__main__`)
+/// and, when generic decorators are present, apply them bottom-up (evaluating decorator
+/// expressions top-to-bottom) and rebind the name.
+fn store_function_and_apply_decorators(
+    ctx: &mut CompilationContext,
+    name: &str,
+    function_index: usize,
+    parent_fn_slot: Option<usize>,
+    decorators: &[Expr],
+    line: usize,
+) -> Result<(), LangError> {
+    let home_global = if parent_fn_slot.is_none() && name != "__main__" {
+        ctx.scope.globals.get(name).copied()
+    } else {
+        None
+    };
+
+    if decorators.is_empty() {
+        if let Some(slot) = parent_fn_slot {
+            emit_function_value_to_slot(ctx, function_index, slot, line);
+        } else if let Some(global_index) = home_global {
+            ctx.chunk.global_names.insert(global_index, name.to_string());
+            let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
+            ctx.chunk
+                .write_with_line(OpCode::Constant(constant_index), line);
+            ctx.chunk
+                .write_with_line(OpCode::StoreGlobal(global_index), line);
+        }
+        return Ok(());
+    }
+
+    // 1. Evaluate decorator expressions top-to-bottom into temp local slots.
+    let mut dec_slots = Vec::with_capacity(decorators.len());
+    for (i, dec) in decorators.iter().enumerate() {
+        expr::compile_expr(ctx, dec)?;
+        let slot = ctx
+            .scope
+            .declare_local(&format!("__decorator_{}_{}", name, i));
+        ctx.chunk.write_with_line(OpCode::StoreLocal(slot), line);
+        dec_slots.push(slot);
+    }
+
+    // 2. Seed the "current value" temp with the raw function value.
+    let cur_slot = ctx.scope.declare_local(&format!("__decorated_{}", name));
+    let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
+    ctx.chunk
+        .write_with_line(OpCode::Constant(constant_index), line);
+    ctx.chunk
+        .write_with_line(OpCode::StoreLocal(cur_slot), line);
+
+    // 3. Apply bottom-up: cur = decorator(cur).
+    // NOTE: avoid the `LoadLocal(a); LoadLocal(b)` pattern here — `fuse_superinstructions`
+    // rewrites that pair into `LoadLocalPair`, whose fused fast path pushes both slots and
+    // skips the second instruction. That is only valid when the pair is a contiguous
+    // argument load sequence; here the pair is `(dec_slot, cur_slot)` and the slot order on
+    // the stack must be `[cur, dec]` (callee popped from the top), so an intervening
+    // `SwapTop` keeps the fusion from firing and yields the correct stack layout.
+    for &dec_slot in dec_slots.iter().rev() {
+        ctx.chunk
+            .write_with_line(OpCode::LoadLocal(cur_slot), line);
+        // Ensure the following LoadLocal(dec_slot) is not fused with this one.
+        ctx.chunk
+            .write_with_line(OpCode::Dup, line);
+        ctx.chunk.write_with_line(OpCode::Pop, line);
+        ctx.chunk
+            .write_with_line(OpCode::LoadLocal(dec_slot), line);
+        ctx.chunk.write_with_line(OpCode::Call(1), line);
+        ctx.chunk
+            .write_with_line(OpCode::StoreLocal(cur_slot), line);
+    }
+
+    // 4. Store the final value back to the home slot (rebinding the name).
+    if let Some(slot) = parent_fn_slot {
+        ctx.chunk
+            .write_with_line(OpCode::LoadLocal(cur_slot), line);
+        ctx.chunk
+            .write_with_line(OpCode::StoreLocal(slot), line);
+    } else if let Some(global_index) = home_global {
+        ctx.chunk.global_names.insert(global_index, name.to_string());
+        ctx.chunk
+            .write_with_line(OpCode::LoadLocal(cur_slot), line);
+        ctx.chunk
+            .write_with_line(OpCode::StoreGlobal(global_index), line);
+    }
+
+    Ok(())
+}
+
 /// Resolve user-defined function metadata for a call site (respects nested local bindings).
 pub fn user_function_info_for_call<'a>(
     ctx: &'a CompilationContext<'a>,
     name: &str,
 ) -> Option<(usize, &'a crate::bytecode::Function)> {
+    // Decorated functions are rebound at runtime (the decorator may wrap or replace the value),
+    // so their compile-time slot does not hold the raw function. Skip static resolution.
+    if ctx.decorated_functions.contains(name) {
+        return None;
+    }
     if let Some(local_index) = ctx.scope.resolve_local(name) {
         if let Some(&function_index) = ctx.local_fn_by_slot.get(&local_index) {
             return Some((function_index, &ctx.functions[function_index]));
@@ -75,6 +169,7 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         is_cached,
         route,
         ws_route,
+        decorators,
         line,
     } = stmt
     {
@@ -87,13 +182,7 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         let mut function = ctx.functions[function_index].clone();
         function.arity = params.len();
         function.is_cached = *is_cached;
-        if let Some((ref method, ref path)) = route {
-            function.route_method = Some(method.clone());
-            function.route_path = Some(path.clone());
-        }
-        if let Some(ref ws_type) = ws_route {
-            function.ws_route_type = Some(ws_type.clone());
-        }
+        let _ = (route, ws_route);
 
         // Сохраняем имена параметров, типы и вычисляем значения по умолчанию
         let mut param_names = Vec::new();
@@ -291,18 +380,9 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         ctx.labels.pending_jumps = saved_pending_jumps;
         ctx.labels.pending_for_range = saved_pending_for_range;
 
-        // Сохраняем функцию: вложенные — в локальный слот родителя, top-level — в глобал
-        if let Some(slot) = parent_fn_slot {
-            emit_function_value_to_slot(ctx, function_index, slot, *line);
-        } else if name != "__main__" {
-            let global_index = *ctx.scope.globals.get(name).unwrap();
-            ctx.chunk.global_names.insert(global_index, name.clone());
-            let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
-            ctx.chunk
-                .write_with_line(OpCode::Constant(constant_index), *line);
-            ctx.chunk
-                .write_with_line(OpCode::StoreGlobal(global_index), *line);
-        }
+        // Сохраняем функцию: вложенные — в локальный слот родителя, top-level — в глобал,
+        // затем применяем generic-декораторы снизу вверх (перепривязка имени).
+        store_function_and_apply_decorators(ctx, name, function_index, parent_fn_slot, decorators, *line)?;
 
         Ok(())
     } else {
@@ -323,6 +403,7 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         is_cached,
         route,
         ws_route,
+        decorators,
         line,
     } = stmt
     {
@@ -341,13 +422,7 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         function.arity = params.len();
         function.is_cached = false;
         function.is_stream = true;
-        if let Some((ref method, ref path)) = route {
-            function.route_method = Some(method.clone());
-            function.route_path = Some(path.clone());
-        }
-        if let Some(ref ws_type) = ws_route {
-            function.ws_route_type = Some(ws_type.clone());
-        }
+        let _ = (route, ws_route);
 
         let mut param_names = Vec::new();
         let mut param_types = Vec::new();
@@ -475,13 +550,8 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         let global_index = *ctx.scope.globals.get(name).unwrap();
         ctx.chunk.global_names.insert(global_index, name.clone());
 
-        if name != "__main__" {
-            let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
-            ctx.chunk
-                .write_with_line(OpCode::Constant(constant_index), *line);
-            ctx.chunk
-                .write_with_line(OpCode::StoreGlobal(global_index), *line);
-        }
+        // Store the generator-function value and apply generic decorators (bottom-up).
+        store_function_and_apply_decorators(ctx, name, function_index, None, decorators, *line)?;
 
         Ok(())
     } else {

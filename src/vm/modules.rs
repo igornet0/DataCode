@@ -22,7 +22,24 @@ pub const BUILTIN_MODULE_NAMES: &[&str] = &[
     "websocket",
     "ws",
     "net",
+    "datacode_server",
 ];
+
+/// Native index of the shared apply function for `route(...)` / `ws_route(...)` decorators
+/// ([`crate::route_decorator::native_apply_route_decorator`]). Set once when built-in modules
+/// are registered (`register_all_builtin_modules`); `usize::MAX` until then.
+static ROUTE_DECORATOR_APPLY_NATIVE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Native index of the shared route/ws-route decorator apply function.
+pub fn route_decorator_apply_native() -> usize {
+    ROUTE_DECORATOR_APPLY_NATIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Record the native index of the shared route/ws-route decorator apply function.
+pub fn set_route_decorator_apply_native(index: usize) {
+    ROUTE_DECORATOR_APPLY_NATIVE.store(index, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Check if a name is a known module name
 pub fn is_known_module(name: &str) -> bool {
@@ -112,8 +129,14 @@ pub fn builtin_module_exports(name: &str) -> Option<&'static [&'static str]> {
             "source_table",
             "tables",
         ],
-        "net" => &["http", "data"],
-        "websocket" => &["configure", "disable_builtin", "enable_builtin"],
+        "net" => &["http", "data", "api", "schema", "error"],
+        "websocket" => &[
+            "configure",
+            "disable_builtin",
+            "enable_builtin",
+            "ws_route",
+        ],
+        "datacode_server" => &["route"],
         "heapq" => &[
             "heap_clear",
             "heappeek",
@@ -186,6 +209,9 @@ pub fn register_module(
         "websocket" => register_websocket_module(natives, globals, global_names, store, heap),
         "ws" => register_ws_module(natives, globals, global_names, store, heap),
         "net" => register_net_module(natives, globals, global_names, store, heap),
+        "datacode_server" => {
+            register_datacode_server_module(natives, globals, global_names, store, heap)
+        }
         _ => Err(LangError::runtime_error(
             format!("Unknown module: {}", module_name),
             0,
@@ -1129,6 +1155,12 @@ fn register_websocket_module(
     natives.push(HostEntry::Extended(ws_natives::native_websocket_configure));
     natives.push(HostEntry::Extended(ws_natives::native_websocket_disable_builtin));
     natives.push(HostEntry::Extended(ws_natives::native_websocket_enable_builtin));
+    natives.push(HostEntry::Extended(ws_natives::native_websocket_ws_route));
+    let apply_native = natives.len();
+    natives.push(HostEntry::Extended(
+        crate::route_decorator::native_apply_route_decorator,
+    ));
+    set_route_decorator_apply_native(apply_native);
 
     let mut ws_object = HashMap::new();
     ws_object.insert("configure".to_string(), Value::NativeFunction(start));
@@ -1139,6 +1171,10 @@ fn register_websocket_module(
     ws_object.insert(
         "enable_builtin".to_string(),
         Value::NativeFunction(start + 2),
+    );
+    ws_object.insert(
+        "ws_route".to_string(),
+        Value::NativeFunction(start + 3),
     );
 
     let ws_index = if let Some(idx) = global_index_by_name(global_names, "websocket") {
@@ -1158,6 +1194,51 @@ fn register_websocket_module(
         store,
         heap,
     ));
+
+    Ok(())
+}
+
+/// Register `datacode_server` with the `route(method, path)` decorator factory.
+fn register_datacode_server_module(
+    natives: &mut Vec<HostEntry>,
+    globals: &mut Vec<GlobalSlot>,
+    global_names: &mut std::collections::BTreeMap<usize, String>,
+    store: &mut ValueStore,
+    heap: &mut HeavyStore,
+) -> Result<(), LangError> {
+    fn native_route(args: &[Value]) -> Value {
+        crate::route_decorator::native_route_decorator(
+            route_decorator_apply_native(),
+            args,
+        )
+    }
+
+    let start = natives.len();
+    natives.push(HostEntry::Extended(native_route));
+    // `route(...)` decorators share the same apply native as `ws_route(...)`.
+    let apply_native = natives.len();
+    natives.push(HostEntry::Extended(
+        crate::route_decorator::native_apply_route_decorator,
+    ));
+    if route_decorator_apply_native() == usize::MAX {
+        set_route_decorator_apply_native(apply_native);
+    }
+
+    let module_object = crate::route_decorator::make_datacode_server_object(start);
+
+    let module_index = if let Some(idx) = global_index_by_name(global_names, "datacode_server") {
+        if idx >= globals.len() {
+            globals.resize(idx + 1, default_global_slot());
+        }
+        idx
+    } else {
+        let idx = globals.len();
+        globals.push(default_global_slot());
+        global_names.insert(idx, "datacode_server".to_string());
+        idx
+    };
+
+    globals[module_index] = GlobalSlot::Heap(store_value_arena(module_object, store, heap));
 
     Ok(())
 }
@@ -1249,6 +1330,64 @@ fn register_net_module(
     natives.push(HostEntry::Extended(net_natives::native_data_table));
     natives.push(HostEntry::Extended(net_natives::native_data_extract));
 
+    // api + schema: indices 10+ (appended without shifting the existing http/data indices).
+    let api_start = natives.len();
+    crate::net::api::natives::set_api_base(api_start);
+    use crate::net::api::natives::off as api_off;
+    natives.push(HostEntry::Extended(net_natives::native_api_app));
+    natives.push(HostEntry::Extended(net_natives::native_api_router));
+    natives.push(HostEntry::Extended(net_natives::native_api_response));
+    natives.push(HostEntry::Extended(net_natives::native_api_json_response));
+    natives.push(HostEntry::Extended(net_natives::native_api_html_response));
+    natives.push(HostEntry::Extended(net_natives::native_api_redirect_response));
+    natives.push(HostEntry::Extended(net_natives::native_api_file_response));
+    // Reserved slot (former `api.HTTPException`, moved to `net.error`): no-op placeholder.
+    natives.push(HostEntry::Extended(net_natives::native_error_reserved_slot));
+    natives.push(HostEntry::Extended(net_natives::native_api_apply_decorator));
+    natives.push(HostEntry::Extended(net_natives::native_app_get));
+    natives.push(HostEntry::Extended(net_natives::native_app_post));
+    natives.push(HostEntry::Extended(net_natives::native_app_put));
+    natives.push(HostEntry::Extended(net_natives::native_app_patch));
+    natives.push(HostEntry::Extended(net_natives::native_app_delete));
+    natives.push(HostEntry::Extended(net_natives::native_app_head));
+    natives.push(HostEntry::Extended(net_natives::native_app_options));
+    natives.push(HostEntry::Extended(net_natives::native_app_route));
+    natives.push(HostEntry::Extended(net_natives::native_app_middleware));
+    natives.push(HostEntry::Extended(net_natives::native_app_exception_handler));
+    natives.push(HostEntry::Extended(net_natives::native_app_run));
+    natives.push(HostEntry::Extended(net_natives::native_app_include_router));
+    natives.push(HostEntry::Extended(net_natives::native_app_group));
+
+    let schema_start = natives.len();
+    natives.push(HostEntry::Extended(net_natives::native_schema_int));
+    natives.push(HostEntry::Extended(net_natives::native_schema_float));
+    natives.push(HostEntry::Extended(net_natives::native_schema_str));
+    natives.push(HostEntry::Extended(net_natives::native_schema_bool));
+    natives.push(HostEntry::Extended(net_natives::native_schema_optional));
+    natives.push(HostEntry::Extended(net_natives::native_schema_list));
+    natives.push(HostEntry::Extended(net_natives::native_schema_dict));
+
+    // `net.error` namespace: the single error hierarchy of the network subsystem.
+    // Appended after the schema block so the http/data/api/schema native indices keep
+    // their contract; constructors are resolved by name from this block.
+    let error_start = natives.len();
+    let error_natives: &[fn(&[Value]) -> Value] = &[
+        net_natives::native_error_net_error,
+        net_natives::native_error_http_exception,
+        net_natives::native_error_network_error,
+        net_natives::native_error_connection_error,
+        net_natives::native_error_timeout_error,
+        net_natives::native_error_request_error,
+        net_natives::native_error_response_error,
+        net_natives::native_error_validation_error,
+        net_natives::native_error_serialization_error,
+        net_natives::native_error_server_error,
+        net_natives::native_error_websocket_error,
+    ];
+    for f in error_natives {
+        natives.push(HostEntry::Extended(*f));
+    }
+
     let mut http = HashMap::new();
     http.insert("get".to_string(), Value::NativeFunction(start));
     http.insert("post".to_string(), Value::NativeFunction(start + 1));
@@ -1263,9 +1402,75 @@ fn register_net_module(
     data.insert("table".to_string(), Value::NativeFunction(start + 8));
     data.insert("extract".to_string(), Value::NativeFunction(start + 9));
 
+    // `net.api` namespace: App/Router/response/exception constructors.
+    let mut api = HashMap::new();
+    api.insert("App".to_string(), Value::NativeFunction(api_start + api_off::APP));
+    api.insert(
+        "Router".to_string(),
+        Value::NativeFunction(api_start + api_off::ROUTER),
+    );
+    api.insert(
+        "Response".to_string(),
+        Value::NativeFunction(api_start + api_off::RESPONSE),
+    );
+    api.insert(
+        "JSONResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::JSON_RESPONSE),
+    );
+    api.insert(
+        "HTMLResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::HTML_RESPONSE),
+    );
+    api.insert(
+        "RedirectResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::REDIRECT_RESPONSE),
+    );
+    api.insert(
+        "FileResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::FILE_RESPONSE),
+    );
+
+    // `net.schema` namespace: validator descriptors.
+    let mut schema = HashMap::new();
+    schema.insert("Int".to_string(), Value::NativeFunction(schema_start));
+    schema.insert(
+        "Float".to_string(),
+        Value::NativeFunction(schema_start + 1),
+    );
+    schema.insert("Str".to_string(), Value::NativeFunction(schema_start + 2));
+    schema.insert(
+        "Bool".to_string(),
+        Value::NativeFunction(schema_start + 3),
+    );
+    schema.insert(
+        "Optional".to_string(),
+        Value::NativeFunction(schema_start + 4),
+    );
+    schema.insert(
+        "List".to_string(),
+        Value::NativeFunction(schema_start + 5),
+    );
+    schema.insert(
+        "Dict".to_string(),
+        Value::NativeFunction(schema_start + 6),
+    );
+
+    // `net.error` namespace: callable class constructors (`NetError`, `HTTPException`,
+    // `NetworkError`, `ConnectionError`, `TimeoutError`, `RequestError`, `ResponseError`,
+    // `ValidationError`, `SerializationError`, `ServerError`, `WebSocketError`).
+    let mut error = crate::net::error::classes::class_function_map(error_start, error_natives.len());
+    error.insert(
+        "validate".to_string(),
+        Value::NativeFunction(error_start + error_natives.len()),
+    );
+    natives.push(HostEntry::Extended(net_natives::native_error_validate));
+
     let mut net_object = HashMap::new();
     net_object.insert("http".to_string(), Value::legacy_object(http));
     net_object.insert("data".to_string(), Value::legacy_object(data));
+    net_object.insert("api".to_string(), Value::legacy_object(api));
+    net_object.insert("schema".to_string(), Value::legacy_object(schema));
+    net_object.insert("error".to_string(), Value::legacy_object(error));
 
     let net_index = if let Some(idx) = global_index_by_name(global_names, "net") {
         if idx >= globals.len() {

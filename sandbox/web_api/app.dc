@@ -1,5 +1,8 @@
 # Example DataCode HTTP app with @route handlers
 # Run: datacode-server app.dc   or  datacode --http app.dc
+#
+# `route` is not a language keyword: import it from the built-in `datacode_server` module.
+from datacode_server import route
 
 @route("GET", "/")
 fn index(req) {

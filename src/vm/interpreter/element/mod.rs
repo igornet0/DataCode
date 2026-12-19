@@ -84,6 +84,67 @@ pub(crate) fn object_map_needs_visibility_checks(
     false
 }
 
+/// Whether the class instance (or class metadata object) stored in a plain [`ObjectMap`] declares
+/// special method `method_name` (`"@contains"`, `"@get"`, `"@set"`, …). Class instances are
+/// stored in plain maps, so plain-dict fast paths must consult this before a raw lookup.
+pub(crate) fn object_map_has_special_method(
+    omap: &crate::common::object_map::ObjectMap,
+    store: &ValueStore,
+    heap: &HeavyStore,
+    method_name: &str,
+) -> bool {
+    if !omap.has_bucket_entries() {
+        return false;
+    }
+    let Some(Value::Object(class_rc)) = object_map_str_field(omap, "__class", store, heap) else {
+        return false;
+    };
+    let names = class_rc.borrow().str_key_get("__special_method_names").cloned();
+    let Some(Value::Array(names)) = names else {
+        return false;
+    };
+    let found = names
+        .borrow()
+        .iter()
+        .any(|v| matches!(v, Value::String(s) if s.as_str() == method_name));
+    found
+}
+
+/// Read-only string-key field lookup on a bucket [`ObjectMap`] (does not allocate keys).
+fn object_map_str_field(
+    omap: &crate::common::object_map::ObjectMap,
+    key: &str,
+    store: &ValueStore,
+    heap: &HeavyStore,
+) -> Option<Value> {
+    let h = crate::common::type_model::object_key_hash_value(&Value::String(key.to_string()))?;
+    let key_id = omap.find_in_bucket(h, |k_id| match load_value(k_id, store, heap) {
+        Value::String(s) => s.as_str() == key,
+        _ => false,
+    })?;
+    Some(load_value(key_id, store, heap))
+}
+
+/// [`object_map_has_special_method`] for the fast-op interpreter, which holds the shared
+/// [`ValueStore`] but not the VM's heavy store: uses the thread-local VM context when active
+/// (always the case during execution).
+pub(crate) fn object_map_has_special_method_with_stores(
+    omap: &crate::common::object_map::ObjectMap,
+    store: &ValueStore,
+    method_name: &str,
+) -> bool {
+    if !omap.has_bucket_entries() {
+        return false;
+    }
+    let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() else {
+        return false;
+    };
+    unsafe {
+        let vm = &*vm_ptr;
+        object_map_has_special_method(omap, store, vm.heavy_store(), method_name)
+    }
+}
+
 /// Build a `KeyError` message that also lists the plain dict/row's currently available
 /// string keys, so a mismatch (typo, untrimmed whitespace, wrong case) is visible without
 /// needing a separate `print(obj)`/`table_info(...)` call. Looks `container_id` back up in

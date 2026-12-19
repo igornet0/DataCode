@@ -530,6 +530,13 @@ impl ValueStore {
         self.ephemeral_depth = self.ephemeral_depth.saturating_add(1);
     }
 
+    /// Discard all call-arena allocations and reset the ephemeral scope depth (stateless reset /
+    /// error unwind).
+    pub fn reset_ephemeral_scope(&mut self) {
+        self.ephemeral_depth = 0;
+        self.call_arena.clear();
+    }
+
     #[inline]
     pub fn in_ephemeral_scope(&self) -> bool {
         self.ephemeral_depth > 0
@@ -565,7 +572,7 @@ impl ValueStore {
         CALL_ARENA_BASE.saturating_add(inner.saturating_sub(ARENA_BASE))
     }
 
-    fn cell_contains_call_arena_refs(&self, cell: &ValueCell) -> bool {
+    pub(crate) fn cell_contains_call_arena_refs(&self, cell: &ValueCell) -> bool {
         use crate::common::integral_map::IntegralSlot;
         match cell {
             ValueCell::Object(omap) => {

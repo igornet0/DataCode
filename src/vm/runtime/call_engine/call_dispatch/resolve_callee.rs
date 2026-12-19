@@ -442,6 +442,10 @@ pub(super) fn resolve_call_callee(
             }
         }
     }
+    // Host-callable plain object (`__dc_host__` + `__call__`): the receiver must be
+    // inserted as the first argument and effective_arity incremented (analogous to a
+    // class-instance `@call`), so the native sees `(receiver, ...args)`.
+    let mut host_call_receiver = false;
     let mut actual_callee: Value = if function_index_opt.is_none() {
         let frame = frames.last().unwrap();
         debug_println!(
@@ -472,16 +476,35 @@ pub(super) fn resolve_call_callee(
                 line
             );
         }
+        // Host-callable plain object (`__dc_host__` + `__call__`): the receiver must be
+        // inserted as the first argument and effective_arity incremented (analogous to a
+        // class-instance `@call`), so the native sees `(receiver, ...args)`.
         let ac: Value = {
             if let Value::Object(obj_rc) = &function_value {
-                let (class_name_opt, is_abstract, method_new, call_opt) = {
+                let (class_name_opt, is_abstract, method_new, call_opt, is_host_callable) = {
                     let obj_ref = obj_rc.borrow();
                     let class_name = obj_ref.str_key_get("__class_name").cloned();
                     let abstract_val = obj_ref.str_key_get("__abstract").cloned();
                     let method_key = format!("new_{}", arity);
                     let method_new = obj_ref.str_key_get(method_key.as_str()).cloned();
                     let call_ = obj_ref.str_key_get("__call__").cloned();
-                    (class_name, abstract_val, method_new, call_)
+                    // `net.error` class constructors (`error.HTTPException(...)`) are host-callable
+                    // stubs whose native expects the plain argument list (no receiver).
+                    let tag = obj_ref.str_key_get("__dc_host__").and_then(|v| match v {
+                        Value::String(s) => Some(s.clone()),
+                        _ => None,
+                    });
+                    let is_net_error_ctor = tag
+                        .as_deref()
+                        .map(|t| t.starts_with("net.error."))
+                        .unwrap_or(false);
+                    let host = obj_ref.str_key_contains("__dc_host__")
+                        && !is_net_error_ctor
+                        && matches!(
+                            call_.as_ref(),
+                            Some(Value::Function(_)) | Some(Value::NativeFunction(_))
+                        );
+                    (class_name, abstract_val, method_new, call_, host)
                 };
                 if let Some(Value::String(ref class_name)) = class_name_opt {
                     if !crate::vm::special_methods::is_class_instance(&function_value) {
@@ -647,6 +670,9 @@ pub(super) fn resolve_call_callee(
                 } else if let Some(Value::Function(_)) | Some(Value::NativeFunction(_)) =
                     call_opt.as_ref()
                 {
+                    if is_host_callable {
+                        host_call_receiver = true;
+                    }
                     call_opt.unwrap()
                 } else {
                     function_value
@@ -699,6 +725,17 @@ pub(super) fn resolve_call_callee(
                 function_index_opt = Some(*i);
             }
         }
+    }
+    // Host-callable plain object (`__dc_host__` + `__call__`): insert the receiver as arg 0.
+    if host_call_receiver {
+        let frame = frames.last().unwrap();
+        let receiver_id = tagged_to_value_id(callee_tv, value_store);
+        stack::insert_at_frame_start(
+            stack,
+            frame.stack_start,
+            TaggedValue::from_heap(receiver_id),
+        );
+        effective_arity += 1;
     }
     if let Some(load_name) = load_global_name_before_call(frames, current_ip) {
         if load_name.contains("::new_") {

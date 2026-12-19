@@ -559,6 +559,20 @@ fn op_store_global_inner(
         globals[index] = GlobalSlot::Heap(value_id);
         return Ok(VMStatus::Continue);
     }
+    // Plain dicts (`{...}` / JSON objects, marked in `plain_object_ids`, including ones read out
+    // of arrays or other dicts) are reference values, like arrays/sets: keep the shared cell id
+    // instead of cloning a fresh object, otherwise `u = arr[1]; u["k"] = v` mutates a copy.
+    // Class instances, host objects and module namespaces still go through the full path below.
+    if value_store.is_plain_object(value_id)
+        && matches!(value_store.get(value_id), Some(ValueCell::Object(_)))
+        && crate::vm::program_modules::namespace_module(value_id, vm_ptr).is_none()
+    {
+        if index >= globals.len() {
+            globals.resize(index + 1, default_global_slot());
+        }
+        globals[index] = GlobalSlot::Heap(value_id);
+        return Ok(VMStatus::Continue);
+    }
     let mut value = load_value(value_id, value_store, heavy_store);
     if let Value::Table(table_rc) = &mut value {
         let var_name = global_names

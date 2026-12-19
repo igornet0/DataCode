@@ -567,10 +567,14 @@ pub enum Stmt {
         return_type: Option<Vec<TypePart>>, // Тип возвращаемого значения (union)
         body: Vec<Stmt>,
         is_cached: bool,
-        /// Web route: (method, path) e.g. ("GET", "/") from @route("GET", "/")
+        /// Runtime route metadata set by the `route(...)` decorator from `datacode_server`.
         route: Option<(String, String)>,
-        /// WebSocket message type from @ws_route("execute")
+        /// Runtime WebSocket message type set by the `ws_route(...)` decorator from `websocket`.
         ws_route: Option<String>,
+        /// Generic decorator expressions (evaluated top-to-bottom, applied bottom-up).
+        /// `@route(...)`/`@ws_route(...)` are ordinary generic decorators; only `@cache`
+        /// remains metadata-only and is NOT added here.
+        decorators: Vec<Expr>,
         line: usize,
     },
     /// Генератор: `stream fn name(...) { ... }` — `return` даёт yield, `ereturn` завершает.
@@ -582,6 +586,8 @@ pub enum Stmt {
         is_cached: bool,
         route: Option<(String, String)>,
         ws_route: Option<String>,
+        /// Generic decorator expressions (evaluated top-to-bottom, applied bottom-up).
+        decorators: Vec<Expr>,
         line: usize,
     },
     Return {

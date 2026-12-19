@@ -65,6 +65,15 @@ fn compute_paren_context(tokens: &[Token]) -> Vec<Option<bool>> {
     out
 }
 
+/// Parsed decorators for a function/stream-function declaration.
+struct ParsedDecorators {
+    is_cached: bool,
+    /// Generic decorator expressions, in source order (top-to-bottom). `@cache` is
+    /// metadata-only and NOT added here; `@route(...)`/`@ws_route(...)` are ordinary
+    /// generic decorator calls.
+    decorators: Vec<Expr>,
+}
+
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
         Self::new_with_source_name(tokens, None)
@@ -174,15 +183,21 @@ impl Parser {
                 self.current = self.current.saturating_sub(1); // put @ back so statement() parses @class...
                 return self.statement();
             }
-            // @Abstract cls ... or @cache / @route fn ...
+            // @Abstract cls ... or @cache / generic @dec(stream) fn ...
             if self.check(TokenKind::Abstract) {
                 self.advance(); // consume Abstract
                 self.consume(TokenKind::Cls, "Expect 'cls' after @Abstract")?;
                 self.class_declaration(true)
             } else {
-                let (is_cached, route, ws_route) = self.parse_function_decorators_after_at()?;
-                self.consume(TokenKind::Fn, "Expect 'fn' after decorators")?;
-                self.function_declaration_body(is_cached, route, ws_route)
+                let dec = self.parse_function_decorators_after_at()?;
+                if self.check(TokenKind::Stream) && self.check_next(TokenKind::Fn) {
+                    self.advance(); // stream
+                    self.advance(); // fn
+                    self.stream_function_declaration_body(dec.is_cached, dec.decorators)
+                } else {
+                    self.consume(TokenKind::Fn, "Expect 'fn' after decorators")?;
+                    self.function_declaration_body(dec.is_cached, dec.decorators)
+                }
             }
         } else if self.match_token(TokenKind::Cls) {
             self.class_declaration(false)
@@ -368,189 +383,119 @@ impl Parser {
     }
 
     /// Parse function decorators when we have already consumed '@' and current token is the first decorator name.
-    fn parse_function_decorators_after_at(
-        &mut self,
-    ) -> Result<(bool, Option<(String, String)>, Option<String>), LangError> {
+    fn parse_function_decorators_after_at(&mut self) -> Result<ParsedDecorators, LangError> {
         let mut is_cached = false;
-        let mut route: Option<(String, String)> = None;
-        let mut ws_route: Option<String> = None;
+        let mut decorators = Vec::new();
         loop {
             if self.match_decorator_cache() {
                 is_cached = true;
-            } else if self.check(TokenKind::Identifier) && self.peek().lexeme == "route" {
-                self.advance(); // consume "route"
-                self.consume(TokenKind::LParen, "Expect '(' after @route")?;
-                let method_expr = self.expression()?;
-                let method =
-                    Self::expr_to_string(&method_expr).ok_or_else(|| LangError::ParseError {
-                        message: "@route first argument must be a string literal (e.g. \"GET\")"
-                            .to_string(),
-                        line: self.previous().line,
-                        file: self.source_name.clone(),
-                    })?;
-                self.consume(TokenKind::Comma, "Expect ',' in @route(...)")?;
-                let path_expr = self.expression()?;
-                let path =
-                    Self::expr_to_string(&path_expr).ok_or_else(|| LangError::ParseError {
-                        message: "@route second argument must be a string literal (e.g. \"/\")"
-                            .to_string(),
-                        line: self.previous().line,
-                        file: self.source_name.clone(),
-                    })?;
-                self.consume(TokenKind::RParen, "Expect ')' after @route(...)")?;
-                route = Some((method, path));
-            } else if self.check(TokenKind::Identifier) && self.peek().lexeme == "ws_route" {
-                ws_route = Some(self.parse_ws_route_type_arg()?);
             } else {
-                let got = if self.check(TokenKind::Identifier) {
-                    self.peek().lexeme.clone()
-                } else {
-                    "non-identifier".to_string()
-                };
-                return Err(LangError::ParseError {
-                    message: format!(
-                        "Expect 'cache', 'route(...)' or 'ws_route(...)' after '@', got '{}'",
-                        got
-                    ),
-                    line: self.peek().line,
-                    file: self.source_name.clone(),
-                });
+                // Generic decorator: arbitrary identifier-based postfix expression.
+                // `route(...)` and `ws_route(...)` are parsed like any other decorator here; they
+                // are ordinary functions imported from `datacode_server` / `websocket`.
+                decorators.push(self.parse_decorator_expr()?);
             }
             if !self.match_token(TokenKind::At) {
                 break;
             }
         }
-        Ok((is_cached, route, ws_route))
+        Ok(ParsedDecorators {
+            is_cached,
+            decorators,
+        })
     }
 
-    fn parse_ws_route_type_arg(&mut self) -> Result<String, LangError> {
-        self.advance(); // consume "ws_route"
-        self.consume(TokenKind::LParen, "Expect '(' after @ws_route")?;
-        let type_expr = self.expression()?;
-        let msg_type =
-            Self::expr_to_string(&type_expr).ok_or_else(|| LangError::ParseError {
-                message: "@ws_route argument must be a string literal (e.g. \"execute\")"
-                    .to_string(),
-                line: self.previous().line,
+    /// Parse a generic decorator expression after `@`: identifier-based postfix chain
+    /// (`name`, `a.b`, `a.b(...)`, `f(...)(...)`, …). No binary operators.
+    fn parse_decorator_expr(&mut self) -> Result<Expr, LangError> {
+        let line = self.peek().line;
+        let mut expr = self.parse_decorator_primary()?;
+        loop {
+            if self.check(TokenKind::LParen) {
+                // Only a call if the current postfix expression is callable-shaped.
+                match &expr {
+                    Expr::Variable { .. }
+                    | Expr::Property { .. }
+                    | Expr::Call { .. }
+                    | Expr::CallValue { .. }
+                    | Expr::MethodCall { .. } => {
+                        self.advance(); // consume LParen
+                        expr = self.finish_call(expr)?;
+                        continue;
+                    }
+                    _ => break,
+                }
+            }
+            if self.match_token(TokenKind::Dot) {
+                let name = self
+                    .consume(TokenKind::Identifier, "Expect property name after '.' in decorator")?
+                    .lexeme
+                    .clone();
+                let prop_line = self.previous().line;
+                expr = Expr::Property {
+                    object: Box::new(expr),
+                    name,
+                    line: prop_line,
+                };
+                continue;
+            }
+            break;
+        }
+        let _ = line;
+        Ok(expr)
+    }
+
+    /// Primary of a decorator expression: a single identifier.
+    fn parse_decorator_primary(&mut self) -> Result<Expr, LangError> {
+        let line = self.peek().line;
+        if !self.check(TokenKind::Identifier) {
+            return Err(LangError::ParseError {
+                message: "Expect a decorator name after '@'".to_string(),
+                line,
                 file: self.source_name.clone(),
-            })?;
-        self.consume(TokenKind::RParen, "Expect ')' after @ws_route(...)")?;
-        Ok(msg_type)
+            });
+        }
+        let name = self.advance().lexeme.clone();
+        Ok(Expr::Variable { name, line })
     }
 
     fn function_declaration(&mut self) -> Result<Stmt, LangError> {
-        // Parse decorators: @cache and/or @route("METHOD", "/path") and/or @ws_route("type")
         let mut is_cached = false;
-        let mut route: Option<(String, String)> = None;
-        let mut ws_route: Option<String> = None;
+        let mut decorators = Vec::new();
         while self.match_token(TokenKind::At) {
             if self.match_decorator_cache() {
                 is_cached = true;
-            } else if self.check(TokenKind::Identifier) && self.peek().lexeme == "route" {
-                self.advance();
-                self.consume(TokenKind::LParen, "Expect '(' after @route")?;
-                let method_expr = self.expression()?;
-                let method =
-                    Self::expr_to_string(&method_expr).ok_or_else(|| LangError::ParseError {
-                        message: "@route first argument must be a string literal (e.g. \"GET\")"
-                            .to_string(),
-                        line: self.previous().line,
-                        file: self.source_name.clone(),
-                    })?;
-                self.consume(TokenKind::Comma, "Expect ',' in @route(...)")?;
-                let path_expr = self.expression()?;
-                let path =
-                    Self::expr_to_string(&path_expr).ok_or_else(|| LangError::ParseError {
-                        message: "@route second argument must be a string literal (e.g. \"/\")"
-                            .to_string(),
-                        line: self.previous().line,
-                        file: self.source_name.clone(),
-                    })?;
-                self.consume(TokenKind::RParen, "Expect ')' after @route(...)")?;
-                route = Some((method, path));
-            } else if self.check(TokenKind::Identifier) && self.peek().lexeme == "ws_route" {
-                ws_route = Some(self.parse_ws_route_type_arg()?);
             } else {
-                let dec_name = if self.check(TokenKind::Identifier) {
-                    self.peek().lexeme.clone()
-                } else {
-                    "".to_string()
-                };
-                return Err(LangError::ParseError {
-                    message: format!(
-                        "Expect 'cache', 'route(...)' or 'ws_route(...)' after '@', got '{}'",
-                        dec_name
-                    ),
-                    line: self.peek().line,
-                    file: self.source_name.clone(),
-                });
+                decorators.push(self.parse_decorator_expr()?);
             }
         }
 
         self.consume(TokenKind::Fn, "Expect 'fn'")?;
-        self.function_declaration_body(is_cached, route, ws_route)
+        self.function_declaration_body(is_cached, decorators)
     }
 
-    /// `stream fn` с теми же декораторами `@cache` / `@route`, что и обычная функция.
+    /// `stream fn` с теми же декораторами `@cache` / generic, что и обычная функция.
     fn stream_function_declaration(&mut self) -> Result<Stmt, LangError> {
         let mut is_cached = false;
-        let mut route: Option<(String, String)> = None;
-        let mut ws_route: Option<String> = None;
+        let mut decorators = Vec::new();
         while self.match_token(TokenKind::At) {
             if self.match_decorator_cache() {
                 is_cached = true;
-            } else if self.check(TokenKind::Identifier) && self.peek().lexeme == "route" {
-                self.advance();
-                self.consume(TokenKind::LParen, "Expect '(' after @route")?;
-                let method_expr = self.expression()?;
-                let method =
-                    Self::expr_to_string(&method_expr).ok_or_else(|| LangError::ParseError {
-                        message: "@route first argument must be a string literal (e.g. \"GET\")"
-                            .to_string(),
-                        line: self.previous().line,
-                        file: self.source_name.clone(),
-                    })?;
-                self.consume(TokenKind::Comma, "Expect ',' in @route(...)")?;
-                let path_expr = self.expression()?;
-                let path =
-                    Self::expr_to_string(&path_expr).ok_or_else(|| LangError::ParseError {
-                        message: "@route second argument must be a string literal (e.g. \"/\")"
-                            .to_string(),
-                        line: self.previous().line,
-                        file: self.source_name.clone(),
-                    })?;
-                self.consume(TokenKind::RParen, "Expect ')' after @route(...)")?;
-                route = Some((method, path));
-            } else if self.check(TokenKind::Identifier) && self.peek().lexeme == "ws_route" {
-                ws_route = Some(self.parse_ws_route_type_arg()?);
             } else {
-                let dec_name = if self.check(TokenKind::Identifier) {
-                    self.peek().lexeme.clone()
-                } else {
-                    "".to_string()
-                };
-                return Err(LangError::ParseError {
-                    message: format!(
-                        "Expect 'cache', 'route(...)' or 'ws_route(...)' after '@', got '{}'",
-                        dec_name
-                    ),
-                    line: self.peek().line,
-                    file: self.source_name.clone(),
-                });
+                decorators.push(self.parse_decorator_expr()?);
             }
         }
 
         self.consume(TokenKind::Stream, "Expect 'stream'")?;
         self.consume(TokenKind::Fn, "Expect 'fn' after 'stream'")?;
-        self.stream_function_declaration_body(is_cached, route, ws_route)
+        self.stream_function_declaration_body(is_cached, decorators)
     }
 
     /// Parse stream function name, params, return type and body. Caller must have consumed `stream` and `fn`.
     fn stream_function_declaration_body(
         &mut self,
         is_cached: bool,
-        route: Option<(String, String)>,
-        ws_route: Option<String>,
+        decorators: Vec<Expr>,
     ) -> Result<Stmt, LangError> {
         let fn_line = self.previous().line;
         let name = self
@@ -576,8 +521,9 @@ impl Parser {
             return_type,
             body,
             is_cached,
-            route,
-            ws_route,
+            route: None,
+            ws_route: None,
+            decorators,
             line: fn_line,
         })
     }
@@ -586,8 +532,7 @@ impl Parser {
     fn function_declaration_body(
         &mut self,
         is_cached: bool,
-        route: Option<(String, String)>,
-        ws_route: Option<String>,
+        decorators: Vec<Expr>,
     ) -> Result<Stmt, LangError> {
         let fn_line = self.previous().line;
         let name = self
@@ -614,8 +559,9 @@ impl Parser {
             return_type,
             body,
             is_cached,
-            route,
-            ws_route,
+            route: None,
+            ws_route: None,
+            decorators,
             line: fn_line,
         })
     }
@@ -797,18 +743,6 @@ impl Parser {
             body: Box::new(body),
             line: fn_line,
         })
-    }
-
-    /// Extract string value from a string literal expression (for @route("GET", "/")).
-    fn expr_to_string(expr: &Expr) -> Option<String> {
-        match expr {
-            Expr::Literal {
-                value: Value::String(s),
-                ..
-            } => Some(s.clone()),
-            Expr::InterpolatedString { .. } => None, // interpolated string is not a literal
-            _ => None,
-        }
     }
 
     fn class_declaration(&mut self, is_abstract: bool) -> Result<Stmt, LangError> {
@@ -1190,7 +1124,7 @@ impl Parser {
             self.break_statement()
         } else if self.match_token(TokenKind::Continue) {
             self.continue_statement()
-        } else if self.match_token(TokenKind::Throw) {
+        } else if self.match_token(TokenKind::Throw) || self.match_token(TokenKind::Raise) {
             self.throw_statement()
         } else if self.match_token(TokenKind::Try) {
             self.try_statement()
@@ -1639,6 +1573,40 @@ impl Parser {
         })
     }
 
+    /// Parse an optional catch type: plain `ValueError` or a qualified `error.ValidationError`
+    /// / `net.error.HTTPException`. Returns the qualified name (last segment must be a known
+    /// error type) when present, without consuming anything otherwise.
+    fn parse_catch_error_type(&mut self) -> Option<String> {
+        if !self.check(TokenKind::Identifier) {
+            return None;
+        }
+        let first = self.peek().lexeme.clone();
+        // Collect dotted path starting at current: ident ('.' ident)*
+        let mut parts = vec![first.clone()];
+        let mut idx = self.current + 1;
+        while idx + 1 < self.tokens.len()
+            && self.tokens[idx].kind == TokenKind::Dot
+            && self.tokens[idx + 1].kind == TokenKind::Identifier
+        {
+            parts.push(self.tokens[idx + 1].lexeme.clone());
+            idx += 2;
+        }
+        if parts.len() == 1 {
+            if crate::common::error::ErrorType::from_name(&parts[0]).is_some() {
+                self.current += 1;
+                return Some(parts.remove(0));
+            }
+            return None;
+        }
+        // Qualified: the final segment must be a known error type.
+        let last = parts.last().unwrap();
+        if crate::common::error::ErrorType::from_name(last).is_some() {
+            self.current = idx;
+            return Some(parts.join("."));
+        }
+        None
+    }
+
     fn throw_statement(&mut self) -> Result<Stmt, LangError> {
         let throw_line = self.previous().line;
         // Парсим выражение (значение ошибки)
@@ -1668,19 +1636,13 @@ impl Parser {
             // `catch (e)` / `catch (ValueError e)`: скобки вокруг типа и переменной необязательны.
             let parenthesized = self.match_token(TokenKind::LParen);
 
-            // Парсим тип ошибки (опционально)
-            let error_type = if self.check(TokenKind::Identifier) {
-                let error_type_name = self.peek().lexeme.clone();
-                // Проверяем, является ли это типом ошибки
-                if crate::common::error::ErrorType::from_name(&error_type_name).is_some() {
-                    self.advance();
-                    Some(error_type_name)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
+            // `catch: Type { ... }` / `catch e: Type { ... }`: двоеточие перед или после
+            // типа/переменной (синоним пробельной записи `catch Type e { ... }`).
+            self.match_token(TokenKind::Colon);
+
+            // Парсим тип ошибки (опционально): `ValueError`, `error.ValidationError`,
+            // `net.error.HTTPException` — квалифицированное имя через точки.
+            let mut error_type = self.parse_catch_error_type();
 
             // Парсим переменную ошибки (опционально): "as e" или просто "e"
             let error_var = if self.match_token(TokenKind::As) {
@@ -1694,6 +1656,12 @@ impl Parser {
             } else {
                 None
             };
+
+            // `catch err: error.ValidationError` / `catch err: ValidationError`: имя переменной
+            // идёт перед двоеточием, тип — после него.
+            if self.match_token(TokenKind::Colon) && error_type.is_none() {
+                error_type = self.parse_catch_error_type();
+            }
 
             if parenthesized {
                 self.consume(TokenKind::RParen, "Expect ')' after catch variable")?;
@@ -2502,6 +2470,15 @@ impl Parser {
         let t = self.peek();
         let kind = t.kind.clone();
         if kind == TokenKind::At {
+            // `@` on a new line (different from the preceding token) is a statement-level
+            // decorator, never infix matmul: `x = 1\n@cache fn f() {...}`. Infix `a @ b` must be
+            // on the same line as its left operand.
+            if self.current > 0 {
+                let prev = &self.tokens[self.current - 1];
+                if prev.line != t.line {
+                    return Ok(None);
+                }
+            }
             // Statement-level decorators must not be parsed as infix matmul after a full expression
             // (e.g. `print("...")` @cache fn ..., `{...}` @Abstract cls ...).
             if self.current + 2 < self.tokens.len() {
@@ -2511,16 +2488,7 @@ impl Parser {
                     || (t1.kind == TokenKind::Identifier
                         && t1.lexeme == "cache"
                         && t2.kind == TokenKind::Fn)
-                    || (t1.kind == TokenKind::Identifier
-                        && t1.lexeme == "ws_route"
-                        && t2.kind == TokenKind::LParen)
                 {
-                    return Ok(None);
-                }
-            }
-            if self.current + 1 < self.tokens.len() {
-                let t1 = &self.tokens[self.current + 1];
-                if t1.kind == TokenKind::Identifier && (t1.lexeme == "route" || t1.lexeme == "ws_route") {
                     return Ok(None);
                 }
             }

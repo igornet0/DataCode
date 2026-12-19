@@ -483,6 +483,16 @@ fn try_hashed_membership(
                     heavy_store,
                 ) =>
         {
+            // Class instances live in plain maps: an `@contains` special method must run
+            // instead of a raw key lookup.
+            if crate::vm::interpreter::element::object_map_has_special_method(
+                map,
+                value_store,
+                heavy_store,
+                "@contains",
+            ) {
+                return None;
+            }
             true
         }
         _ => return None,

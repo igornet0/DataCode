@@ -550,6 +550,7 @@ impl Lexer {
             "try" => TokenKind::Try,
             "catch" => TokenKind::Catch,
             "throw" => TokenKind::Throw,
+            "raise" => TokenKind::Raise,
             "finally" => TokenKind::Finally,
             "import" => TokenKind::Import,
             "from" => TokenKind::From,

@@ -1,4 +1,6 @@
 
+from datacode_server import route
+
 @route("GET", "/")
 fn index(req) {
     # req has: method, path, headers, query, body

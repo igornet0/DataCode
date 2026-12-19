@@ -51,6 +51,11 @@ fn object_looks_like_module_receiver(map: &ObjectKind) -> bool {
             _ => 0,
         }
     }
+    // Host objects (`__dc_host__`) carry NativeFunction fields as methods, but they are NOT
+    // module namespaces; never drop them as a namespace receiver.
+    if map.str_key_contains(crate::common::web_host::HOST_MARKER) {
+        return false;
+    }
     native_export_count(map) >= 1
 }
 
@@ -390,8 +395,16 @@ pub(crate) fn execute_native_call(
     }
 
     let prev_ctx = VM_CALL_CONTEXT.with(|ctx| {
-        let prev = ctx.get();
-        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+        let prev = ctx.get().filter(|p| {
+            p.vm == vm_ptr
+                && matches!(p.nested_depth, usize::MAX | 0..=3)
+                && p.nested_handlers_depth <= 4
+        });
+        ctx.set(Some(VmExecutionContext {
+            vm: vm_ptr,
+            nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+            nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+        }));
         prev
     });
     let _ctx_guard = RestoreVmContextGuard { previous: prev_ctx };
@@ -753,20 +766,36 @@ pub(crate) fn execute_native_call(
         {
             debug_println!("⚠️  Предупреждение: {}", error_msg);
         } else {
-            let error_type = if error_msg.starts_with("ReadOnlyError:") {
-                ErrorType::ReadOnlyError
-            } else if error_msg.starts_with("ZeroDivisionError:") {
-                ErrorType::ZeroDivisionError
-            } else if error_msg.starts_with("ValueError:") {
-                ErrorType::ValueError
-            } else if error_msg.starts_with("TypeError:") {
-                ErrorType::TypeError
-            } else if error_msg.starts_with("IndexError:") {
-                ErrorType::IndexError
-            } else if error_msg.starts_with("KeyError:") {
-                ErrorType::KeyError
-            } else if error_msg.starts_with("RuntimeError:") {
-                ErrorType::RuntimeError
+            // Native errors use the "<ErrorType>: <message>" prefix convention. First try an
+            // exact `ErrorType` name (covers net.error classes: `HTTPException:`, `NetworkError:`,
+            // `ConnectionError:`, `TimeoutError:`, `RequestError:`, `ResponseError:`,
+            // `ValidationError:`, `SerializationError:`, `ServerError:`, `WebSocketError:`,
+            // `NetError:`) before the legacy prefix mapping.
+            let error_type = if let Some(prefix) = error_msg.split_once(':').map(|(p, _)| p.trim()) {
+                if let Some(et) = ErrorType::from_name(prefix) {
+                    et
+                } else if error_msg.starts_with("ReadOnlyError:") {
+                    ErrorType::ReadOnlyError
+                } else if error_msg.starts_with("ZeroDivisionError:") {
+                    ErrorType::ZeroDivisionError
+                } else if error_msg.starts_with("ValueError:") {
+                    ErrorType::ValueError
+                } else if error_msg.starts_with("TypeError:") {
+                    ErrorType::TypeError
+                } else if error_msg.starts_with("IndexError:") {
+                    ErrorType::IndexError
+                } else if error_msg.starts_with("KeyError:") {
+                    ErrorType::KeyError
+                } else if error_msg.starts_with("RuntimeError:") {
+                    ErrorType::RuntimeError
+                } else if error_msg.contains("ShapeError")
+                    || error_msg.contains("Shape mismatch")
+                    || error_msg.starts_with("ShapeError:")
+                {
+                    ErrorType::ValueError
+                } else {
+                    ErrorType::IOError
+                }
             } else if error_msg.contains("ShapeError")
                 || error_msg.contains("Shape mismatch")
                 || error_msg.starts_with("ShapeError:")
@@ -775,8 +804,18 @@ pub(crate) fn execute_native_call(
             } else {
                 ErrorType::IOError
             };
-            let error =
+            let mut error =
                 ExceptionHandler::runtime_error_with_type(&frames, error_msg, line, error_type);
+            // Natives that raise a structured error object (`net.error`) attach it so `catch e`
+            // binds the host object with all its fields.
+            if let Some(payload) = crate::websocket::take_native_error_value() {
+                error = error.with_error_value(payload);
+            }
+            // Keep the payload pending so the nested host->VM boundary can promote it out
+            // of the call arena if no in-VM handler catches it.
+            if let Some(payload) = error.error_value().cloned() {
+                crate::websocket::set_native_error_value_only(payload);
+            }
             return ExceptionHandler::handle_exception_vm(
                 stack,
                 frames,

@@ -1,0 +1,127 @@
+{
+  "bad address (datacode)": {
+    "contains": true,
+    "last_lines": [
+      "Invalid address: invalid socket address syntax"
+    ],
+    "rc": 1
+  },
+  "bad address (datacode-server)": {
+    "contains": true,
+    "last_lines": [
+      "Invalid address: invalid socket address syntax"
+    ],
+    "rc": 1
+  },
+  "bad env address (datacode)": {
+    "contains": true,
+    "last_lines": [
+      "Invalid address: invalid socket address syntax"
+    ],
+    "rc": 1
+  },
+  "bad env address (datacode-server)": {
+    "contains": true,
+    "last_lines": [
+      "Invalid address: invalid socket address syntax"
+    ],
+    "rc": 1
+  },
+  "bad port 99999 (datacode)": {
+    "contains": true,
+    "last_lines": [
+      "\u041e\u0448\u0438\u0431\u043a\u0430: \u043d\u0435\u0432\u0435\u0440\u043d\u044b\u0439 \u043d\u043e\u043c\u0435\u0440 \u043f\u043e\u0440\u0442\u0430"
+    ],
+    "rc": 1
+  },
+  "bad port 99999 (datacode-server)": {
+    "contains": true,
+    "last_lines": [
+      "Error: invalid port number"
+    ],
+    "rc": 1
+  },
+  "bad port abc (datacode)": {
+    "contains": true,
+    "last_lines": [
+      "\u041e\u0448\u0438\u0431\u043a\u0430: \u043d\u0435\u0432\u0435\u0440\u043d\u044b\u0439 \u043d\u043e\u043c\u0435\u0440 \u043f\u043e\u0440\u0442\u0430"
+    ],
+    "rc": 1
+  },
+  "bind permission (datacode)": {
+    "contains": true,
+    "last_lines": [
+      "Failed to bind N.N.N.N:N: Can't assign requested address (os error N)"
+    ],
+    "rc": 1
+  },
+  "bind permission (datacode-server)": {
+    "contains": true,
+    "last_lines": [
+      "Failed to bind N.N.N.N:N: Can't assign requested address (os error N)"
+    ],
+    "rc": 1
+  },
+  "busy port (datacode)": {
+    "contains": true,
+    "last_lines": [
+      "Failed to bind N.N.N.N:N: Address already in use (os error N)"
+    ],
+    "rc": 1
+  },
+  "busy port (datacode-server)": {
+    "contains": true,
+    "last_lines": [
+      "Failed to bind N.N.N.N:N: Address already in use (os error N)"
+    ],
+    "rc": 1
+  },
+  "missing file (datacode)": {
+    "contains": true,
+    "last_lines": [
+      "Failed to read app file nope_does_not_exist.dc: No such file or directory (os error 2)"
+    ],
+    "rc": 1
+  },
+  "missing file (datacode-server)": {
+    "contains": true,
+    "last_lines": [
+      "Failed to read app file nope_does_not_exist.dc: No such file or directory (os error 2)"
+    ],
+    "rc": 1
+  },
+  "no routes": {
+    "contains": true,
+    "last_lines": [
+      "No @route handlers found in app"
+    ],
+    "rc": 1
+  },
+  "runtime init error": {
+    "contains": true,
+    "last_lines": [
+      "Failed to run app: error[E0400]: init boom",
+      "   --> line 4",
+      "    |"
+    ],
+    "rc": 1
+  },
+  "runtime init error (catch-less raise)": {
+    "contains": true,
+    "last_lines": [
+      "Failed to run app: error[E0400]: init error",
+      "   --> line 4",
+      "    |"
+    ],
+    "rc": 1
+  },
+  "syntax error": {
+    "contains": true,
+    "last_lines": [
+      "Failed to run app: error[E0200]: Expect parameter name",
+      "   --> syntax.dc:1",
+      "    |"
+    ],
+    "rc": 1
+  }
+}

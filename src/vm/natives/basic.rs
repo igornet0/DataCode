@@ -731,6 +731,32 @@ pub fn native_isinstance(args: &[Value]) -> Value {
 
 fn native_isinstance_impl(args: &[Value]) -> Value {
     let value = &args[0];
+    // `net.error` hierarchy: `isinstance(err, error.ValidationError)` (constructor map or
+    // class name string), plus `isinstance(error.ValidationError, error.NetError)`.
+    if let Some(target) = crate::net::error::classes::error_class_name(&args[1]) {
+        let is_net_error_target = crate::net::error::classes::CLASSES
+            .iter()
+            .any(|(name, _)| *name == target);
+        if is_net_error_target {
+            let actual = crate::net::error::classes::error_class_name(value);
+            return Value::Bool(match actual {
+                Some(class) => crate::net::error::classes::is_a(&class, &target),
+                None => matches!(value, Value::Object(_))
+                    && matches!(&args[1], Value::String(_))
+                    && target == "NetError",
+            });
+        }
+    }
+    if let Value::String(target) = &args[1] {
+        if crate::net::error::classes::CLASSES
+            .iter()
+            .any(|(name, _)| *name == target.as_str())
+        {
+            if let Some(actual) = crate::net::error::classes::error_class_name(value) {
+                return Value::Bool(crate::net::error::classes::is_a(&actual, target));
+            }
+        }
+    }
     // Если второй аргумент — класс (Object с __class_name), проверяем наследование
     if let Value::Object(class_map_rc) = &args[1] {
         let class_map = class_map_rc.borrow();
@@ -1047,6 +1073,9 @@ pub fn native_table_class(args: &[Value]) -> Value {
 pub const ERROR_TYPE_KEY: &str = "__error_type";
 /// Key of the message in such an error object.
 pub const ERROR_MESSAGE_KEY: &str = "message";
+/// Key of the original thrown host object (e.g. a `net.error` instance) preserved on a
+/// `LangError::RuntimeError` so a matching `catch` variable binds the object, not a string.
+pub const ERROR_VALUE_KEY: &str = "__error_value";
 
 /// Constructor for `throw ValueError("message")`: an error object carrying its type, so a typed
 /// `catch ValueError e` matches it. `throw` uses its message.

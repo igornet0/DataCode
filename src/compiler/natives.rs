@@ -477,6 +477,55 @@ pub fn get_method_param_names(method: &str) -> Option<Vec<String>> {
             "options".to_string(),
             "profile".to_string(),
         ]),
+        // net.api constructors — named kwargs bind by name (see `net::api` natives).
+        "App" => Some(vec![
+            "title".to_string(),
+            "description".to_string(),
+            "version".to_string(),
+            "host".to_string(),
+            "port".to_string(),
+            "workers".to_string(),
+            "body_limit".to_string(),
+            "timeout".to_string(),
+            "debug".to_string(),
+        ]),
+        "Router" => Some(vec![
+            "prefix".to_string(),
+            "tags".to_string(),
+        ]),
+        "Response" | "JSONResponse" | "HTMLResponse" => Some(vec![
+            "content".to_string(),
+            "status_code".to_string(),
+            "headers".to_string(),
+            "media_type".to_string(),
+        ]),
+        "RedirectResponse" => Some(vec!["url".to_string(), "status_code".to_string()]),
+        "FileResponse" => Some(vec![
+            "path".to_string(),
+            "filename".to_string(),
+            "media_type".to_string(),
+            "headers".to_string(),
+        ]),
+        "HTTPException" => Some(vec![
+            "status_code".to_string(),
+            "detail".to_string(),
+            "headers".to_string(),
+        ]),
+        // net.schema validators — named kwargs bind by name.
+        "Int" | "Float" => Some(vec!["min".to_string(), "max".to_string()]),
+        "Str" => Some(vec![
+            "min_len".to_string(),
+            "max_len".to_string(),
+            "pattern".to_string(),
+        ]),
+        "Bool" => Some(vec![]),
+        "Optional" => Some(vec!["schema".to_string(), "default".to_string()]),
+        "List" => Some(vec!["schema".to_string()]),
+        "Dict" => Some(vec![
+            "properties".to_string(),
+            "value_kind".to_string(),
+            "required".to_string(),
+        ]),
         _ => None,
     }
 }

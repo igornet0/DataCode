@@ -31,6 +31,7 @@ pub mod table_filter_pred;
 pub mod type_compat;
 pub mod variadic_bind;
 pub mod vm;
+pub mod web_registry;
 
 pub mod natives;
 

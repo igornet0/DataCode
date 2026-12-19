@@ -1267,7 +1267,15 @@ pub(crate) fn execute_instruction(
             let return_value_id = if keep_immediate {
                 NULL_VALUE_ID
             } else {
-                tagged_to_value_id(return_tv, value_store)
+                // Top-level return (host->VM boundary): `tagged_to_value_id` does not promote
+                // heap values to the main arena, so an inline object/array created in this
+                // call's arena would be freed on the next ephemeral exit. Promote it now.
+                let id = tagged_to_value_id(return_tv, value_store);
+                if frames.len() <= 1 && id >= crate::common::value_store::CALL_ARENA_BASE {
+                    value_store.promote_from_call_arena(id)
+                } else {
+                    id
+                }
             };
             if cfg!(debug_assertions) {
                 if frame.function.name.contains("::new_") && return_tv.is_heap() {
@@ -1347,6 +1355,35 @@ pub(crate) fn execute_instruction(
                 }
                 return Ok(VMStatus::Continue);
             } else {
+                // Top-level return (nested host->VM call boundary): promote the returned value
+                // out of the call arena, including any heap values referenced by its object
+                // fields (not only direct array/tuple elements).
+                if let Some(cell) = value_store.get(return_value_id).cloned() {
+                    let promoted_id = match cell {
+                        crate::common::value_store::ValueCell::Object(omap) => {
+                            if return_value_id >= crate::common::value_store::CALL_ARENA_BASE {
+                                value_store.promote_from_call_arena(return_value_id)
+                            } else if value_store.cell_contains_call_arena_refs(
+                                &crate::common::value_store::ValueCell::Object(omap.clone()),
+                            ) {
+                                let mut omap = omap;
+                                omap.remap_stored_ids(|id| {
+                                    value_store.promote_from_call_arena(id)
+                                });
+                                value_store.allocate(crate::common::value_store::ValueCell::Object(omap))
+                            } else {
+                                value_store.leave_ephemeral(return_value_id)
+                            }
+                        }
+                        _ => value_store.leave_ephemeral(return_value_id),
+                    };
+                    if let Some(sp) = stack::active_sp_for(stack) {
+                        stack::truncate_to(stack, sp, 0);
+                    } else {
+                        stack.clear();
+                    }
+                    return Ok(VMStatus::Return(promoted_id));
+                }
                 let return_value_id = value_store.leave_ephemeral(return_value_id);
                 if let Some(sp) = stack::active_sp_for(stack) {
                     stack::truncate_to(stack, sp, 0);
@@ -1450,7 +1487,7 @@ pub(crate) fn execute_instruction(
             frames.pop();
             return Ok(VMStatus::GeneratorDone(Some(final_value_id)));
         }
-        OpCode::Pop => return stack_ops::op_pop(stack, frames),
+        OpCode::Pop => return stack_ops::op_pop_at_frame_base(stack, frames),
         OpCode::Dup => {
             return stack_ops::op_dup(stack, frames, exception_handlers, value_store, heavy_store)
         }

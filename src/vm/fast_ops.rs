@@ -104,7 +104,17 @@ fn integral_membership(member: TaggedValue, container: TaggedValue, store: &Valu
     let id = container.get_heap_id();
     match store.get(id)? {
         ValueCell::Set(set) => Some(set.contains_integral(key)),
-        ValueCell::Object(map) if is_plain_dict(map, id, store) => Some(map.contains_integral(key)),
+        ValueCell::Object(map) if is_plain_dict(map, id, store) => {
+            // Class instances are stored in plain maps; `@contains` must run instead of a raw lookup.
+            if crate::vm::interpreter::element::object_map_has_special_method_with_stores(
+                map,
+                store,
+                "@contains",
+            ) {
+                return None;
+            }
+            Some(map.contains_integral(key))
+        }
         _ => None,
     }
 }

@@ -90,6 +90,7 @@ pub enum TokenKind {
     Try,     // try
     Catch,   // catch
     Throw,   // throw
+    Raise,   // raise (alias of throw)
     Finally, // finally
 
     // Аннотации

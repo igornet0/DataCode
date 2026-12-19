@@ -12,7 +12,7 @@ pub struct WebSocketConfig {
     pub port: u16,
     pub use_ve: bool,
     pub build_model: bool,
-    /// Optional ws_app.dc with @ws_route handlers and websocket.configure()
+    /// Optional ws_app.dc with `@ws_route` handlers (from `websocket import ws_route`) and websocket.configure()
     pub app_file: Option<String>,
     /// When set, resolve app file path from this directory
     pub base_dir: Option<String>,
@@ -23,8 +23,27 @@ pub struct WebSocketConfig {
 pub struct HttpServerConfig {
     pub host: String,
     pub port: u16,
-    /// Optional app entry file (e.g. app.dc) with @route handlers; if None, GET / returns fixed string.
+    /// Optional app entry file (e.g. app.dc) with `@route` handlers (from `datacode_server import route`); if None, GET / returns fixed string.
     pub app_file: Option<String>,
+    /// Maximum request body size in bytes (default 1 MiB). Larger bodies → 413.
+    pub body_limit: usize,
+    /// Number of worker threads (default 1). Reserved for the multi-threaded worker pool.
+    pub workers: usize,
+    /// Per-request handler timeout in milliseconds (0 = no timeout).
+    pub timeout_ms: u64,
+}
+
+impl Default for HttpServerConfig {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".to_string(),
+            port: 8080,
+            app_file: None,
+            body_limit: 1024 * 1024,
+            workers: 1,
+            timeout_ms: 0,
+        }
+    }
 }
 
 /// Configuration for file execution
@@ -117,7 +136,7 @@ pub fn print_help() {
     println!("  • Custom host/port: datacode --websocket --host 0.0.0.0 --port 8899");
     println!("  • Or use env var: DATACODE_WS_ADDRESS=0.0.0.0:3000 datacode --websocket");
     println!("  • --use-ve: kept for CLI compatibility (in-memory DCP VFS is always used on WebSocket)");
-    println!("  • App script (ws_app.dc): @ws_route(\"type\") handlers, websocket.configure()");
+    println!("  • App script (ws_app.dc): @ws_route(\"type\") handlers (from websocket import ws_route), websocket.configure()");
     println!("    - DCP assets are read from in-memory VFS (no temp_sessions folder)");
     println!("    - getcwd() returns empty string");
     println!("    - Local save()/write is blocked in DCP WebSocket sessions; configure({{\"allow_write\": true}}) gives each connection a session folder (./…, quota write_quota_mb)");
@@ -575,6 +594,9 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                     host,
                     port,
                     app_file,
+                    body_limit: 1024 * 1024,
+                    workers: 1,
+                    timeout_ms: 0,
                 }));
             }
             _ => {

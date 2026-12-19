@@ -1,0 +1,83 @@
+{
+  "/error/400": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "bad request details"
+    },
+    "status": 400
+  },
+  "/error/401": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "Not authenticated"
+    },
+    "status": 401,
+    "www-authenticate": "Bearer"
+  },
+  "/error/403": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "Forbidden resource"
+    },
+    "status": 403
+  },
+  "/error/404": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "Resource not found"
+    },
+    "status": 404
+  },
+  "/error/422": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value must be <= 10",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value must be <= 10"
+    },
+    "status": 422
+  },
+  "/error/500": {
+    "content_type": "text/plain",
+    "status": 500,
+    "text": "Internal Server Error"
+  },
+  "/error/502": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "upstream unavailable"
+    },
+    "status": 502
+  },
+  "/error/504": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "upstream timed out"
+    },
+    "status": 504
+  },
+  "/error/custom": {
+    "content_type": "application/json",
+    "json": {
+      "detail": {
+        "code": 42,
+        "reason": "teapot"
+      }
+    },
+    "status": 418,
+    "x-teapot": "yes"
+  },
+  "/exception-handled": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "handled by exception_handler"
+    },
+    "status": 400
+  }
+}

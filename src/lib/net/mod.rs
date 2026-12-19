@@ -6,10 +6,12 @@
 //! installed and exposes as `web.browser`.
 
 pub mod args;
+pub mod api;
 pub mod data;
 pub mod error;
 pub mod http;
 pub mod natives;
+pub mod schema;
 pub mod security;
 pub mod values;
 
@@ -19,4 +21,11 @@ pub use values::HttpResponse;
 pub(crate) fn with_vm<T, F: FnOnce(&crate::vm::Vm) -> T>(f: F) -> Option<T> {
     let ptr = crate::vm::vm::current_vm_ptr()?;
     Some(unsafe { f(&*ptr) })
+}
+
+/// Scoped mutable access to the current VM. Call only from native code while `VM_CALL_CONTEXT`
+/// is set (so the VM is not borrowed elsewhere). Never hold the returned value across calls.
+pub(crate) fn with_vm_mut<T, F: FnOnce(&mut crate::vm::Vm) -> T>(f: F) -> Option<T> {
+    let ptr = crate::vm::vm::current_vm_ptr()?;
+    Some(unsafe { f(&mut *ptr) })
 }

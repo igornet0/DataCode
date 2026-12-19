@@ -21,7 +21,9 @@ Example and library for building HTTP APIs with DataCode and `datacode-server`.
 
 ## Writing handlers
 
-Use the `@route("METHOD", "/path")` decorator before a function. The function receives one argument `req` (Request) with:
+Use the `@route("METHOD", "/path")` decorator before a function. `route` is exported by the built-in
+`datacode_server` module, so import it first:
+`from datacode_server import route`. The function receives one argument `req` (Request) with:
 
 - `req.method` – HTTP method
 - `req.path` – request path

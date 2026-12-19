@@ -36,7 +36,7 @@ fn ws_app_policy_and_routes_apply_to_client_threads() {
     let app = dir.path().join("ws_app.dc");
     std::fs::write(
         &app,
-        r#"from websocket import configure
+        r#"from websocket import configure, ws_route
 configure({"execute_policy": "allow_all"})
 
 @ws_route("ping")

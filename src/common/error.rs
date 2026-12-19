@@ -27,6 +27,18 @@ pub enum ErrorType {
     SchemaError,
     ColumnNotFoundError,
     DataFormatError,
+    // NetError (net.error) и его подтипы
+    NetError,
+    HTTPException,
+    NetworkError,
+    ConnectionError,
+    TimeoutError,
+    RequestError,
+    ResponseError,
+    ValidationError,
+    SerializationError,
+    ServerError,
+    WebSocketError,
 }
 
 impl ErrorType {
@@ -53,6 +65,17 @@ impl ErrorType {
             ErrorType::SchemaError => "SchemaError",
             ErrorType::ColumnNotFoundError => "ColumnNotFoundError",
             ErrorType::DataFormatError => "DataFormatError",
+            ErrorType::NetError => "NetError",
+            ErrorType::HTTPException => "HTTPException",
+            ErrorType::NetworkError => "NetworkError",
+            ErrorType::ConnectionError => "ConnectionError",
+            ErrorType::TimeoutError => "TimeoutError",
+            ErrorType::RequestError => "RequestError",
+            ErrorType::ResponseError => "ResponseError",
+            ErrorType::ValidationError => "ValidationError",
+            ErrorType::SerializationError => "SerializationError",
+            ErrorType::ServerError => "ServerError",
+            ErrorType::WebSocketError => "WebSocketError",
         }
     }
 
@@ -102,6 +125,29 @@ impl ErrorType {
             // DataFormatError является DataError
             (ErrorType::DataFormatError, ErrorType::DataError) => true,
 
+            // HTTPException является NetError
+            (ErrorType::HTTPException, ErrorType::NetError) => true,
+            // NetworkError является NetError
+            (ErrorType::NetworkError, ErrorType::NetError) => true,
+            // ConnectionError является NetworkError (и NetError)
+            (ErrorType::ConnectionError, ErrorType::NetworkError) => true,
+            (ErrorType::ConnectionError, ErrorType::NetError) => true,
+            // TimeoutError является NetworkError (и NetError)
+            (ErrorType::TimeoutError, ErrorType::NetworkError) => true,
+            (ErrorType::TimeoutError, ErrorType::NetError) => true,
+            // RequestError является NetError
+            (ErrorType::RequestError, ErrorType::NetError) => true,
+            // ResponseError является NetError
+            (ErrorType::ResponseError, ErrorType::NetError) => true,
+            // ValidationError является NetError
+            (ErrorType::ValidationError, ErrorType::NetError) => true,
+            // SerializationError является NetError
+            (ErrorType::SerializationError, ErrorType::NetError) => true,
+            // ServerError является NetError
+            (ErrorType::ServerError, ErrorType::NetError) => true,
+            // WebSocketError является NetError
+            (ErrorType::WebSocketError, ErrorType::NetError) => true,
+
             _ => false,
         }
     }
@@ -130,6 +176,17 @@ impl ErrorType {
             "SchemaError" => Some(ErrorType::SchemaError),
             "ColumnNotFoundError" => Some(ErrorType::ColumnNotFoundError),
             "DataFormatError" => Some(ErrorType::DataFormatError),
+            "NetError" => Some(ErrorType::NetError),
+            "HTTPException" => Some(ErrorType::HTTPException),
+            "NetworkError" => Some(ErrorType::NetworkError),
+            "ConnectionError" => Some(ErrorType::ConnectionError),
+            "TimeoutError" => Some(ErrorType::TimeoutError),
+            "RequestError" => Some(ErrorType::RequestError),
+            "ResponseError" => Some(ErrorType::ResponseError),
+            "ValidationError" => Some(ErrorType::ValidationError),
+            "SerializationError" => Some(ErrorType::SerializationError),
+            "ServerError" => Some(ErrorType::ServerError),
+            "WebSocketError" => Some(ErrorType::WebSocketError),
             _ => None,
         }
     }
@@ -166,6 +223,8 @@ pub enum LangError {
         stack_trace: Vec<StackTraceEntry>,
         error_type: Option<ErrorType>,
         source: Option<Box<LangError>>,
+        /// Original thrown host object (e.g. `net.error.HTTPException`) preserved for `catch e`.
+        error_value: Option<Box<crate::common::value::Value>>,
     },
 }
 
@@ -182,6 +241,7 @@ impl LangError {
             stack_trace: Vec::new(),
             error_type: None,
             source: None,
+            error_value: None,
         }
     }
 
@@ -206,6 +266,7 @@ impl LangError {
             stack_trace,
             error_type: None,
             source: None,
+            error_value: None,
         }
     }
 
@@ -226,6 +287,7 @@ impl LangError {
             stack_trace: Vec::new(),
             error_type: Some(error_type),
             source: None,
+            error_value: None,
         }
     }
 
@@ -258,6 +320,7 @@ impl LangError {
             stack_trace,
             error_type: Some(error_type),
             source: None,
+            error_value: None,
         }
     }
 
@@ -266,6 +329,30 @@ impl LangError {
         match self {
             LangError::RuntimeError { error_type, .. } => error_type.as_ref(),
             _ => None,
+        }
+    }
+
+    /// Attach the original thrown value (host error object) to a runtime error.
+    pub fn with_error_value(mut self, value: crate::common::value::Value) -> Self {
+        if let LangError::RuntimeError { error_value, .. } = &mut self {
+            *error_value = Some(Box::new(value));
+        }
+        self
+    }
+
+    /// Original thrown host object, if the error carries one.
+    pub fn error_value(&self) -> Option<&crate::common::value::Value> {
+        match self {
+            LangError::RuntimeError { error_value, .. } => error_value.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Replace the structured error payload with a promoted copy (see
+    /// `Vm::promote_pending_error_value`).
+    pub fn set_error_value(&mut self, value: crate::common::value::Value) {
+        if let LangError::RuntimeError { error_value, .. } = self {
+            *error_value = Some(Box::new(value));
         }
     }
 
@@ -310,6 +397,7 @@ impl LangError {
             stack_trace: Vec::new(),
             error_type: None,
             source: Some(Box::new(source)),
+            error_value: None,
         }
     }
 
@@ -327,6 +415,7 @@ impl LangError {
             stack_trace,
             error_type: None,
             source: Some(Box::new(source)),
+            error_value: None,
         }
     }
 }

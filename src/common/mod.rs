@@ -21,3 +21,4 @@ pub mod debug;
 pub mod table;
 pub mod typed_column;
 pub mod table_csv_export;
+pub mod web_host;

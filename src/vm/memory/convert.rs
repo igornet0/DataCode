@@ -386,19 +386,48 @@ fn alloc_store_cell(store: &mut ValueStore, cell: ValueCell) -> ValueId {
     }
 }
 
+/// Allocate a container cell in the main store (never the call arena). Used when writing back
+/// into an existing non-ephemeral container (e.g. a global array mutated inside a user call):
+/// references stored there must outlive the call arena, which is cleared on return.
+fn alloc_main_store_cell(store: &mut ValueStore, cell: ValueCell) -> ValueId {
+    store.allocate(cell)
+}
+
 pub fn store_value(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> ValueId {
+    store_value_inner(v, store, heap, false)
+}
+
+/// Store a Value, allocating this cell and every nested container in the main store even when
+/// called inside a user function (call-arena scope). Used by container write-back paths.
+fn store_value_main(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> ValueId {
+    store_value_inner(v, store, heap, true)
+}
+
+fn store_value_inner(
+    v: Value,
+    store: &mut ValueStore,
+    heap: &mut HeavyStore,
+    main_store: bool,
+) -> ValueId {
+    let alloc = |store: &mut ValueStore, cell: ValueCell| -> ValueId {
+        if main_store {
+            alloc_main_store_cell(store, cell)
+        } else {
+            alloc_store_cell(store, cell)
+        }
+    };
     match v {
         Value::Null => NULL_VALUE_ID,
-        Value::Int(i) => alloc_store_cell(store, ValueCell::Int(i)),
-        Value::Float(fv) => alloc_store_cell(store, ValueCell::Float(fv)),
+        Value::Int(i) => alloc(store, ValueCell::Int(i)),
+        Value::Float(fv) => alloc(store, ValueCell::Float(fv)),
         Value::Number(n) => {
-            if store.in_ephemeral_scope() {
-                alloc_store_cell(store, ValueCell::Number(n))
-            } else {
+            if main_store || !store.in_ephemeral_scope() {
                 store.intern_number_f64(n)
+            } else {
+                alloc_store_cell(store, ValueCell::Number(n))
             }
         }
-        Value::Bool(b) => alloc_store_cell(store, ValueCell::Bool(b)),
+        Value::Bool(b) => alloc(store, ValueCell::Bool(b)),
         // Native→VM: s is moved into pool; intern_string dedup avoids duplicate storage.
         Value::String(s) => {
             let sid = store.intern_string(s);
@@ -409,9 +438,18 @@ pub fn store_value(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> V
             let cap = b.capacity().max(b.len());
             let mut slots = Vec::with_capacity(cap);
             for x in b.iter() {
-                slots.push(value_to_slot(x, store, heap));
+                let tv = value_to_slot_inner(x, store, heap, main_store);
+                // A value stored into a main-store array must not stay in the per-call arena:
+                // the arena is cleared when the enclosing user function returns, so an element
+                // read later (`u = arr[1]`) would resolve to a recycled/dangling cell.
+                if main_store && tv.is_heap() {
+                    let promoted = store.promote_from_call_arena(tv.get_heap_id());
+                    slots.push(TaggedValue::from_heap(promoted));
+                } else {
+                    slots.push(tv);
+                }
             }
-            store.allocate(ValueCell::Array(slots))
+            alloc(store, ValueCell::Array(slots))
         }
         Value::ArrayView(av) => match av.source {
             ArrayViewSource::Store { base_id } => store.allocate(ValueCell::ArrayView {
@@ -428,9 +466,9 @@ pub fn store_value(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> V
             let arr: Vec<ValueId> = rc
                 .borrow()
                 .iter()
-                .map(|x| store_value(x.clone(), store, heap))
+                .map(|x| store_value_inner(x.clone(), store, heap, main_store))
                 .collect();
-            alloc_store_cell(store, ValueCell::Tuple(arr))
+            alloc(store, ValueCell::Tuple(arr))
         }
         Value::Function(i) => store.allocate(ValueCell::Function(i)),
         Value::ModuleFunction {
@@ -459,7 +497,7 @@ pub fn store_value(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> V
         Value::Set(rc) => {
             let smap = rc.borrow().clone();
             let plain = smap.is_plain();
-            let id = alloc_store_cell(store, ValueCell::Set(smap));
+            let id = alloc(store, ValueCell::Set(smap));
             if plain {
                 store.mark_plain_set(id);
             }
@@ -490,6 +528,7 @@ pub fn store_value(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> V
                             })
                             .unwrap_or(false)
                         || snap.contains_key("__class_name")
+                        || snap.contains_key("__dc_host__")
                     {
                         let idx = heap.push(Value::Object(rc.clone()));
                         return store.allocate(ValueCell::Heavy(idx));
@@ -497,21 +536,25 @@ pub fn store_value(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> V
                     let mut omap = ObjectMap::with_capacity(snap.len());
                     for (ks, val) in snap {
                         let key_material = Value::String(ks.clone());
-                        let kid = store_value(key_material.clone(), store, heap);
-                        let vid = store_value(val, store, heap);
+                        let kid = store_value_inner(key_material.clone(), store, heap, main_store);
+                        let vid = store_value_inner(val, store, heap, main_store);
                         object_map_upsert(&mut omap, store, heap, &key_material, kid, vid);
                     }
-                    alloc_store_cell(store, ValueCell::Object(omap))
+                    let id = alloc(store, ValueCell::Object(omap));
+                    store.mark_plain_object(id);
+                    id
                 }
-                ObjectKind::Bucket(omap) => alloc_store_cell(store, ValueCell::Object(omap)),
+                ObjectKind::Bucket(omap) => alloc(store, ValueCell::Object(omap)),
                 ObjectKind::Inline(pairs) => {
                     let mut omap = ObjectMap::with_capacity(pairs.len());
                     for (k, val) in pairs {
-                        let kid = store_value(k.clone(), store, heap);
-                        let vid = store_value(val, store, heap);
+                        let kid = store_value_inner(k.clone(), store, heap, main_store);
+                        let vid = store_value_inner(val, store, heap, main_store);
                         object_map_upsert(&mut omap, store, heap, &k, kid, vid);
                     }
-                    alloc_store_cell(store, ValueCell::Object(omap))
+                    let id = alloc(store, ValueCell::Object(omap));
+                    store.mark_plain_object(id);
+                    id
                 }
             }
         }
@@ -578,8 +621,8 @@ pub fn store_value(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> V
             store.allocate(ValueCell::Heavy(idx))
         }
         Value::Enumerate { data, start } => {
-            let data_id = store_value(Value::Array(data), store, heap);
-            store.allocate(ValueCell::Enumerate { data_id, start })
+            let data_id = store_value_inner(Value::Array(data), store, heap, main_store);
+            alloc(store, ValueCell::Enumerate { data_id, start })
         }
         Value::Iterable(rc) => {
             let idx = heap.push(Value::Iterable(rc.clone()));
@@ -616,12 +659,17 @@ pub fn update_cell_if_mutable(
     if id == NULL_VALUE_ID {
         return;
     }
+    // Write-back into a container that lives outside the call arena (e.g. a global array mutated
+    // by a native call inside a user function): elements are materialized from `Value` and must be
+    // stored in the main store, otherwise the slots would point into the call arena and become
+    // null once the function returns and the arena is cleared.
+    let main_store = id < CALL_ARENA_BASE;
     match value {
         Value::Array(rc) => {
             let slots: Vec<TaggedValue> = rc
                 .borrow()
                 .iter()
-                .map(|x| value_to_slot(x, store, heap))
+                .map(|x| value_to_slot_inner(x, store, heap, main_store))
                 .collect();
             if let Some(ValueCell::Array(s)) = store.get_mut(id) {
                 *s = slots;
@@ -652,6 +700,7 @@ pub fn update_cell_if_mutable(
                             })
                             .unwrap_or(false)
                         || map_ref.contains_key("__class_name")
+                        || map_ref.contains_key("__dc_host__")
                     {
                         let idx = heap.push(Value::Object(rc.clone()));
                         if let Some(ValueCell::Heavy(h)) = store.get_mut(id) {
@@ -661,8 +710,8 @@ pub fn update_cell_if_mutable(
                         let mut omap = ObjectMap::with_capacity(map_ref.len());
                         for (ks, val) in map_ref.into_iter() {
                             let key_material = Value::String(ks.clone());
-                            let kid = store_value(key_material.clone(), store, heap);
-                            let vid = store_value(val, store, heap);
+                            let kid = store_value_inner(key_material.clone(), store, heap, main_store);
+                            let vid = store_value_inner(val, store, heap, main_store);
                             object_map_upsert(&mut omap, store, heap, &key_material, kid, vid);
                         }
                         if let Some(ValueCell::Object(m)) = store.get_mut(id) {
@@ -673,8 +722,8 @@ pub fn update_cell_if_mutable(
                 ObjectKind::Inline(pairs) => {
                     let mut omap = ObjectMap::with_capacity(pairs.len());
                     for (k, val) in pairs.into_iter() {
-                        let kid = store_value(k.clone(), store, heap);
-                        let vid = store_value(val, store, heap);
+                        let kid = store_value_inner(k.clone(), store, heap, main_store);
+                        let vid = store_value_inner(val, store, heap, main_store);
                         object_map_upsert(&mut omap, store, heap, &k, kid, vid);
                     }
                     if let Some(ValueCell::Object(m)) = store.get_mut(id) {
@@ -890,17 +939,29 @@ pub fn value_cell_to_tagged(cell: &ValueCell) -> Option<TaggedValue> {
 }
 
 /// Convert Value to TaggedValue for array slots. Inline for number/bool/null; heap id for rest.
-fn value_to_slot(v: &Value, store: &mut ValueStore, heap: &mut HeavyStore) -> TaggedValue {
+fn value_to_slot_inner(
+    v: &Value,
+    store: &mut ValueStore,
+    heap: &mut HeavyStore,
+    main_store: bool,
+) -> TaggedValue {
+    let store_one = |v: Value, store: &mut ValueStore, heap: &mut HeavyStore| -> ValueId {
+        if main_store {
+            store_value_main(v, store, heap)
+        } else {
+            store_value(v, store, heap)
+        }
+    };
     match v {
         Value::Int(iv) => match TaggedValue::try_from_int_iv(*iv) {
             Some(tv) => tv,
-            None => TaggedValue::from_heap(store_value(Value::Int(*iv), store, heap)),
+            None => TaggedValue::from_heap(store_one(Value::Int(*iv), store, heap)),
         },
         Value::Float(fv) => TaggedValue::from_float_value(*fv),
         Value::Number(n) => TaggedValue::from_f64(*n),
         Value::Bool(b) => TaggedValue::from_bool(*b),
         Value::Null => TaggedValue::null(),
-        _ => TaggedValue::from_heap(store_value(v.clone(), store, heap)),
+        _ => TaggedValue::from_heap(store_one(v.clone(), store, heap)),
     }
 }
 
@@ -1048,230 +1109,7 @@ pub fn tagged_to_value_id_arena(tv: TaggedValue, store: &mut ValueStore) -> Valu
 
 /// Store a Value into the heap arena (for globals / ephemeral heap). Same semantics as store_value but allocate_arena.
 pub fn store_value_arena(v: Value, store: &mut ValueStore, heap: &mut HeavyStore) -> ValueId {
-    match v {
-        Value::Null => NULL_VALUE_ID,
-        Value::Int(i) => store.allocate_arena(ValueCell::Int(i)),
-        Value::Float(fv) => store.allocate_arena(ValueCell::Float(fv)),
-        Value::Number(n) => store.allocate_arena(ValueCell::Number(n)),
-        Value::Bool(b) => store.allocate_arena(ValueCell::Bool(b)),
-        Value::String(s) => {
-            let sid = store.intern_string(s);
-            store.allocate_arena(ValueCell::String(sid))
-        }
-        Value::Array(rc) => {
-            let b = rc.borrow();
-            let cap = b.capacity().max(b.len());
-            let mut slots = Vec::with_capacity(cap);
-            for x in b.iter() {
-                slots.push(value_to_slot_arena(x, store, heap));
-            }
-            store.allocate_arena(ValueCell::Array(slots))
-        }
-        Value::Tuple(rc) => {
-            let arr: Vec<ValueId> = rc
-                .borrow()
-                .iter()
-                .map(|x| store_value_arena(x.clone(), store, heap))
-                .collect();
-            store.allocate_arena(ValueCell::Tuple(arr))
-        }
-        Value::Function(i) => store.allocate_arena(ValueCell::Function(i)),
-        Value::ModuleFunction {
-            module_uid,
-            local_index,
-        } => store.allocate_arena(ValueCell::ModuleFunction {
-            module_uid,
-            local_index,
-        }),
-        Value::NativeFunction(i) => store.allocate_arena(ValueCell::NativeFunction(i)),
-        Value::Path(p) => store.allocate_arena(ValueCell::Path(p)),
-        Value::Uuid(hi, lo) => store.allocate_arena(ValueCell::Uuid(hi, lo)),
-        Value::Date(d) => store.allocate_arena(ValueCell::Date {
-            secs: d.timestamp(),
-            nanos: d.timestamp_subsec_nanos(),
-            offset_secs: d.offset().local_minus_utc(),
-        }),
-        Value::Duration(d) => store.allocate_arena(ValueCell::Duration {
-            secs: d.num_seconds(),
-            nanos: d.subsec_nanos() as u32,
-        }),
-        Value::Table(rc) => {
-            let idx = heap.push(Value::Table(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::Set(rc) => {
-            let smap = rc.borrow().clone();
-            let plain = smap.is_plain();
-            let id = store.allocate_arena(ValueCell::Set(smap));
-            if plain {
-                store.mark_plain_set(id);
-            }
-            id
-        }
-        Value::Object(rc) => {
-            let snap = rc.borrow().clone();
-            match snap {
-                ObjectKind::Legacy(map) => {
-                    if map
-                        .get("__meta")
-                        .and_then(|v| {
-                            if let Value::Bool(b) = v {
-                                Some(*b)
-                            } else {
-                                None
-                            }
-                        })
-                        .unwrap_or(false)
-                        || map
-                            .get("__create_all")
-                            .and_then(|v| {
-                                if let Value::Bool(b) = v {
-                                    Some(*b)
-                                } else {
-                                    None
-                                }
-                            })
-                            .unwrap_or(false)
-                    {
-                        let idx = heap.push(Value::Object(rc.clone()));
-                        return store.allocate_arena(ValueCell::Heavy(idx));
-                    }
-                    if map.contains_key("__class_name") {
-                        let idx = heap.push(Value::Object(rc.clone()));
-                        return store.allocate_arena(ValueCell::Heavy(idx));
-                    }
-                    let mut omap = ObjectMap::with_capacity(map.len());
-                    for (ks, val) in map.into_iter() {
-                        let key_material = Value::String(ks.clone());
-                        let kid = store_value_arena(key_material.clone(), store, heap);
-                        let vid = store_value_arena(val, store, heap);
-                        object_map_upsert(&mut omap, store, heap, &key_material, kid, vid);
-                    }
-                    store.allocate_arena(ValueCell::Object(omap))
-                }
-                ObjectKind::Bucket(omap) => store.allocate_arena(ValueCell::Object(omap)),
-                ObjectKind::Inline(pairs) => {
-                    let mut omap = ObjectMap::with_capacity(pairs.len());
-                    for (k, val) in pairs.into_iter() {
-                        let kid = store_value_arena(k.clone(), store, heap);
-                        let vid = store_value_arena(val, store, heap);
-                        object_map_upsert(&mut omap, store, heap, &k, kid, vid);
-                    }
-                    store.allocate_arena(ValueCell::Object(omap))
-                }
-            }
-        }
-        Value::ColumnReference { table, column_name } => {
-            let table_val = Value::Table(table);
-            let idx = heap.push(table_val);
-            store.allocate_arena(ValueCell::ColumnReference {
-                table_handle: idx,
-                column_name,
-            })
-        }
-        Value::ColumnsReference {
-            table,
-            column_names,
-        } => {
-            let table_val = Value::Table(table);
-            let idx = heap.push(table_val);
-            store.allocate_arena(ValueCell::ColumnsReference {
-                table_handle: idx,
-                column_names,
-            })
-        }
-        Value::PluginOpaque { tag, id } => {
-            store.allocate_arena(ValueCell::PluginOpaque { tag, id })
-        }
-        Value::Window(h) => store.allocate_arena(ValueCell::Window(h)),
-        Value::Image(rc) => {
-            let idx = heap.push(Value::Image(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::Figure(rc) => {
-            let idx = heap.push(Value::Figure(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::Axis(rc) => {
-            let idx = heap.push(Value::Axis(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::DatabaseEngine(rc) => {
-            let idx = heap.push(Value::DatabaseEngine(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::DatabaseCluster(rc) => {
-            let idx = heap.push(Value::DatabaseCluster(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::Archive(rc) => {
-            let idx = heap.push(Value::Archive(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::DataSource(rc) => {
-            let idx = heap.push(Value::DataSource(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::DataSourceResponse(rc) => {
-            let idx = heap.push(Value::DataSourceResponse(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::HttpResponse(rc) => {
-            let idx = heap.push(Value::HttpResponse(rc));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::Enumerate { data, start } => {
-            let data_id = store_value_arena(Value::Array(data), store, heap);
-            store.allocate_arena(ValueCell::Enumerate { data_id, start })
-        }
-        Value::Iterable(rc) => {
-            let idx = heap.push(Value::Iterable(rc.clone()));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::Generator(rc) => {
-            let idx = heap.push(Value::Generator(rc.clone()));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::ByteBuffer(b) => {
-            let idx = heap.push(Value::ByteBuffer(b));
-            store.allocate_arena(ValueCell::Heavy(idx))
-        }
-        Value::ObjectFieldList {
-            source_object_id,
-            projection,
-            element_ids,
-        } => store.allocate_arena(ValueCell::ObjectFieldList {
-            source_object_id,
-            projection,
-            element_ids: element_ids.as_ref().clone(),
-        }),
-        Value::ArrayView(av) => match av.source {
-            ArrayViewSource::Store { base_id } => store.allocate_arena(ValueCell::ArrayView {
-                base_id,
-                offset: av.offset,
-                length: av.length,
-            }),
-            ArrayViewSource::Heap(_) => {
-                let idx = heap.push(Value::ArrayView(av));
-                store.allocate_arena(ValueCell::Heavy(idx))
-            }
-        },
-        Value::Ellipsis => store.allocate_arena(ValueCell::Ellipsis),
-    }
-}
-
-fn value_to_slot_arena(v: &Value, store: &mut ValueStore, heap: &mut HeavyStore) -> TaggedValue {
-    match v {
-        Value::Int(iv) => match TaggedValue::try_from_int_iv(*iv) {
-            Some(tv) => tv,
-            None => TaggedValue::from_heap(store_value_arena(Value::Int(*iv), store, heap)),
-        },
-        Value::Float(fv) => TaggedValue::from_float_value(*fv),
-        Value::Number(n) => TaggedValue::from_f64(*n),
-        Value::Bool(b) => TaggedValue::from_bool(*b),
-        Value::Null => TaggedValue::null(),
-        _ => TaggedValue::from_heap(store_value_arena(v.clone(), store, heap)),
-    }
+    store_value_inner(v, store, heap, true)
 }
 
 /// Push an operation result: an `int` that fits i32 goes on the stack as an immediate,

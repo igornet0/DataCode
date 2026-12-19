@@ -104,7 +104,7 @@ pub(crate) fn execute_call(
             }
             dispatch_arms::dispatch_call_arms(
                 r.actual_callee,
-                arity,
+                r.effective_arity,
                 line,
                 stack,
                 frames,

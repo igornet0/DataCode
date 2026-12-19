@@ -1,0 +1,90 @@
+{
+  "DELETE /users/5": {
+    "empty": true,
+    "status": 204
+  },
+  "GET /users": {
+    "content_type": "application/json",
+    "json": {
+      "total": 3,
+      "users": [
+        {
+          "active": true,
+          "email": "alice@example.com",
+          "id": 1,
+          "name": "Alice",
+          "role": "admin"
+        },
+        {
+          "active": true,
+          "email": "bob@example.com",
+          "id": 2,
+          "name": "Bob",
+          "role": "user"
+        },
+        {
+          "active": false,
+          "email": "carol@example.com",
+          "id": 3,
+          "name": "Carol",
+          "role": "user"
+        }
+      ]
+    },
+    "status": 200
+  },
+  "GET /users/1.5": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "User not found"
+    },
+    "status": 404
+  },
+  "GET /users/999": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "User not found"
+    },
+    "status": 404
+  },
+  "GET /users/abc": {
+    "content_type": "application/json",
+    "json": {
+      "detail": "User not found"
+    },
+    "status": 404
+  },
+  "PATCH /users/4": {
+    "content_type": "application/json",
+    "json": {
+      "active": true,
+      "email": "dave@example.com",
+      "id": 4,
+      "name": "Dave2",
+      "role": "user"
+    },
+    "status": 200
+  },
+  "POST /users": {
+    "content_type": "application/json",
+    "json": {
+      "active": true,
+      "email": "dave@example.com",
+      "id": 4,
+      "name": "Dave",
+      "role": "user"
+    },
+    "status": 201
+  },
+  "PUT /users/4": {
+    "content_type": "application/json",
+    "json": {
+      "active": false,
+      "email": "dave3@example.com",
+      "id": 4,
+      "name": "Dave3",
+      "role": "admin"
+    },
+    "status": 200
+  }
+}

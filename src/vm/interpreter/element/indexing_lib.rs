@@ -1082,11 +1082,18 @@ pub fn get_http_response(
                             stack::push_id(stack, store_value(v, value_store, heavy_store));
                         }
                         Err(e) => {
+                            // `ensure_json` reports `net.error` classes (`SerializationError:`,
+                            // `ResponseError:`) — a malformed body is a serialization error, not a
+                            // generic ValueError.
+                            let error_type = e
+                                .error_type_name()
+                                .and_then(|name| ErrorType::from_name(name))
+                                .unwrap_or(ErrorType::SerializationError);
                             let error = ExceptionHandler::runtime_error_with_type(
                                 &frames,
-                                e.message,
+                                e.bare_message().to_string(),
                                 line,
-                                ErrorType::ValueError,
+                                error_type,
                             );
                             return match ExceptionHandler::handle_exception(
                                 stack,

@@ -106,3 +106,35 @@ pub fn native_websocket_enable_builtin(args: &[Value]) -> Value {
     });
     Value::Null
 }
+
+/// `ws_route("type")` — decorator factory exposed by the built-in `websocket` module.
+///
+/// `from websocket import ws_route` makes `ws_route` available; calling it with a message type
+/// returns a decorator that marks the decorated function's `ws_route_type` so the WebSocket
+/// server routes messages of that type to the function.
+pub fn native_websocket_ws_route(args: &[Value]) -> Value {
+    let method = match args.first() {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        Some(Value::String(_)) => {
+            crate::websocket::set_native_error(
+                "ValueError: ws_route() message type must not be empty".to_string(),
+            );
+            return Value::Null;
+        }
+        Some(other) => {
+            crate::websocket::set_native_error(format!(
+                "TypeError: ws_route() argument must be a string, got {}",
+                crate::common::value_ord::value_ord_type_name(other)
+            ));
+            return Value::Null;
+        }
+        None => {
+            crate::websocket::set_native_error("TypeError: ws_route() requires a message type string".to_string());
+            return Value::Null;
+        }
+    };
+    crate::route_decorator::make_ws_route_decorator(
+        &method,
+        crate::vm::modules::route_decorator_apply_native(),
+    )
+}

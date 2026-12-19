@@ -168,6 +168,8 @@ pub struct Vm {
     pub(crate) prebound_call_args: bool,
     /// CPU/GPU compute runtime (`system.process` device selection and numeric kernels).
     compute: crate::compute::runtime::ComputeRuntime,
+    /// Web framework registry (`net.api` / `net.schema`), preserved across stateless resets.
+    pub(crate) web_registry: RefCell<crate::vm::web_registry::WebRegistry>,
 }
 
 /// Preallocated capacities for hot-path Vecs to reduce resize in loop-heavy runs.
@@ -257,6 +259,7 @@ impl Vm {
             pending_send_rhs_return: None,
             prebound_call_args: false,
             compute: crate::compute::runtime::ComputeRuntime::new(),
+            web_registry: RefCell::new(crate::vm::web_registry::WebRegistry::new()),
         };
         vm.register_natives();
         vm
@@ -806,6 +809,16 @@ impl Vm {
         &mut self.functions
     }
 
+    /// Immutable access to the web framework registry (`net.api` / `net.schema`).
+    pub fn web_registry(&self) -> std::cell::Ref<'_, crate::vm::web_registry::WebRegistry> {
+        self.web_registry.borrow()
+    }
+
+    /// Mutable access to the web framework registry.
+    pub fn web_registry_mut(&self) -> std::cell::RefMut<'_, crate::vm::web_registry::WebRegistry> {
+        self.web_registry.borrow_mut()
+    }
+
     pub fn register_native_globals(&mut self) {
         globals::register_native_globals(
             &mut self.globals,
@@ -928,6 +941,14 @@ impl Vm {
             &mut self.value_store,
             &mut self.heavy_store,
         )?;
+        modules::register_module(
+            "datacode_server",
+            &mut self.natives,
+            &mut self.globals,
+            &mut self.global_names,
+            &mut self.value_store,
+            &mut self.heavy_store,
+        )?;
         // `web.browser` is provided by the optional external `dataweb` native
         // module. If it is not installed no `web` module is registered, so
         // `from web import browser` reports a missing optional module while
@@ -1037,8 +1058,16 @@ impl Vm {
     pub(crate) fn step(&mut self) -> Result<VMStatus, LangError> {
         let vm_ptr = self as *mut Vm;
         let _vm_call_ctx = {
-            let previous =
-                VM_CALL_CONTEXT.with(|ctx| ctx.replace(Some(VmExecutionContext { vm: vm_ptr })));
+            let previous = VM_CALL_CONTEXT.with(|ctx| {
+                let prev = ctx.get();
+                // Preserve an enclosing nested run's boundary: `step` runs inside a host->VM
+                // call (nested_depth = frames below the active call) and must not reset it.
+                ctx.replace(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }))
+            });
             StepVmCallContextGuard { previous }
         };
         // Keep executing while instructions just continue in the same frame: callers only act
@@ -1046,6 +1075,17 @@ impl Vm {
         // returning to them after every instruction only added per-instruction overhead.
         let depth = self.frames.len();
         loop {
+            // A nested run (host->VM call, generator resume) starts a fresh frame whose
+            // `stack_start` is the *logical* top. If an earlier unwind left dead slots in
+            // the backing `Vec` while the watermark sits at 0, a push at index 0 would
+            // overwrite a slot that is still referenced as the frame's `stack_start`
+            // (present for every frame below it). Normalize the backing storage to the
+            // watermark when it is below this frame's base.
+            if let Some(frame) = self.frames.last() {
+                if self.stack_sp < frame.stack_start && self.stack.len() > self.stack_sp {
+                    self.stack.truncate(self.stack_sp);
+                }
+            }
             // Simple opcodes on immediates run inline; the general path below picks up at the
             // first instruction the fast path does not handle.
             #[cfg(not(feature = "profile"))]
@@ -1103,7 +1143,14 @@ impl Vm {
                 return Ok(status);
             }
             // A nested run inside a native may have left another VM as the active context.
-            VM_CALL_CONTEXT.with(|ctx| ctx.set(Some(VmExecutionContext { vm: vm_ptr })));
+            VM_CALL_CONTEXT.with(|ctx| {
+                let prev = ctx.get();
+                ctx.set(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }));
+            });
         }
     }
 
@@ -1280,9 +1327,21 @@ impl Vm {
     /// Use when reusing the same VM for stateless runs (e.g. HTTP request handlers). Non-function
     /// globals (config, tables, etc.) are dropped; global state is not preserved between calls.
     pub fn reset_stores_and_globals_for_stateless(&mut self) {
+        // Stateless request reset: no frame or operand may survive from the previous request.
+        // The live global table must be `<main>`'s before anything below touches it.
+        self.frames.clear();
+        self.stack.clear();
+        self.stack_sp = 0;
+        self.exception_handlers.clear();
+        self.error_type_table.clear();
+        self.value_store.reset_ephemeral_scope();
         // Module state survives requests (as it did when modules lived in their own VMs): move
         // every program-module slot out of the store as a Value and back in after the clear.
         self.switch_module_table(0);
+        // NOTE: the *live* table (`current_module`, normally 0) is handled below: every slot
+        // whose cell is not a plain `Function` snapshot (native functions, module namespace
+        // objects, etc.) is moved out as a `Value` and stored back after the clear. Only
+        // `Function` cells are re-allocated by function index.
         let module_snapshots: Vec<Vec<Value>> = (1..self.program_modules.len())
             .map(|m| {
                 let mut slots = std::mem::take(&mut self.program_modules[m].table.globals);
@@ -1301,10 +1360,26 @@ impl Vm {
         }
         self.namespace_objects.clear();
         let mut function_globals: Vec<(usize, usize)> = Vec::new();
+        let mut native_globals: Vec<(usize, usize)> = Vec::new();
+        let mut value_globals: Vec<(usize, Value)> = Vec::new();
         for (idx, slot) in self.globals.iter_mut().enumerate() {
             let id = slot.resolve_to_value_id(&mut self.value_store);
-            if let Some(ValueCell::Function(fn_idx)) = self.value_store.get(id) {
-                function_globals.push((idx, *fn_idx));
+            match self.value_store.get(id) {
+                Some(ValueCell::Function(fn_idx)) => function_globals.push((idx, *fn_idx)),
+                // Builtin native functions (`print`, …) are re-allocated by index after the clear.
+                Some(ValueCell::NativeFunction(native_idx)) => {
+                    native_globals.push((idx, *native_idx))
+                }
+                // Module namespace objects (`net`, `settings_env`, …) would be lost by
+                // `value_store.clear()` unless snapshotted as Values and re-stored; plain
+                // null/unset slots stay null.
+                Some(ValueCell::Null) | None => {}
+                _ => {
+                    let v = load_value(id, &self.value_store, &self.heavy_store);
+                    if !matches!(v, Value::Null) {
+                        value_globals.push((idx, v));
+                    }
+                }
             }
         }
         self.value_store.clear();
@@ -1316,6 +1391,24 @@ impl Vm {
             if global_idx < self.globals.len() {
                 self.globals[global_idx] =
                     GlobalSlot::Heap(self.value_store.allocate_arena(ValueCell::Function(fn_idx)));
+            }
+        }
+        for (global_idx, native_idx) in native_globals {
+            if global_idx < self.globals.len() {
+                self.globals[global_idx] = GlobalSlot::Heap(
+                    self.value_store
+                        .allocate_arena(ValueCell::NativeFunction(native_idx)),
+                );
+            }
+        }
+        for (global_idx, v) in value_globals {
+            if global_idx < self.globals.len() {
+                let id = crate::vm::store_convert::store_value(
+                    v,
+                    &mut self.value_store,
+                    &mut self.heavy_store,
+                );
+                self.globals[global_idx] = GlobalSlot::Heap(id);
             }
         }
         for (m, values) in module_snapshots.into_iter().enumerate() {
@@ -1510,17 +1603,6 @@ impl Vm {
         function_index: usize,
         args: &[Value],
     ) -> Result<Value, LangError> {
-        let result = self.call_function_by_index_inner(function_index, args);
-        // The nested run loop may leave another module's table checked out.
-        self.sync_module_table();
-        result
-    }
-
-    fn call_function_by_index_inner(
-        &mut self,
-        function_index: usize,
-        args: &[Value],
-    ) -> Result<Value, LangError> {
         // Setup function call (creates frame, handles cache, sets up captured variables)
         if let Some(cached_result) = calls::setup_function_call(
             function_index,
@@ -1537,8 +1619,52 @@ impl Vm {
             return Ok(cached_result);
         }
 
-        // Execute the function using step()
-        let initial_stack_size = self.stack_sp;
+        // Execute the nested run: every frame the called function spawns runs here, and
+        // the active VM context records the depth below this call so an error escaping
+        // every frame of the nested run stops unwinding here instead of propagating into
+        // the host-embedded frames underneath (e.g. `<main>` of a server app).
+        let nested_depth = self.frames.len() - 1;
+        let nested_handlers_depth = self.exception_handlers.len();
+        let vm_ptr = self as *mut Vm;
+        let previous_ctx = VM_CALL_CONTEXT.with(|ctx| {
+            ctx.replace(Some(VmExecutionContext {
+                vm: vm_ptr,
+                nested_depth,
+                nested_handlers_depth,
+            }))
+        });
+        let result = self.run_nested_call_loop();
+        // Restore the context that was active before this nested run (an enclosing nested
+        // run's boundary, or none): follow-up host calls such as `@app.exception_handler`
+        // must not keep pointing at this run's frame depth.
+        VM_CALL_CONTEXT.with(|ctx| ctx.set(previous_ctx));
+        // The nested run may leave another module's table checked out.
+        self.sync_module_table();
+        if result.is_err() {
+            // The structured error payload may live in the ephemeral call arena the nested
+            // run just left; promote it out so it stays readable while the handler / `catch`
+            // inspects the error object.
+            self.promote_pending_error_value();
+            // If the nested run escaped a frame belonging to a *program module* (e.g. a
+            // function imported from another file), the live table is that module's, not
+            // `<main>`'s. Stateless reset snapshots module tables and clears the live global
+            // table, so switch back first or the main app globals would be snapshotted into
+            // the module's slot and wiped.
+            self.switch_module_table(0);
+        }
+        result
+    }
+
+    /// Interpreter loop for one nested run (`call_function_by_index`): runs until the
+    /// called function returns, its frame ends, or an error escapes every frame of the
+    /// nested run (already unwound with stack/ephemeral state restored by
+    /// `ExceptionHandler::handle_exception`).
+    fn run_nested_call_loop(&mut self) -> Result<Value, LangError> {
+        let initial_stack_size = self
+            .frames
+            .last()
+            .map(|f| f.stack_start)
+            .unwrap_or(self.stack_sp);
         let initial_frames_count = self.frames.len();
 
         loop {
@@ -1578,19 +1704,50 @@ impl Vm {
                     &self.heavy_store,
                 ))
             }
+        } else if self.stack_sp > initial_stack_size {
+            let tv =
+                crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
+            let id = tagged_to_value_id(tv, &mut self.value_store);
+            Ok(load_value(id, &self.value_store, &self.heavy_store))
         } else {
-            if self.stack_sp > initial_stack_size {
-                let tv = crate::vm::stack::pop_direct(&mut self.stack)
-                    .unwrap_or(TaggedValue::null());
-                let id = tagged_to_value_id(tv, &mut self.value_store);
-                Ok(load_value(id, &self.value_store, &self.heavy_store))
-            } else {
-                Ok(load_value(
-                    NULL_VALUE_ID,
-                    &self.value_store,
-                    &self.heavy_store,
-                ))
-            }
+            Ok(load_value(
+                NULL_VALUE_ID,
+                &self.value_store,
+                &self.heavy_store,
+            ))
+        }
+    }
+
+    /// Restore VM bookkeeping after an error escaped a nested run (`call_function_by_index`)
+    /// without being caught: the nested run's frames are gone, its ephemeral scopes are
+    /// left behind and the error type table is stale.
+    /// Restore the active error-type table from the enclosing frame when it was cleared by an
+    /// unwind (e.g. a nested run unwind), so later typed `catch` in that frame still resolves.
+    pub(crate) fn restore_error_type_table_if_empty(&mut self, table: &[String]) {
+        if self.error_type_table.is_empty() && !table.is_empty() {
+            self.error_type_table = table.to_vec();
+        }
+    }
+
+    pub(crate) fn restore_after_nested_unwind(&mut self, nested_handlers_depth: usize) {
+        if self.exception_handlers.len() > nested_handlers_depth {
+            self.exception_handlers.truncate(nested_handlers_depth);
+        }
+        self.error_type_table.clear();
+        self.value_store.reset_ephemeral_scope();
+    }
+
+    /// Promote a structured error payload (`net.error` host object) that may live in the
+    /// ephemeral call arena: store it in the main arena and swap the promoted copy into the
+    /// pending native error, so the escaping `LangError` carries a readable object.
+    pub fn promote_pending_error_value(&mut self) {
+        let promoted = crate::websocket::take_native_error_value().map(|v| {
+            let id = crate::vm::memory::store_value(v, &mut self.value_store, &mut self.heavy_store);
+            let promoted_id = self.value_store.promote_from_call_arena(id);
+            load_value(promoted_id, &self.value_store, &self.heavy_store)
+        });
+        if let Some(v) = promoted {
+            crate::websocket::set_native_error_value_only(v);
         }
     }
 

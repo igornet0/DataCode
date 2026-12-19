@@ -1,0 +1,29 @@
+{
+  "scenarios": [
+    {
+      "error_rate_pct": 0,
+      "requests": 120,
+      "scenario": "simple JSON (GET /health)"
+    },
+    {
+      "error_rate_pct": 0,
+      "requests": 120,
+      "scenario": "complex JSON (GET /complex)"
+    },
+    {
+      "error_rate_pct": 0,
+      "requests": 120,
+      "scenario": "POST body (POST /echo, 256B JSON)"
+    },
+    {
+      "error_rate_pct": 0,
+      "requests": 120,
+      "scenario": "computation (POST /compute n=2000 sum)"
+    },
+    {
+      "error_rate_pct": 0,
+      "requests": 120,
+      "scenario": "schema validation (POST /validate/nested)"
+    }
+  ]
+}

@@ -174,6 +174,28 @@ pub fn op_store_local(
     Ok(VMStatus::Continue)
 }
 
+/// `OpCode::Pop` at a statement boundary: statement expression results are discarded, so
+/// if the logical top is still above the frame's `stack_start` (a dangling continuation
+/// value left by an early `return`/unwind, e.g. a scheduled post-return hook value) the
+/// stack is reset to the frame base instead of only popping one slot.
+pub fn op_pop_at_frame_base(
+    stack: &mut Vec<TaggedValue>,
+    frames: &mut Vec<CallFrame>,
+) -> Result<VMStatus, LangError> {
+    let frame_stack_start = frames.last().map(|f| f.stack_start);
+    let sp_after = crate::vm::stack::with_sp(stack, |sp| {
+        match frame_stack_start {
+            Some(stack_start) if *sp > stack_start => stack_start,
+            Some(stack_start) => (*sp).min(stack_start),
+            None if *sp > 0 => *sp - 1,
+            None => 0,
+        }
+    });
+    let sync_start = frame_stack_start.unwrap_or(0);
+    crate::vm::stack::truncate_if_at_frame(stack, sp_after, sync_start);
+    Ok(VMStatus::Continue)
+}
+
 pub fn op_pop(
     stack: &mut Vec<TaggedValue>,
     frames: &mut Vec<CallFrame>,

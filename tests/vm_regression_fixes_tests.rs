@@ -68,4 +68,63 @@ x = 588671872
 "#;
         assert_bool(source, true);
     }
+
+    /// A native call (`print`, `push`, `pop`, ...) inside a user function writes its materialized
+    /// argument back into the store cell. For a global container that cell lives in the main
+    /// store, so the write-back must not store call-arena element ids (they become null when
+    /// the function returns and the call arena is cleared).
+    #[test]
+    fn global_array_of_objects_survives_native_call_in_function() {
+        let source = r#"
+users = [{"id": 1}, {"id": 2}, {"id": 3}]
+fn show() {
+    print(users)
+}
+fn add() {
+    users.push({"id": 4})
+}
+show()
+add()
+users[0]["id"] == 1 and users[1]["id"] == 2 and users[2]["id"] == 3 and users[3]["id"] == 4 and len(users) == 4
+"#;
+        assert_bool(source, true);
+    }
+
+    #[test]
+    fn global_object_with_nested_arrays_survives_native_call_in_function() {
+        let source = r#"
+state = {"items": [{"x": 1, "tags": ["a", "b"]}]}
+fn touch() {
+    print(state)
+    state["items"].push({"x": 2, "tags": ["c"]})
+    print(state)
+}
+touch()
+state["items"][0]["tags"][1] == "b" and state["items"][1]["x"] == 2 and len(state["items"]) == 2
+"#;
+        assert_bool(source, true);
+    }
+
+    /// Plain dicts are reference values: assigning an element/alias to another variable must share
+    /// the same cell so `u["k"] = v` mutates the original (`users[1]` / `a`), even across native
+    /// calls (`print`/`len`) that happen before the mutation.
+    #[test]
+    fn plain_object_alias_mutates_original() {
+        let source = r#"
+users = [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}]
+u = users[1]
+x = len(u)
+u["name"] = "Dan"
+a = {"name": "x"}
+b = a
+b["name"] = "y"
+arr = [{"n": 1}]
+elem = arr[0]
+elem["n"] = 2
+users[1]["name"] == "Dan" and u["name"] == "Dan" and a["name"] == "y" and b["name"] == "y" and arr[0]["n"] == 2 and elem["n"] == 2
+"#;
+        for _ in 0..25 {
+            assert_bool(source, true);
+        }
+    }
 }

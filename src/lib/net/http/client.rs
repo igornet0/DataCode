@@ -43,10 +43,11 @@ pub fn request(method: &str, url: &str, opts: &HttpOptions) -> Result<HttpRespon
 
     let result = if let Some(json) = &opts.json {
         let body = serde_json::to_string(
-            &value_to_json(json)
-                .map_err(|e| WebError::value(format!("invalid JSON body: {}", e.message())))?,
+            &value_to_json(json).map_err(|e| {
+                WebError::net("SerializationError", format!("invalid JSON body: {}", e.message()))
+            })?,
         )
-        .map_err(|e| WebError::value(format!("JSON encode: {}", e)))?;
+        .map_err(|e| WebError::net("SerializationError", format!("JSON encode: {}", e)))?;
         req.set("Content-Type", "application/json")
             .send_string(&body)
     } else if let Some(body) = &opts.body {
@@ -56,15 +57,18 @@ pub fn request(method: &str, url: &str, opts: &HttpOptions) -> Result<HttpRespon
     };
 
     // ureq returns Err(Status) for 4xx/5xx — still a usable response for HttpResponse.
+    // Transport failures are separated from HTTP status errors: a client connection
+    // failure is a NetworkError/ConnectionError/TimeoutError, never an HTTP 500 status.
     let resp = match result {
         Ok(r) => r,
         Err(ureq::Error::Status(_code, r)) => r,
         Err(ureq::Error::Transport(t)) => {
             let msg = t.to_string();
-            if msg.to_ascii_lowercase().contains("timeout") {
-                return Err(WebError::io(format!("request timed out: {}", msg)));
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("timeout") || lower.contains("timed out") {
+                return Err(WebError::net("TimeoutError", format!("request timed out: {}", msg)));
             }
-            return Err(WebError::io(format!("network error: {}", msg)));
+            return Err(WebError::net("ConnectionError", format!("network error: {}", msg)));
         }
     };
 

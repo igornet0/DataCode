@@ -1,0 +1,65 @@
+{
+  "GET /": {
+    "content_type": "application/json",
+    "json": {
+      "service": "datacode-http-api",
+      "status": "ok",
+      "version": "1.0.0"
+    },
+    "status": 200
+  },
+  "GET /complex": {
+    "content_type": "application/json",
+    "json": {
+      "items": [
+        {
+          "active": true,
+          "id": 1,
+          "name": "Alpha",
+          "score": 9.5,
+          "tags": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "active": false,
+          "id": 2,
+          "name": "Beta",
+          "score": 7.25,
+          "tags": [
+            "c"
+          ]
+        },
+        {
+          "active": true,
+          "id": 3,
+          "name": "Gamma",
+          "score": 0,
+          "tags": []
+        }
+      ],
+      "meta": {
+        "count": 3,
+        "generated": true,
+        "request_id": "abc-123"
+      },
+      "summary": {
+        "average_score": 5.5833,
+        "total": 3
+      }
+    },
+    "status": 200
+  },
+  "GET /plain": {
+    "status": 200,
+    "text": "Hello, DataCode!"
+  },
+  "GET /slow?ms=10": {
+    "content_type": "application/json",
+    "json": {
+      "slept_ms": 10
+    },
+    "status": 200
+  }
+}

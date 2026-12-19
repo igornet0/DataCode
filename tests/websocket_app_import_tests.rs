@@ -14,7 +14,8 @@ fn session_does_not_import_modules_from_the_app_directory() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("ws_app.dc"),
-        r#"from app_helper import greeting
+        r#"from websocket import ws_route
+from app_helper import greeting
 
 @ws_route("hello")
 fn hello(req) {

@@ -96,6 +96,8 @@ pub struct CompilationContext<'a> {
     pub function_compile_pass: &'a mut std::collections::HashMap<String, usize>,
     /// Local slot index -> user function index (nested fn bindings and self-recursion).
     pub local_fn_by_slot: &'a mut std::collections::HashMap<usize, usize>,
+    /// Names of functions with generic decorators (bypass static call fast paths).
+    pub decorated_functions: &'a mut std::collections::HashSet<String>,
 }
 
 impl<'a> CompilationContext<'a> {

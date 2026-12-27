@@ -1,0 +1,23 @@
+# @Abstract класс: нельзя создавать напрямую; можно создавать его подклассы.
+
+@Abstract
+cls AbstractBase {
+    public:
+        name: str
+    new AbstractBase(name) {
+        this.name = name
+    }
+}
+
+cls Concrete(AbstractBase) {
+    new Concrete(name) {
+        super(name)
+    }
+}
+
+let c = Concrete("ok")
+print(c.name)  # ok
+
+# Раскомментируйте, чтобы увидеть ошибку времени выполнения:
+# Невозможно создать экземпляр абстрактного класса 'AbstractBase'
+# let b = AbstractBase("x")

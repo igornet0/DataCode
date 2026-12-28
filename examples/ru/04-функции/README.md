@@ -40,7 +40,7 @@ datacode examples/ru/04-функции/06-переменные_аргумент�
 ### 07. `07-декораторы.dc` — Декораторы
 - `@dec` — обёртка/замена функции, порядок применения снизу вверх
 - фабрика декораторов `@make(5)`, декоратор из объекта `@registry.wrap`
-- встроенный `@cache` (мемоизация) и `@route` (HTTP-маршрут — импортируется через `from datacode_server import route`)
+- встроенный `@cache` (мемоизация) и HTTP-маршруты `net.api` (`App`, `Router`, `@router.get` / `@router.post`, `include_router`)
 
 ```bash
 datacode examples/ru/04-функции/07-декораторы.dc

@@ -133,8 +133,9 @@ These modules are built into the runtime; no matching `.dc` file or package is n
 | `uuid` | UUID generation (v4, v7), parse, to_string, bytes, v3/v5 |
 | `system` | OS, runtime, paths, hardware, network, processes, FS, logs, permissions ([documentation](../2-language/modules/system/README.md)) |
 | `database_engine` | DB engine and DatabaseCluster |
-| `net` | HTTP client, HTML/JSON→table ([documentation](../2-language/modules/net/README.md)) |
-| `websocket` / `ws` | WebSocket server and DCP session helpers |
+| `net` | HTTP client, web framework (`net.api`: `App`, `Router`) ([documentation](../2-language/modules/net/README.md)) |
+| `dcp` | Access to tables, assets and metadata of the current DCP session ([documentation](../2-language/modules/dcp/README.md)) |
+| `websocket` | WebSocket server: `configure`, `ws_route` ([documentation](../2-language/services/websocket-server.md)) |
 
 Optional external modules are **not** built in and must be installed
 separately: `web` provides `web.browser` through
@@ -245,7 +246,7 @@ datacode app.dc Bob --n=4 --no-verbose
 | **File module** | `<base_path>/<name>.dc` → module `name`. |
 | **Package** | `<base_path>/<name>/__lib__.dc` → module `name`; takes priority over a same-named file. |
 | **Dotted name** | `core.config` — walk segments; intermediate = package or namespace folder; last = file or package. |
-| **Built-in modules** | `plot`, `settings_env`, `uuid`, `system`, `database_engine` — no files required. |
+| **Built-in modules** | `plot`, `settings_env`, `uuid`, `crypto`, `database_engine`, `system`, `debug`, `heapq`, `pathfind`, `grid`, `websocket`, `dcp`, `net` — no files required. |
 | **DPM packages** | For example `ml` — `dpm add ml`, see [modules_and_imports](./11-modules-and-imports.md). |
 | **Exports** | For .dc modules, top-level globals (variables, functions, classes). |
 

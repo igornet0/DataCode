@@ -1,0 +1,174 @@
+# Консольный менеджер задач для DataCode
+# Возможности: добавление, просмотр, выполнение, удаление и поиск задач.
+# Данные хранятся в памяти до завершения программы.
+
+tasks = []
+next_id = 1
+
+fn find_task_index(task_id: int) -> int {
+    for i in range(len(tasks)) {
+        if tasks[i].id == task_id {
+            return i
+        }
+    }
+    return -1
+}
+
+fn show_tasks() -> none {
+    if len(tasks) == 0 {
+        print("Список задач пуст.")
+        return
+    }
+
+    print("")
+    print("========== СПИСОК ЗАДАЧ ==========")
+    for task in tasks {
+        status = "активна"
+        if task.done {
+            status = "выполнена"
+        }
+        print("#" + str(task.id) + " | " + status + " | " + task.title)
+        if task.description != "" {
+            print("  Описание: " + task.description)
+        }
+    }
+    print("==================================")
+}
+
+fn add_task() -> none {
+    title = input("Название задачи: ")
+    if title == "" {
+        print("Название не может быть пустым.")
+        return
+    }
+
+    description = input("Описание (можно оставить пустым): ")
+
+    task = {
+        "id": next_id,
+        "title": title,
+        "description": description,
+        "done": false
+    }
+
+    tasks.push(task)
+    next_id = next_id + 1
+    print("Задача добавлена. ID: " + str(task.id))
+}
+
+fn complete_task() -> none {
+    raw_id = input("Введите ID задачи: ")
+    task_id = int(raw_id)
+    index = find_task_index(task_id)
+
+    if index < 0 {
+        print("Задача с таким ID не найдена.")
+        return
+    }
+    print(tasks[index])
+    tasks[index].done = true
+    print("Задача отмечена как выполненная.")
+}
+
+fn delete_task() -> none {
+    raw_id = input("Введите ID задачи для удаления: ")
+    task_id = int(raw_id)
+    index = find_task_index(task_id)
+
+    if index < 0 {
+        print("Задача с таким ID не найдена.")
+        return
+    }
+
+    tasks.pop(index)
+    print("Задача удалена.")
+}
+
+fn search_tasks() -> none {
+    query = input("Введите часть названия: ")
+    found = 0
+
+    for task in tasks {
+        if contains(task.title, query) {
+            status = "активна"
+            if task.done {
+                status = "выполнена"
+            }
+            print("#" + str(task.id) + " | " + status + " | " + task.title)
+            found = found + 1
+        }
+    }
+
+    if found == 0 {
+        print("Совпадений не найдено.")
+    }
+}
+
+fn show_active_tasks() -> none {
+    found = 0
+    for task in tasks {
+        if !task.done {
+            print("#" + str(task.id) + " | " + task.title)
+            found = found + 1
+        }
+    }
+    if found == 0 {
+        print("Активных задач нет.")
+    }
+}
+
+fn show_completed_tasks() -> none {
+    found = 0
+    for task in tasks {
+        if task.done {
+            print("#" + str(task.id) + " | " + task.title)
+            found = found + 1
+        }
+    }
+    if found == 0 {
+        print("Выполненных задач нет.")
+    }
+}
+
+fn show_menu() -> none {
+    print("")
+    print("========== МЕНЕДЖЕР ЗАДАЧ ==========")
+    print("1. Добавить задачу")
+    print("2. Показать все задачи")
+    print("3. Выполнить задачу")
+    print("4. Удалить задачу")
+    print("5. Найти задачу")
+    print("6. Показать активные задачи")
+    print("7. Показать выполненные задачи")
+    print("0. Выход")
+    print("====================================")
+}
+
+running = true
+
+while running {
+    show_menu()
+    choice = input("Выберите действие: ")
+
+    if choice == "1" {
+        add_task()
+    } else if choice == "2" {
+        show_tasks()
+    } else if choice == "3" {
+        complete_task()
+    } else if choice == "4" {
+        delete_task()
+    } else if choice == "5" {
+        search_tasks()
+    } else if choice == "6" {
+        show_active_tasks()
+    } else if choice == "7" {
+        show_completed_tasks()
+    } else if choice == "0" {
+        running = false
+    } else {
+        print("Неизвестная команда. Повторите ввод.")
+    }
+}
+
+print("Работа менеджера задач завершена.")

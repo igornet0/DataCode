@@ -61,6 +61,6 @@ cargo run --bin datacode examples/en/14-modules/main.dc
 | Arrays | [03-arrays](../0-syntax/03-arrays.md) | [arrays](../2-language/data-types/arrays.md) | [03-data-types](./03-data-types.md) |
 | Functions | [06-functions](../0-syntax/06-functions.md) | [functions](../2-language/functions/README.md) | [04-functions](./04-functions.md) |
 | Tables | — | [tables](../2-language/tables/) | [08-data-model-creation](./08-data-model-creation.md) |
-| Built-in functions | — | [functions/README](../2-language/functions/README.md) (117 fn) | all sections 01–17 |
+| Built-in functions | — | [functions/README](../2-language/functions/README.md) (118 fn) | all sections 01–17 |
 
 Full index: [`examples/en/README.md`](../../../examples/en/README.md)

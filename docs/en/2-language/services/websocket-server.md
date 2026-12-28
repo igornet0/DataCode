@@ -164,14 +164,14 @@ Section: `__sql_table__` (`SectionType.SQL_TABLE = 8`). Applied **before** hard 
 
 See [`examples/en/07-websocket/python/test_dcp_sql.py`](../../../examples/en/07-websocket/python/test_dcp_sql.py).
 
-The DCP package must contain a `CODE` section (`__code__`). Optional `ASSET` sections (relative paths) are mounted in an in-memory VFS. Optional `ARROW_TABLE` sections are available through the built-in **`ws`** module (see below).
+The DCP package must contain a `CODE` section (`__code__`). Optional `ASSET` sections (relative paths) are mounted in an in-memory VFS. Optional `ARROW_TABLE` sections are available through the built-in **`dcp`** module (see below).
 
-### `ws` module (DCP session API)
+### `dcp` module (DCP session API)
 
-While a DCP package is executing on a WebSocket connection, code can import the built-in `ws` module for **safe** access to the current package — no server paths, host/port, or credentials are exposed.
+While a DCP package is executing on a WebSocket connection, code can import the built-in `dcp` module for **safe** access to the current package — no server paths, host/port, or credentials are exposed. The same module is available in any active DCP session.
 
 ```dc
-from ws import source_table, tables, assets, content_assets, package_info
+from dcp import source_table, tables, assets, content_assets, package_info
 
 print(tables())          # ["orders", ...] — ARROW_TABLE section names
 print(assets())          # logical asset paths, e.g. ["data/sample.csv"]
@@ -207,7 +207,7 @@ global renamed = source_table("orders", {"id": null, "value": "amount"})
 
 **Content-addressed assets:** table cells may store UTF-8 refs `asset://{sha256}`. Bytes live in ASSET sections named `assets/{sha256}` (deduped by hash). Path-based VFS assets (for `read(path(...))`) remain separate. With `--build_model`, content assets are written to SQLite table `__assets` (`id`, `kind`, `mime_type`, `filename`, `size`, `data`); business columns keep the `asset://` text.
 
-Outside an active DCP WebSocket session, `ws.*` calls fail with `ws: no active DCP session`.
+Outside an active DCP session, `dcp.*` calls fail with `dcp: no active DCP session`.
 
 Embed Arrow tables when building a package (Python):
 
@@ -222,7 +222,7 @@ DCPEncoder().code(code).table("orders", table).write(buf)
 # enc.table_with_assets("employees", rows, asset_columns={"avatar": "image"})
 ```
 
-See [`examples/en/07-websocket/dc/ws_source_table.dc`](../../../examples/en/07-websocket/dc/ws_source_table.dc).
+See [`examples/en/07-websocket/dc/dcp_source_table.dc`](../../../examples/en/07-websocket/dc/dcp_source_table.dc).
 
 ### SMB control (JSON text)
 
@@ -268,7 +268,7 @@ See [`examples/en/07-websocket/python/test_dcp_run.py`](../../../examples/en/07-
 
 1. **DCP packages** — code, metadata, Arrow tables, and files in one binary payload
 2. **In-memory VFS** — DCP assets without disk temp directories
-3. **`ws` module** — `source_table()` and safe package introspection during execution
+3. **`dcp` module** — `source_table()` and safe package introspection during execution
 4. **Output capture** — `print()` output in the `output` field
 5. **SMB** — per-client SMB connections via JSON control messages
 6. **Custom routes** — `@ws_route` in `ws_app.dc`

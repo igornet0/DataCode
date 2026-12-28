@@ -23,6 +23,40 @@ print()  # Empty line
 
 ---
 
+### `input(prompt?)`
+
+Reads a single line from standard input and returns it as a `string` without the trailing line terminator (`\n` or `\r\n`). All other whitespace — leading and trailing spaces, tabs, Unicode — is preserved.
+
+**Arguments:**
+- `prompt` (string, optional) — text written to stdout (and flushed) before reading. With no arguments, nothing is printed.
+
+**Returns:** `string` — the entered line; an empty string `""` on EOF. Use `int(input())` / `float(input())` to read numbers.
+
+**Errors:**
+- `TypeError` — the prompt is not a string, or more than one argument is passed.
+- `IOError` — reading from or writing to the terminal fails.
+
+**Notes:**
+- Works in `.dc` scripts and in the REPL. In the REPL `input()` reads the next line of the same stdin stream, i.e. the line after the expression that called it.
+- When output is captured (for example in WebSocket `eval`), the prompt goes to the captured output instead of stdout.
+
+**Examples:**
+```datacode
+name = input("Your name: ")
+print("Hello, " + name)
+
+age = int(input("Age: "))
+height = float(input("Height (m): "))
+print(age + 1, height * 2)
+
+line = input()          # EOF -> ""
+if len(line) == 0 {
+    print("Nothing entered")
+}
+```
+
+---
+
 ### `len(value)`
 
 Returns the length of a string, array, table, or object.

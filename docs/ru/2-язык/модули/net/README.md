@@ -108,36 +108,29 @@ table products = data.table(html, "#products")
 
 ```datacode
 from net import api
-from net import schema
-from net import error
 
-app = api.App(
-    title = "Демо API",
-    version = "0.1.0",
-    debug = true
-)
+app = api.App()
+router = api.Router(prefix = "/users", tags = "users")
 
-@app.get("/hello")
-fn hello(name = "мир") {
-    return { "message": "Привет, " + name + "!" }
-}
-
-@app.get("/users/{id}")
+@router.get("/{id}")
 fn get_user(id) {
-    # Валидаторы параметров (net.schema) и ошибки из net.error.
-    if id == "0" {
-        raise error.HTTPException(404, "пользователь не найден")
-    }
-    return { "id": id, "name": "Алекс" }
+    return {"id": id, "name": "Алекс"}
 }
 
-app.run(host = "127.0.0.1", port = 8080)
+@router.post("/{id}")
+fn update_user(id) {
+    return {"id": id, "updated": true}
+}
+
+app.include_router(router, prefix = "/api")
 ```
 
-`app.run(...)` лишь фиксирует намерение запустить сервер; сам HTTP-сервер
-стартует из CLI-обёртки (`datacode-server` или `datacode --http`). При запуске
-скрипта напрямую через `datacode` вызов `app.run` ничего не делает, поэтому
-файл остаётся обычным запускаемым скриптом.
+- `App` — HTTP-приложение: хранит настройки сервера и принимает маршрутизаторы через `include_router`.
+- `Router` — маршрутизатор: группирует маршруты с общим префиксом (`prefix = "/users"`) и тегами (`tags = "users"`).
+- `@router.get("/{id}")` и `@router.post("/{id}")` — регистрация обработчиков `GET` и `POST`; параметр `{id}` из пути передаётся обработчику первым аргументом `id`.
+- `app.include_router(router, prefix = "/api")` — подключает маршрутизатор к приложению; итоговые пути — `GET /api/users/{id}` и `POST /api/users/{id}`.
+
+Обработчик возвращает обычное значение (объект, строку, число) — фреймворк сериализует его в JSON, — либо явный объект ответа. Для валидации параметров и тел используются дескрипторы `net.schema`, для ошибок — классы `net.error`. `app.run(...)` лишь фиксирует намерение запустить сервер; сам HTTP-сервер стартует из CLI-обёртки (`datacode-server` или `datacode --http`). При запуске скрипта напрямую через `datacode` вызов `app.run` ничего не делает, поэтому файл остаётся обычным запускаемым скриптом.
 
 ### `App` и `Router`
 

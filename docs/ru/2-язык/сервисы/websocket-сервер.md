@@ -141,14 +141,14 @@ global t = table([[1, "a"]], ["id", "name"])
 
 Секция `__sql_table__` (type=8). Применяется **до** жёсткого `__sql__`.
 
-Пакет должен содержать секцию `CODE` (`__code__`). ASSET-секции монтируются в in-memory VFS. Секции `ARROW_TABLE` доступны через встроенный модуль **`ws`** (см. ниже).
+Пакет должен содержать секцию `CODE` (`__code__`). ASSET-секции монтируются в in-memory VFS. Секции `ARROW_TABLE` доступны через встроенный модуль **`dcp`** (см. ниже).
 
-### Модуль `ws` (API текущего DCP)
+### Модуль `dcp` (API текущей DCP-сессии)
 
-Пока на WebSocket выполняется DCP-пакет, код может импортировать `ws` для **безопасного** доступа к данным пакета — без путей сервера, host/port и учётных данных.
+Пока на WebSocket выполняется DCP-пакет, код может импортировать `dcp` для **безопасного** доступа к данным пакета — без путей сервера, host/port и учётных данных. Тот же модуль доступен в любой активной DCP-сессии.
 
 ```dc
-from ws import source_table, tables, assets, content_assets, package_info
+from dcp import source_table, tables, assets, content_assets, package_info
 
 print(tables())
 print(content_assets())  # SHA-256 id content-addressed assets
@@ -180,9 +180,9 @@ global renamed = source_table("orders", {"id": null, "value": "amount"})
 
 **Content-addressed assets:** в ячейках таблиц — UTF-8 `asset://{sha256}`; байты в секциях `ASSET` с именем `assets/{sha256}` (дедуп по хешу). Path-based VFS assets для `read(path(...))` остаются отдельно. При `--build_model` content assets пишутся в SQLite-таблицу `__assets`; бизнес-колонки сохраняют текст `asset://`.
 
-Вне активной DCP-сессии: `ws: no active DCP session`.
+Вне активной DCP-сессии: `dcp: no active DCP session`.
 
-Пример: [`examples/ru/07-websocket/dc/ws_source_table.dc`](../../../../examples/ru/07-websocket/dc/ws_source_table.dc).
+Пример: [`examples/ru/07-websocket/dc/dcp_source_table.dc`](../../../../examples/ru/07-websocket/dc/dcp_source_table.dc).
 
 ### SMB (JSON text)
 

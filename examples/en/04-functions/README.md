@@ -94,7 +94,7 @@ datacode examples/en/04-functions/variadic_arguments.dc
 **What you'll learn**:
 - `@dec` — wrapping/replacing a function, bottom-up application order
 - Decorator factories `@make(5)` and decorators from objects `@registry.wrap`
-- Built-in `@cache` (memoization) and `@route` (HTTP route, imported via `from datacode_server import route`)
+- Built-in `@cache` (memoization) and `net.api` HTTP routes (`App`, `Router`, `@router.get` / `@router.post`, `include_router`)
 
 **Run**:
 ```bash

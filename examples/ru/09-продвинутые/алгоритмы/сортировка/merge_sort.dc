@@ -1,11 +1,5 @@
 # Сортировка слиянием — O(n log n), стабильная
 
-fn array_copy(arr: list) -> list {
-    copy = []
-    for x in arr { copy.push(x) }
-    return copy
-}
-
 fn merge(left: list[int], right: list[int]) -> list[int] {
     result = []
     i = 0
@@ -57,7 +51,7 @@ fn __main__() {
     }
 
     large = [5, 1, 4, 2, 8, 0, 2, 9, 3, 7, 6]
-    expected = sort(array_copy(large))
+    expected = sort(copy(large))
     got = merge_sort(large)
     print("\nСравнение с sort(): ${got == expected}")
 }

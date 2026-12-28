@@ -96,19 +96,29 @@ fn fib(n) {
 print("cache: fib(10) =", fib(10))   # 55
 print("cache: fib(30) =", fib(30))   # 832040 (вычисляется быстро благодаря кэшу)
 
-# --- Декоратор @route: метаданные HTTP-маршрута ---
-# `route` — не ключевое слово языка: его нужно импортировать из `datacode_server`.
-# Применяется при запуске через datacode-server / datacode --http.
-# Декоратор записывает метаданные маршрута в функцию и возвращает её же,
-# поэтому `index` остаётся обычной вызываемой функцией.
-from datacode_server import route
+# --- HTTP-маршруты через net.api: App, Router, @router.get / @router.post ---
+# App — HTTP-приложение, Router — маршрутизатор (группа маршрутов с общим префиксом).
+# Декораторы @router.get(...) и @router.post(...) регистрируют обработчики,
+# а app.include_router(router, prefix = "/api") подключает маршрутизатор к приложению.
+from net import api
 
-@route("GET", "/")
-fn index(req) {
-    return "Hello"
+app = api.App()
+router = api.Router(prefix = "/users", tags = "users")
+
+@router.get("/{id}")
+fn get_user(id) {
+    return {"id": id, "name": "Алекс"}
 }
 
-print("route: index({}) =", index({}))  # "Hello" (вне сервера работает как обычная функция)
+@router.post("/{id}")
+fn update_user(id) {
+    return {"id": id, "updated": true}
+}
+
+app.include_router(router, prefix = "/api")
+
+# Обработчики остаются обычными вызываемыми функциями.
+print("api: get_user(\"1\") =", get_user("1"))
 
 # Примечание: декоратор-«обёртка», который вызывает переданную функцию
 # из вложенной функции или лямбды (fn wrapper(x) { return f(x) }),

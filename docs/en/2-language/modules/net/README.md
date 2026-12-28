@@ -110,36 +110,29 @@ object.
 
 ```datacode
 from net import api
-from net import schema
-from net import error
 
-app = api.App(
-    title = "Demo API",
-    version = "0.1.0",
-    debug = true
-)
+app = api.App()
+router = api.Router(prefix = "/users", tags = "users")
 
-@app.get("/hello")
-fn hello(name = "world") {
-    return { "message": "Hello, " + name + "!" }
-}
-
-@app.get("/users/{id}")
+@router.get("/{id}")
 fn get_user(id) {
-    # Parameter validators (net.schema descriptors) and errors from net.error.
-    if id == "0" {
-        raise error.HTTPException(404, "user not found")
-    }
-    return { "id": id, "name": "Alex" }
+    return {"id": id, "name": "Алекс"}
 }
 
-app.run(host = "127.0.0.1", port = 8080)
+@router.post("/{id}")
+fn update_user(id) {
+    return {"id": id, "updated": true}
+}
+
+app.include_router(router, prefix = "/api")
 ```
 
-`app.run(...)` records the startup intent; the HTTP server is started by the
-CLI wrapper (`datacode-server` or `datacode --http`). When a script is run
-directly with `datacode`, `app.run` is a no-op so the file stays runnable as a
-plain script.
+- `App` — the HTTP application: stores server settings and accepts routers via `include_router`.
+- `Router` — the router: groups routes under a shared prefix (`prefix = "/users"`) and tags (`tags = "users"`).
+- `@router.get("/{id}")` and `@router.post("/{id}")` — register `GET` and `POST` handlers; the `{id}` path segment is passed to the handler as its first argument `id`.
+- `app.include_router(router, prefix = "/api")` — attaches the router to the application; the resulting routes are `GET /api/users/{id}` and `POST /api/users/{id}`.
+
+A handler returns a plain value (object, string, number), which the framework serializes as JSON, or an explicit response object. Parameter/body validators come from `net.schema`, and error classes come from `net.error`. `app.run(...)` records the startup intent only; the HTTP server is started by the CLI wrapper (`datacode-server` or `datacode --http`). When a script is run directly with `datacode`, `app.run` is a no-op so the file stays runnable as a plain script.
 
 ### `App` and `Router`
 

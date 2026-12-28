@@ -1,7 +1,7 @@
-# Пример: таблица Arrow из DCP через ws.source_table.
-# Соберите пакет в Python (datacode_dcp + pyarrow) или используйте tests/dcp_fixtures/with_table.dcp.
+# Example: read an Arrow table embedded in a DCP package via `dcp.source_table`.
+# Build the package with Python (datacode_dcp + pyarrow) or use tests/dcp_fixtures/with_table.dcp.
 
-from ws import source_table, tables, package_info
+from dcp import source_table, tables, package_info
 
 print("tables:", tables())
 print("info:", package_info())

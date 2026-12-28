@@ -1,6 +1,6 @@
 # DataCode Built-in Functions
 
-Reference for **117** global built-in functions (source: [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs)).  
+Reference for **118** global built-in functions (source: [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs)).  
 Code aliases: `read` → `read_file`, `read_bin` → `read_file_bin`; also `save`, `save_tables_sqlite` (extended builtins).
 
 **📚 Examples:**
@@ -12,7 +12,7 @@ Code aliases: `read` → `read_file`, `read_bin` → `read_file_bin`; also `save
 
 | Category | Document | Functions |
 |----------|----------|-----------|
-| Utilities | [utilities.md](./utilities.md) | `print`, `len`, `copy`, `range` |
+| Utilities | [utilities.md](./utilities.md) | `print`, `input`, `len`, `copy`, `range` |
 | Type conversion | [type-conversion.md](./type-conversion.md) | `int`, `float`, `bool`, `str`, `array`, `date`, `money` |
 | Type operations | [types.md](./types.md) | `typeof`, `isinstance` |
 | Date and time | [date-and-time.md](./date-and-time.md) | `now`, `parse_date`, `format_date`, `date_to_unix`, `duration` |
@@ -27,9 +27,9 @@ Code aliases: `read` → `read_file`, `read_bin` → `read_file_bin`; also `save
 ## Full list (from source)
 
 <details>
-<summary>117 global functions — expand</summary>
+<summary>118 global functions — expand</summary>
 
-Full name list is in [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs) (indices `0..116`). Summary by group:
+Full name list is in [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs) (indices `0..117`). Summary by group:
 
 | Indices | Group | Key names |
 |---------|-------|-----------|
@@ -47,6 +47,7 @@ Full name list is in [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs) (in
 | 101–109 | date / utilities | `date_to_unix`, `parse_date`, `format_date`, `duration`, `set`, `divmod`, `isinf`, `copy`, `ord` |
 | 110–114 | tables (extended) | `table_row_number`, `table_distinct`, `table_value_map`, `table_aggregate`, `table_aggregate_group` |
 | 115–116 | files / API | `archive`, `datasource` |
+| 117 | input | `input` |
 
 Aliases: `read` = `read_file`, `read_bin` = `read_file_bin`. Extended: `save`, `save_tables_sqlite`.
 
@@ -54,7 +55,7 @@ Aliases: `read` = `read_file`, `read_bin` = `read_file_bin`. Extended: `save`, `
 
 ## Do not confuse with modules
 
-After the 117 builtins, **built-in modules** are registered in globals (`import plot`, `import uuid`, …) — separate APIs, not global functions.
+After the 118 builtins, **built-in modules** are registered in globals (`import plot`, `import uuid`, …) — separate APIs, not global functions.
 
 **DPM installable packages** (for example `ml` via `dpm add ml`) are also not builtins; see [ml-module.md](../modules/ml-module.md) and [modules/README.md](../modules/README.md).
 
@@ -67,6 +68,7 @@ After the 117 builtins, **built-in modules** are registered in globals (`import 
 | String hash | [sha256](./cryptography-and-randomness.md#sha256data) |
 | Current time | [now()](./date-and-time.md#now) |
 | Copy a container | [copy()](./utilities.md#copyvalue) |
+| Read user input | [input()](./utilities.md#inputprompt) |
 | Table JOIN | [join.md](./join.md) |
 | Filter a table | [tables.md](./tables.md) |
 

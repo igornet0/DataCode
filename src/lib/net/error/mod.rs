@@ -10,7 +10,7 @@
 
 pub mod classes;
 
-use crate::websocket::set_native_error;
+use crate::infra::runtime_state::set_native_error;
 
 #[derive(Debug, Clone)]
 pub struct WebError {
@@ -113,5 +113,8 @@ pub fn raise_value(value: crate::common::value::Value) {
             .unwrap_or_default(),
         _ => String::new(),
     };
-    crate::websocket::set_native_error_value(format!("{}: {}", type_name, message), value);
+    crate::infra::runtime_state::set_native_error_value(
+        format!("{}: {}", type_name, message),
+        value,
+    );
 }

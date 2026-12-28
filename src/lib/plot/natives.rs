@@ -30,7 +30,7 @@ fn gui_available() -> bool {
 
 /// Report a recoverable DataCode runtime error and return `Value::Null`.
 fn plot_error(message: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(message.into());
+    crate::infra::runtime_state::set_native_error(message.into());
     Value::Null
 }
 

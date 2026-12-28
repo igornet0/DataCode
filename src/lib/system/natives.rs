@@ -3,8 +3,8 @@
 use crate::common::debug;
 use crate::common::numeric::FloatValue;
 use crate::common::value::{ObjectKind, Value};
-use crate::websocket::set_native_error;
 use crate::dpm::registry::registry_index_url;
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::permission_policy::PermissionPolicy;
 use crate::vm::vm::current_vm_ptr;
 use std::cell::RefCell;
@@ -30,7 +30,7 @@ fn deny_value(perm: &str) -> Value {
 /// Inside a WebSocket session client code must not learn anything about the
 /// server host: paths become the virtual-env root, identities become null.
 fn in_session() -> bool {
-    crate::websocket::client_sandbox_active()
+    crate::infra::runtime_state::client_sandbox_active()
 }
 
 /// Virtual-env root shown instead of a server directory.
@@ -302,10 +302,7 @@ pub fn native_system_time_monotonic_ms(_args: &[Value]) -> Value {
 /// High-resolution monotonic timer in seconds (float). Epoch is arbitrary; use deltas for benchmarks.
 /// Analogous to Python `time.perf_counter()`.
 pub fn native_system_time_perf_counter(args: &[Value]) -> Value {
-    let user_args = if args
-        .first()
-        .is_some_and(|v| matches!(v, Value::Object(_)))
-    {
+    let user_args = if args.first().is_some_and(|v| matches!(v, Value::Object(_))) {
         &args[1..]
     } else {
         args
@@ -314,7 +311,9 @@ pub fn native_system_time_perf_counter(args: &[Value]) -> Value {
         set_native_error("TypeError: perf_counter() takes 0 arguments".to_string());
         return Value::Null;
     }
-    Value::Float(FloatValue::Finite(monotonic_anchor().elapsed().as_secs_f64()))
+    Value::Float(FloatValue::Finite(
+        monotonic_anchor().elapsed().as_secs_f64(),
+    ))
 }
 
 // --- permissions (24..25) ---
@@ -474,7 +473,10 @@ pub fn native_system_fs_write(args: &[Value]) -> Value {
         let (Some(path), Some(content)) = (arg_string(args, 0), arg_string(args, 1)) else {
             return Value::String("system.fs.write: expected path and content".to_string());
         };
-        return match crate::file_io::write_bytes_to_path(&std::path::PathBuf::from(path), content.as_bytes()) {
+        return match crate::file_io::write_bytes_to_path(
+            &std::path::PathBuf::from(path),
+            content.as_bytes(),
+        ) {
             Ok(_) => Value::Null,
             Err(e) => Value::String(format!("system.fs.write: {}", e)),
         };

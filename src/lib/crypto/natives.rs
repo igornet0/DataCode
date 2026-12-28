@@ -1,9 +1,9 @@
 //! Native functions for `import crypto` — Argon2id, bcrypt, secure_compare.
 
 use crate::common::value::Value;
-use crate::websocket::set_native_error;
-use argon2::password_hash::{PasswordHasher, PasswordVerifier, SaltString};
+use crate::infra::runtime_state::set_native_error;
 use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
 use bcrypt::BcryptError;
 use password_hash::PasswordHash;
@@ -120,7 +120,9 @@ pub fn native_crypto_secure_compare(args: &[Value]) -> Value {
             Value::Bool(xa.ct_eq(sb.as_bytes()).into())
         }
         _ => {
-            set_native_error("secure_compare: arguments must be both string or both bytes".to_string());
+            set_native_error(
+                "secure_compare: arguments must be both string or both bytes".to_string(),
+            );
             Value::Null
         }
     }

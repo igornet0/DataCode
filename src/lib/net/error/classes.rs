@@ -81,13 +81,8 @@ pub fn is_a(class_name: &str, target: &str) -> bool {
             "NetworkError" | "NetError" => true,
             _ => false,
         },
-        "NetworkError"
-        | "RequestError"
-        | "ResponseError"
-        | "ValidationError"
-        | "SerializationError"
-        | "ServerError"
-        | "WebSocketError" => target == "NetError",
+        "NetworkError" | "RequestError" | "ResponseError" | "ValidationError"
+        | "SerializationError" | "ServerError" | "WebSocketError" => target == "NetError",
         "HTTPException" => target == "NetError",
         _ => false,
     }
@@ -118,8 +113,7 @@ pub fn error_class_name(value: &Value) -> Option<String> {
 /// Build the class constructor map for `net.error` — `HashMap<class_name, NativeFunction(idx)>`.
 pub fn class_function_map(native_base: usize, native_count: usize) -> HashMap<String, Value> {
     let mut map = HashMap::new();
-    let mut offset = 0usize;
-    for (name, _) in CLASSES {
+    for (offset, (name, _)) in CLASSES.iter().enumerate() {
         if offset >= native_count {
             break;
         }
@@ -134,7 +128,6 @@ pub fn class_function_map(native_base: usize, native_count: usize) -> HashMap<St
             Value::NativeFunction(native_base + offset),
         );
         map.insert(name.to_string(), Value::legacy_object(ctor));
-        offset += 1;
     }
     map
 }
@@ -428,7 +421,10 @@ pub fn native_error_validate(args: &[Value]) -> Value {
         Ok(()) => Value::Bool(true),
         Err(msg) => {
             let mut details = HashMap::new();
-            details.insert("loc".to_string(), Value::Array(std::rc::Rc::new(std::cell::RefCell::new(Vec::new()))));
+            details.insert(
+                "loc".to_string(),
+                Value::Array(std::rc::Rc::new(std::cell::RefCell::new(Vec::new()))),
+            );
             details.insert("msg".to_string(), Value::String(msg.clone()));
             details.insert(
                 "type".to_string(),
@@ -437,7 +433,8 @@ pub fn native_error_validate(args: &[Value]) -> Value {
             // Same shape as `ValidationError(message, details)`: the structured FastAPI-style
             // detail map is stored under `details` so `err.details["loc"|"msg"|"type"]` works
             // when the error is caught in user code.
-            let err = native_error_validation_error(&[Value::String(msg), Value::legacy_object(details)]);
+            let err =
+                native_error_validation_error(&[Value::String(msg), Value::legacy_object(details)]);
             crate::net::error::raise_value(err);
             Value::Null
         }

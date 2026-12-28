@@ -13,6 +13,7 @@ mod fk_check;
 mod header;
 mod index;
 mod metadata;
+pub mod natives;
 mod section;
 mod session;
 mod string_pool;
@@ -26,7 +27,7 @@ pub use content_asset::{
     clear_dcp_content_assets, dcp_content_assets_active, get_dcp_content_assets, parse_asset_ref,
     set_dcp_content_assets, validate_table_asset_refs, AssetMeta, ContentAsset, ContentAssetStore,
 };
-pub use decoder::{DecodedPackage, DcpDecoder};
+pub use decoder::{DcpDecoder, DecodedPackage};
 pub use error::DcpError;
 pub use fk_check::FkCheckMode;
 pub use session::{

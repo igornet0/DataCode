@@ -3,22 +3,28 @@
 use crate::common::astar_grid_core::{bitmap_bytes_for_cells, bitmap_set};
 use crate::common::set_map::SetMap;
 use crate::common::value::Value;
+use crate::infra::runtime_state::set_native_error;
 use crate::pathfind::astar_grid_bitmap;
 use crate::vm::store_convert::load_value;
 use crate::vm::vm::current_vm_ptr;
-use crate::websocket::set_native_error;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 fn arg_u32(v: &Value, name: &str) -> Option<u32> {
     let Some(n) = v.as_finite_f64() else {
-        set_native_error(format!("TypeError: {} must be a non-negative integer", name));
+        set_native_error(format!(
+            "TypeError: {} must be a non-negative integer",
+            name
+        ));
         return None;
     };
     if n >= 0.0 && n.fract() == 0.0 && n <= u32::MAX as f64 {
         Some(n as u32)
     } else {
-        set_native_error(format!("TypeError: {} must be a non-negative integer", name));
+        set_native_error(format!(
+            "TypeError: {} must be a non-negative integer",
+            name
+        ));
         None
     }
 }
@@ -61,11 +67,7 @@ fn linear_id_from_value(v: &Value, cols: u32) -> Option<u32> {
     }
 }
 
-fn parse_blocked_bitmap(
-    set: &SetMap,
-    cols: u32,
-    n_cells: usize,
-) -> Option<Vec<u8>> {
+fn parse_blocked_bitmap(set: &SetMap, cols: u32, n_cells: usize) -> Option<Vec<u8>> {
     let vm_ptr = current_vm_ptr()?;
     let mut bits = vec![0u8; bitmap_bytes_for_cells(n_cells)];
     let mut ok = true;
@@ -77,7 +79,8 @@ fn parse_blocked_bitmap(
                     bitmap_set(&mut bits, id);
                 } else {
                     set_native_error(
-                        "TypeError: blocked set elements must be (row,col) or linear id".to_string(),
+                        "TypeError: blocked set elements must be (row,col) or linear id"
+                            .to_string(),
                     );
                     ok = false;
                     break;

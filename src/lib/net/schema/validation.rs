@@ -88,7 +88,10 @@ pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
             if let Some(Value::Object(hrc)) = obj.str_key_get("properties") {
                 if let Value::Object(value_rc) = value {
                     let value_obj = value_rc.borrow();
-                    let required = obj.str_key_get("required").map(|r| r.is_truthy()).unwrap_or(false);
+                    let required = obj
+                        .str_key_get("required")
+                        .map(|r| r.is_truthy())
+                        .unwrap_or(false);
                     for (field, field_schema) in hrc.borrow().str_key_pairs() {
                         match value_obj.str_key_get(field.as_str()) {
                             Some(field_value) => {
@@ -110,7 +113,9 @@ pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
                         let nested = obj
                             .str_key_get("properties")
                             .and_then(|p| match p {
-                                Value::Object(prc) => prc.borrow().str_key_get(field.as_str()).cloned(),
+                                Value::Object(prc) => {
+                                    prc.borrow().str_key_get(field.as_str()).cloned()
+                                }
                                 _ => None,
                             })
                             .unwrap_or_else(|| {
@@ -149,10 +154,7 @@ fn bound_usize(obj: &crate::common::value::ObjectKind, key: &str) -> Option<usiz
     }
 }
 
-fn check_bounds(
-    obj: &crate::common::value::ObjectKind,
-    value: &Value,
-) -> Result<(), String> {
+fn check_bounds(obj: &crate::common::value::ObjectKind, value: &Value) -> Result<(), String> {
     let n = match value {
         Value::Number(n) => *n,
         Value::Int(crate::common::numeric::IntValue::Finite(n)) => *n as f64,

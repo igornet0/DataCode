@@ -1,16 +1,16 @@
-//! Built-in `ws` module for safe access to the current DCP WebSocket session.
+//! Built-in `dcp` module for safe access to the current DCP session.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::cell::RefCell;
 
 use crate::common::value::{ByteBuffer, Value};
 use crate::dcp::{
     apply_source_table_columns, arrow_ipc_to_table, dcp_session_active, get_dcp_content_assets,
     get_dcp_metadata, get_dcp_tables, get_dcp_vfs, validate_table_asset_refs,
 };
+use crate::infra::runtime_state::set_native_error;
 use crate::plot::Image;
-use crate::websocket::set_native_error;
 
 fn arg_string(args: &[Value], fn_name: &str, arg_name: &str) -> Option<String> {
     match args.first() {
@@ -29,13 +29,13 @@ fn require_session() -> bool {
     if dcp_session_active() {
         true
     } else {
-        set_native_error("ws: no active DCP session".to_string());
+        set_native_error("dcp: no active DCP session".to_string());
         false
     }
 }
 
-/// `ws.tables()` — names of ARROW_TABLE sections in the current DCP package.
-pub fn native_ws_tables(_args: &[Value]) -> Value {
+/// `dcp.tables()` — names of ARROW_TABLE sections in the current DCP package.
+pub fn native_dcp_tables(_args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -46,22 +46,20 @@ pub fn native_ws_tables(_args: &[Value]) -> Value {
     Value::Array(Rc::new(RefCell::new(names)))
 }
 
-/// `ws.has_table(name)`
-pub fn native_ws_has_table(args: &[Value]) -> Value {
+/// `dcp.has_table(name)`
+pub fn native_dcp_has_table(args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
     let Some(name) = arg_string(args, "has_table", "name") else {
         return Value::Null;
     };
-    let has = get_dcp_tables()
-        .map(|t| t.has(&name))
-        .unwrap_or(false);
+    let has = get_dcp_tables().map(|t| t.has(&name)).unwrap_or(false);
     Value::Bool(has)
 }
 
-/// `ws.source_table(name, columns?)`
-pub fn native_ws_source_table(args: &[Value]) -> Value {
+/// `dcp.source_table(name, columns?)`
+pub fn native_dcp_source_table(args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -106,8 +104,8 @@ pub fn native_ws_source_table(args: &[Value]) -> Value {
     Value::Table(Rc::new(RefCell::new(table)))
 }
 
-/// `ws.assets()` — logical asset paths (no server filesystem paths).
-pub fn native_ws_assets(_args: &[Value]) -> Value {
+/// `dcp.assets()` — logical asset paths (no server filesystem paths).
+pub fn native_dcp_assets(_args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -118,8 +116,8 @@ pub fn native_ws_assets(_args: &[Value]) -> Value {
     Value::Array(Rc::new(RefCell::new(items)))
 }
 
-/// `ws.has_asset(name)`
-pub fn native_ws_has_asset(args: &[Value]) -> Value {
+/// `dcp.has_asset(name)`
+pub fn native_dcp_has_asset(args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -132,8 +130,8 @@ pub fn native_ws_has_asset(args: &[Value]) -> Value {
     Value::Bool(has)
 }
 
-/// `ws.metadata()` — custom DCP metadata key/value strings.
-pub fn native_ws_metadata(_args: &[Value]) -> Value {
+/// `dcp.metadata()` — custom DCP metadata key/value strings.
+pub fn native_dcp_metadata(_args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -145,8 +143,8 @@ pub fn native_ws_metadata(_args: &[Value]) -> Value {
     Value::legacy_object(map)
 }
 
-/// `ws.metadata_get(key)`
-pub fn native_ws_metadata_get(args: &[Value]) -> Value {
+/// `dcp.metadata_get(key)`
+pub fn native_dcp_metadata_get(args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -159,8 +157,8 @@ pub fn native_ws_metadata_get(args: &[Value]) -> Value {
     }
 }
 
-/// `ws.content_assets()` — content-addressed asset ids (SHA-256 hex).
-pub fn native_ws_content_assets(_args: &[Value]) -> Value {
+/// `dcp.content_assets()` — content-addressed asset ids (SHA-256 hex).
+pub fn native_dcp_content_assets(_args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -171,8 +169,8 @@ pub fn native_ws_content_assets(_args: &[Value]) -> Value {
     Value::Array(Rc::new(RefCell::new(items)))
 }
 
-/// `ws.has_content_asset(id)`
-pub fn native_ws_has_content_asset(args: &[Value]) -> Value {
+/// `dcp.has_content_asset(id)`
+pub fn native_dcp_has_content_asset(args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -185,8 +183,8 @@ pub fn native_ws_has_content_asset(args: &[Value]) -> Value {
     Value::Bool(has)
 }
 
-/// `ws.content_asset(id)` — bytes, or `image` when kind/mime is image.
-pub fn native_ws_content_asset(args: &[Value]) -> Value {
+/// `dcp.content_asset(id)` — bytes, or `image` when kind/mime is image.
+pub fn native_dcp_content_asset(args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }
@@ -216,8 +214,8 @@ pub fn native_ws_content_asset(args: &[Value]) -> Value {
     }
 }
 
-/// `ws.package_info()` — safe summary without host/port/paths/secrets.
-pub fn native_ws_package_info(_args: &[Value]) -> Value {
+/// `dcp.package_info()` — safe summary without host/port/paths/secrets.
+pub fn native_dcp_package_info(_args: &[Value]) -> Value {
     if !require_session() {
         return Value::Null;
     }

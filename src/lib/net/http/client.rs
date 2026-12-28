@@ -42,11 +42,12 @@ pub fn request(method: &str, url: &str, opts: &HttpOptions) -> Result<HttpRespon
     }
 
     let result = if let Some(json) = &opts.json {
-        let body = serde_json::to_string(
-            &value_to_json(json).map_err(|e| {
-                WebError::net("SerializationError", format!("invalid JSON body: {}", e.message()))
-            })?,
-        )
+        let body = serde_json::to_string(&value_to_json(json).map_err(|e| {
+            WebError::net(
+                "SerializationError",
+                format!("invalid JSON body: {}", e.message()),
+            )
+        })?)
         .map_err(|e| WebError::net("SerializationError", format!("JSON encode: {}", e)))?;
         req.set("Content-Type", "application/json")
             .send_string(&body)
@@ -66,9 +67,15 @@ pub fn request(method: &str, url: &str, opts: &HttpOptions) -> Result<HttpRespon
             let msg = t.to_string();
             let lower = msg.to_ascii_lowercase();
             if lower.contains("timeout") || lower.contains("timed out") {
-                return Err(WebError::net("TimeoutError", format!("request timed out: {}", msg)));
+                return Err(WebError::net(
+                    "TimeoutError",
+                    format!("request timed out: {}", msg),
+                ));
             }
-            return Err(WebError::net("ConnectionError", format!("network error: {}", msg)));
+            return Err(WebError::net(
+                "ConnectionError",
+                format!("network error: {}", msg),
+            ));
         }
     };
 

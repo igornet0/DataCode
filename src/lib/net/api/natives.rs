@@ -80,9 +80,15 @@ pub fn app_method_map() -> std::collections::HashMap<String, Value> {
     m.insert("options".to_string(), native(off::APP_OPTIONS));
     m.insert("route".to_string(), native(off::APP_ROUTE));
     m.insert("middleware".to_string(), native(off::APP_MIDDLEWARE));
-    m.insert("exception_handler".to_string(), native(off::APP_EXCEPTION_HANDLER));
+    m.insert(
+        "exception_handler".to_string(),
+        native(off::APP_EXCEPTION_HANDLER),
+    );
     m.insert("run".to_string(), native(off::APP_RUN));
-    m.insert("include_router".to_string(), native(off::APP_INCLUDE_ROUTER));
+    m.insert(
+        "include_router".to_string(),
+        native(off::APP_INCLUDE_ROUTER),
+    );
     m.insert("group".to_string(), native(off::APP_GROUP));
     m
 }
@@ -103,10 +109,7 @@ pub fn native_api_apply_decorator(args: &[Value]) -> Value {
         // Extract the pending decorator definition.
         let pending = {
             let mut reg = vm.web_registry_mut();
-            let pos = reg
-                .pending_decorators
-                .iter()
-                .position(|p| p.id() == dec_id);
+            let pos = reg.pending_decorators.iter().position(|p| p.id() == dec_id);
             pos.map(|p| reg.pending_decorators.remove(p))
         };
 
@@ -149,6 +152,28 @@ pub fn native_api_apply_decorator(args: &[Value]) -> Value {
                     Value::String(s) => Some(s.clone()),
                     _ => None,
                 });
+                let mut template = template;
+                let mut tags = tags;
+                let mut app_id = app_id;
+                if let Some(rid) = router_id {
+                    if let Some(router) = reg.router(rid).cloned() {
+                        app_id = router.app_id;
+                        if let Some(ref prefix) = router.prefix {
+                            template = crate::net::api::app::join_route_path(prefix, &template);
+                        }
+                        if router.mounted {
+                            if let Some(ref mount_prefix) = router.mount_prefix {
+                                template =
+                                    crate::net::api::app::join_route_path(mount_prefix, &template);
+                            }
+                        }
+                        for tag in &router.tags {
+                            if !tags.contains(tag) {
+                                tags.push(tag.clone());
+                            }
+                        }
+                    }
+                }
                 reg.routes.push(RouteDef {
                     id,
                     app_id,
@@ -168,16 +193,19 @@ pub fn native_api_apply_decorator(args: &[Value]) -> Value {
                 ..
             } => {
                 let id = reg.alloc_id();
-                reg.middlewares.push(crate::vm::web_registry::MiddlewareDef {
-                    id,
-                    app_id,
-                    router_id,
-                    route_id: None,
-                    kind,
-                    fn_index,
-                });
+                reg.middlewares
+                    .push(crate::vm::web_registry::MiddlewareDef {
+                        id,
+                        app_id,
+                        router_id,
+                        route_id: None,
+                        kind,
+                        fn_index,
+                    });
             }
-            PendingDecorator::ExceptionHandler { app_id, exc_type, .. } => {
+            PendingDecorator::ExceptionHandler {
+                app_id, exc_type, ..
+            } => {
                 let id = reg.alloc_id();
                 reg.exception_handlers
                     .push(crate::vm::web_registry::ExceptionHandlerDef {

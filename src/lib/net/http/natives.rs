@@ -107,8 +107,8 @@ pub fn ensure_json(resp: &mut HttpResponse) -> Result<Value, WebError> {
     }
     let parsed: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| WebError::net("SerializationError", format!("invalid JSON: {}", e)))?;
-    let value = json_to_value(parsed)
-        .map_err(|e| WebError::net("SerializationError", e.message()))?;
+    let value =
+        json_to_value(parsed).map_err(|e| WebError::net("SerializationError", e.message()))?;
     resp.json_cache = Some(value.clone());
     Ok(value)
 }

@@ -4,8 +4,8 @@
 //! (e.g. password hash), then the row is written — so rules like `password_policy` apply to plaintext.
 
 use crate::common::value::Value;
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::natives::utils::invoke_value_callable;
-use crate::websocket::set_native_error;
 use regex::Regex;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -94,9 +94,7 @@ pub fn native_validator_regex(args: &[Value]) -> Value {
 
 fn email_re() -> &'static Regex {
     static EMAIL: OnceLock<Regex> = OnceLock::new();
-    EMAIL.get_or_init(|| {
-        Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$").unwrap()
-    })
+    EMAIL.get_or_init(|| Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$").unwrap())
 }
 
 fn url_re() -> &'static Regex {
@@ -136,8 +134,14 @@ pub fn native_validator_password_policy(args: &[Value]) -> Value {
                 .str_key_get("uppercase")
                 .map(|v| get_bool(v, true))
                 .unwrap_or(true);
-            let digits = o.str_key_get("digits").map(|v| get_bool(v, true)).unwrap_or(true);
-            let special = o.str_key_get("special").map(|v| get_bool(v, true)).unwrap_or(true);
+            let digits = o
+                .str_key_get("digits")
+                .map(|v| get_bool(v, true))
+                .unwrap_or(true);
+            let special = o
+                .str_key_get("special")
+                .map(|v| get_bool(v, true))
+                .unwrap_or(true);
             (ml, uppercase, digits, special)
         }
         Some(_) | None => (8, true, true, true),
@@ -226,9 +230,7 @@ pub fn native_validator_custom(args: &[Value]) -> Value {
     };
     if !matches!(
         callee,
-        Value::NativeFunction(_)
-            | Value::Function(_)
-            | Value::ModuleFunction { .. }
+        Value::NativeFunction(_) | Value::Function(_) | Value::ModuleFunction { .. }
     ) {
         set_native_error("validators.custom: expected callable".to_string());
         return Value::Null;
@@ -281,7 +283,9 @@ fn validate_one_descriptor(desc: &Value, value: &Value, column_name: &str) -> Re
             let n = obj
                 .str_key_get("n")
                 .and_then(|v| usize_arg(v, "n"))
-                .ok_or_else(|| format!("column '{}': invalid min_length descriptor", column_name))?;
+                .ok_or_else(|| {
+                    format!("column '{}': invalid min_length descriptor", column_name)
+                })?;
             if s.chars().count() >= n {
                 Ok(())
             } else {
@@ -296,7 +300,9 @@ fn validate_one_descriptor(desc: &Value, value: &Value, column_name: &str) -> Re
             let n = obj
                 .str_key_get("n")
                 .and_then(|v| usize_arg(v, "n"))
-                .ok_or_else(|| format!("column '{}': invalid max_length descriptor", column_name))?;
+                .ok_or_else(|| {
+                    format!("column '{}': invalid max_length descriptor", column_name)
+                })?;
             if s.chars().count() <= n {
                 Ok(())
             } else {
@@ -337,13 +343,11 @@ fn validate_one_descriptor(desc: &Value, value: &Value, column_name: &str) -> Re
                         None
                     }
                 })
-                .ok_or_else(|| format!("column '{}': regex descriptor missing pattern", column_name))?;
-            let re = Regex::new(pattern).map_err(|e| {
-                format!(
-                    "column '{}': internal regex error: {}",
-                    column_name, e
-                )
-            })?;
+                .ok_or_else(|| {
+                    format!("column '{}': regex descriptor missing pattern", column_name)
+                })?;
+            let re = Regex::new(pattern)
+                .map_err(|e| format!("column '{}': internal regex error: {}", column_name, e))?;
             if re.is_match(&s) {
                 Ok(())
             } else {
@@ -374,10 +378,7 @@ fn validate_one_descriptor(desc: &Value, value: &Value, column_name: &str) -> Re
             if username_re().is_match(&s) {
                 Ok(())
             } else {
-                Err(format!(
-                    "column '{}': invalid username format",
-                    column_name
-                ))
+                Err(format!("column '{}': invalid username format", column_name))
             }
         }
         "password_policy" => {
@@ -390,8 +391,14 @@ fn validate_one_descriptor(desc: &Value, value: &Value, column_name: &str) -> Re
                 .str_key_get("uppercase")
                 .map(|v| get_bool(v, true))
                 .unwrap_or(true);
-            let need_digits = obj.str_key_get("digits").map(|v| get_bool(v, true)).unwrap_or(true);
-            let need_special = obj.str_key_get("special").map(|v| get_bool(v, true)).unwrap_or(true);
+            let need_digits = obj
+                .str_key_get("digits")
+                .map(|v| get_bool(v, true))
+                .unwrap_or(true);
+            let need_special = obj
+                .str_key_get("special")
+                .map(|v| get_bool(v, true))
+                .unwrap_or(true);
             if s.chars().count() < min_len {
                 return Err(format!(
                     "column '{}': password shorter than {}",
@@ -526,7 +533,10 @@ fn validate_one_descriptor(desc: &Value, value: &Value, column_name: &str) -> Re
                     "column '{}': custom validator must return bool",
                     column_name
                 )),
-                Err(e) => Err(format!("column '{}': custom validator error: {}", column_name, e)),
+                Err(e) => Err(format!(
+                    "column '{}': custom validator error: {}",
+                    column_name, e
+                )),
             }
         }
         _ => Err(format!(

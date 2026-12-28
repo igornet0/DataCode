@@ -35,9 +35,8 @@ impl FkCheckMode {
 pub fn parse_config_section(payload: &[u8]) -> Result<FkCheckMode, DcpError> {
     let text = std::str::from_utf8(payload)
         .map_err(|e| DcpError::Utf8Error(format!("CONFIG section: {e}")))?;
-    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| {
-        DcpError::InvalidSection(format!("CONFIG section is not valid JSON: {e}"))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| DcpError::InvalidSection(format!("CONFIG section is not valid JSON: {e}")))?;
     let Some(obj) = value.as_object() else {
         return Err(DcpError::InvalidSection(
             "CONFIG section must be a JSON object".to_string(),

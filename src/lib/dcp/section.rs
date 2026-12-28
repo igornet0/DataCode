@@ -1,7 +1,7 @@
 use crate::dcp::binary::BinaryReader;
 use crate::dcp::checksum::verify_checksum;
 use crate::dcp::compression::decompress_data;
-use crate::dcp::constants::{ChecksumType, CompressionType, uses_string_pool};
+use crate::dcp::constants::{uses_string_pool, ChecksumType, CompressionType};
 use crate::dcp::error::DcpError;
 use crate::dcp::string_pool::StringPool;
 
@@ -32,7 +32,9 @@ pub fn read_section_payload(
     let start = offset;
     let end = start
         .checked_add(data_length as usize)
-        .ok_or(DcpError::InvalidSection(format!("section '{name}' size overflow")))?;
+        .ok_or(DcpError::InvalidSection(format!(
+            "section '{name}' size overflow"
+        )))?;
     if end > data.len() {
         return Err(DcpError::UnexpectedEof);
     }
@@ -72,8 +74,7 @@ pub fn read_section_header(
     } else {
         let name_length = identifier as usize;
         let name_bytes = reader.bytes(name_length)?;
-        String::from_utf8(name_bytes.to_vec())
-            .map_err(|e| DcpError::Utf8Error(e.to_string()))?
+        String::from_utf8(name_bytes.to_vec()).map_err(|e| DcpError::Utf8Error(e.to_string()))?
     };
 
     let data_offset = reader.position();

@@ -2,7 +2,7 @@
 
 use crate::common::value::{ObjectKind, Value};
 use crate::compute::device::DeviceKind;
-use crate::websocket::set_native_error;
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::vm::current_vm_ptr;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -66,7 +66,10 @@ pub fn native_process_get_device(_args: &[Value]) -> Value {
 }
 
 pub fn native_process_set_device(args: &[Value]) -> Value {
-    let Some(kind) = args.iter().find_map(|v| DeviceKind::from_f64(v.as_ieee_f64()?)) else {
+    let Some(kind) = args
+        .iter()
+        .find_map(|v| DeviceKind::from_f64(v.as_ieee_f64()?))
+    else {
         set_native_error("TypeError: set_device(device_constant)".to_string());
         return Value::Null;
     };
@@ -78,15 +81,11 @@ pub fn native_process_set_device(args: &[Value]) -> Value {
 }
 
 pub fn native_process_get_gpu_min_size(_args: &[Value]) -> Value {
-    with_compute(|c| Value::Number(c.gpu_min_size() as f64))
-        .unwrap_or(Value::Number(20_000.0))
+    with_compute(|c| Value::Number(c.gpu_min_size() as f64)).unwrap_or(Value::Number(20_000.0))
 }
 
 pub fn native_process_set_gpu_min_size(args: &[Value]) -> Value {
-    let n = match data_args(args)
-        .first()
-        .and_then(|v| v.as_finite_f64())
-    {
+    let n = match data_args(args).first().and_then(|v| v.as_finite_f64()) {
         Some(x) if x >= 1.0 => x as usize,
         _ => {
             set_native_error("TypeError: gpu_min_size must be >= 1".to_string());
@@ -102,9 +101,9 @@ pub fn native_process_set_gpu_min_size(args: &[Value]) -> Value {
 
 pub fn native_process_auto_device(args: &[Value]) -> Value {
     let cb = match args.first() {
-        Some(v @ (Value::Function(_) | Value::NativeFunction(_) | Value::ModuleFunction { .. })) => {
-            Some(v.clone())
-        }
+        Some(
+            v @ (Value::Function(_) | Value::NativeFunction(_) | Value::ModuleFunction { .. }),
+        ) => Some(v.clone()),
         Some(Value::Null) => None,
         _ => {
             set_native_error("TypeError: auto_device(callback_fn)".to_string());

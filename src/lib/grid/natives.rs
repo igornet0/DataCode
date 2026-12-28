@@ -11,9 +11,9 @@ use crate::grid::buffer::{
     with_astar_buffers_and_heap, GRID_HEAP_TAG, GRID_I32_TAG, GRID_U8_TAG,
 };
 use crate::grid::heap::{heap_clear, heap_len, heap_pop, heap_push, heap_push_key};
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::store_convert::load_value;
 use crate::vm::vm::current_vm_ptr;
-use crate::websocket::set_native_error;
 use std::cell::RefCell;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
@@ -43,13 +43,19 @@ fn data_args(args: &[Value]) -> &[Value] {
 
 fn arg_usize(v: &Value, name: &str) -> Option<usize> {
     let Some(n) = v.as_finite_f64() else {
-        set_native_error(format!("TypeError: {} must be a non-negative integer", name));
+        set_native_error(format!(
+            "TypeError: {} must be a non-negative integer",
+            name
+        ));
         return None;
     };
     if n >= 0.0 && n.fract() == 0.0 {
         Some(n as usize)
     } else {
-        set_native_error(format!("TypeError: {} must be a non-negative integer", name));
+        set_native_error(format!(
+            "TypeError: {} must be a non-negative integer",
+            name
+        ));
         None
     }
 }
@@ -69,13 +75,19 @@ fn arg_i32(v: &Value, name: &str) -> Option<i32> {
 
 fn arg_u32(v: &Value, name: &str) -> Option<u32> {
     let Some(n) = v.as_finite_f64() else {
-        set_native_error(format!("TypeError: {} must be a non-negative integer", name));
+        set_native_error(format!(
+            "TypeError: {} must be a non-negative integer",
+            name
+        ));
         return None;
     };
     if n >= 0.0 && n.fract() == 0.0 && n <= u32::MAX as f64 {
         Some(n as u32)
     } else {
-        set_native_error(format!("TypeError: {} must be a non-negative integer", name));
+        set_native_error(format!(
+            "TypeError: {} must be a non-negative integer",
+            name
+        ));
         None
     }
 }
@@ -422,8 +434,14 @@ pub fn native_grid_shrink(args: &[Value]) -> Value {
         return Value::Null;
     }
     let id = match &args[0] {
-        Value::PluginOpaque { tag: GRID_I32_TAG, id } => *id as u32,
-        Value::PluginOpaque { tag: GRID_U8_TAG, id } => *id as u32,
+        Value::PluginOpaque {
+            tag: GRID_I32_TAG,
+            id,
+        } => *id as u32,
+        Value::PluginOpaque {
+            tag: GRID_U8_TAG,
+            id,
+        } => *id as u32,
         _ => {
             set_native_error("TypeError: shrink() expects grid buffer handle".to_string());
             return Value::Null;
@@ -511,22 +529,20 @@ pub fn native_grid_astar(args: &[Value]) -> Value {
                 f_id,
                 parent_id,
                 closed_id,
-                |blocked_bits, g, f, parent, closed| {
-                    match astar_grid_on_buffers(
-                        rows,
-                        cols,
-                        start,
-                        goal,
-                        Some(blocked_bits),
-                        g,
-                        f,
-                        parent,
-                        closed,
-                        &mut heap_q,
-                    ) {
-                        Some(path) => path_to_value(path),
-                        None => Value::Null,
-                    }
+                |blocked_bits, g, f, parent, closed| match astar_grid_on_buffers(
+                    rows,
+                    cols,
+                    start,
+                    goal,
+                    Some(blocked_bits),
+                    g,
+                    f,
+                    parent,
+                    closed,
+                    &mut heap_q,
+                ) {
+                    Some(path) => path_to_value(path),
+                    None => Value::Null,
                 },
             )
             .unwrap_or(Value::Null)
@@ -637,8 +653,7 @@ pub fn native_grid_astar_from_set(args: &[Value]) -> Value {
 
 /// `heap_alloc()` → opaque heap handle.
 pub fn native_grid_heap_alloc(_args: &[Value]) -> Value {
-    with_store(|store| handle_heap(alloc_heap(store)))
-        .unwrap_or(Value::Null)
+    with_store(|store| handle_heap(alloc_heap(store))).unwrap_or(Value::Null)
 }
 
 pub fn native_grid_heap_clear(args: &[Value]) -> Value {
@@ -741,14 +756,26 @@ pub fn native_grid_shrink_all(args: &[Value]) -> Value {
     let ids: Vec<u32> = args
         .iter()
         .filter_map(|v| match v {
-            Value::PluginOpaque { tag: GRID_I32_TAG, id } => Some(*id as u32),
-            Value::PluginOpaque { tag: GRID_U8_TAG, id } => Some(*id as u32),
-            Value::PluginOpaque { tag: GRID_HEAP_TAG, id } => Some(*id as u32),
+            Value::PluginOpaque {
+                tag: GRID_I32_TAG,
+                id,
+            } => Some(*id as u32),
+            Value::PluginOpaque {
+                tag: GRID_U8_TAG,
+                id,
+            } => Some(*id as u32),
+            Value::PluginOpaque {
+                tag: GRID_HEAP_TAG,
+                id,
+            } => Some(*id as u32),
             _ => None,
         })
         .collect();
     with_store(|store| {
-        let vids: Vec<_> = ids.iter().map(|&i| i as crate::common::value_store::ValueId).collect();
+        let vids: Vec<_> = ids
+            .iter()
+            .map(|&i| i as crate::common::value_store::ValueId)
+            .collect();
         shrink_all_buffers(store, &vids);
         Value::Bool(true)
     })

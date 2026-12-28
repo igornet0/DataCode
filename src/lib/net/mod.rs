@@ -5,8 +5,8 @@
 //! `DataWeb` native module (`dataweb`), which DataCode loads at startup when
 //! installed and exposes as `web.browser`.
 
-pub mod args;
 pub mod api;
+pub mod args;
 pub mod data;
 pub mod error;
 pub mod http;

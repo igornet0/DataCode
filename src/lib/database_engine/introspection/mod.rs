@@ -143,7 +143,11 @@ impl DatabaseEngine {
         self.backend.views(schema)
     }
 
-    pub fn columns(&mut self, table: &str, schema: Option<&str>) -> Result<Vec<ColumnInfo>, String> {
+    pub fn columns(
+        &mut self,
+        table: &str,
+        schema: Option<&str>,
+    ) -> Result<Vec<ColumnInfo>, String> {
         self.backend.columns(table, schema)
     }
 

@@ -28,7 +28,8 @@ impl HttpResponse {
             headers,
             body,
             json_cache: None,
-            error_type: (!(200..300).contains(&status)).then(|| error_type_for_status(status).to_string()),
+            error_type: (!(200..300).contains(&status))
+                .then(|| error_type_for_status(status).to_string()),
         }
     }
 

@@ -54,7 +54,9 @@ pub fn native_uuid_parse(args: &[Value]) -> Value {
     let s = match args.first() {
         Some(Value::String(s)) => s.as_str(),
         _ => {
-            crate::websocket::set_native_error("uuid.parse requires a string argument".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "uuid.parse requires a string argument".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -70,14 +72,16 @@ pub fn native_uuid_to_string(args: &[Value]) -> Value {
         Some(v) => match value_to_uuid(v) {
             Some(u) => u,
             None => {
-                crate::websocket::set_native_error(
+                crate::infra::runtime_state::set_native_error(
                     "uuid.to_string requires a UUID argument".to_string(),
                 );
                 return Value::Null;
             }
         },
         None => {
-            crate::websocket::set_native_error("uuid.to_string requires one argument".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "uuid.to_string requires one argument".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -89,7 +93,7 @@ pub fn native_uuid_to_bytes(args: &[Value]) -> Value {
     let u = match args.first().and_then(value_to_uuid) {
         Some(u) => u,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "uuid.to_bytes requires a UUID argument".to_string(),
             );
             return Value::Null;
@@ -105,14 +109,14 @@ pub fn native_uuid_from_bytes(args: &[Value]) -> Value {
     let arr = match args.first() {
         Some(Value::Array(rc)) => rc.borrow().clone(),
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "uuid.from_bytes requires an array of 16 numbers".to_string(),
             );
             return Value::Null;
         }
     };
     if arr.len() != 16 {
-        crate::websocket::set_native_error(format!(
+        crate::infra::runtime_state::set_native_error(format!(
             "uuid.from_bytes: array must have 16 elements, got {}",
             arr.len()
         ));
@@ -123,7 +127,7 @@ pub fn native_uuid_from_bytes(args: &[Value]) -> Value {
         let n = match v {
             Value::Number(x) if *x >= 0.0 && *x <= 255.0 && x.fract() == 0.0 => *x as u8,
             _ => {
-                crate::websocket::set_native_error(
+                crate::infra::runtime_state::set_native_error(
                     "uuid.from_bytes: each element must be integer 0-255".to_string(),
                 );
                 return Value::Null;
@@ -139,7 +143,9 @@ pub fn native_uuid_version(args: &[Value]) -> Value {
     let u = match args.first().and_then(value_to_uuid) {
         Some(u) => u,
         None => {
-            crate::websocket::set_native_error("uuid.version requires a UUID argument".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "uuid.version requires a UUID argument".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -151,7 +157,9 @@ pub fn native_uuid_variant(args: &[Value]) -> Value {
     let u = match args.first().and_then(value_to_uuid) {
         Some(u) => u,
         None => {
-            crate::websocket::set_native_error("uuid.variant requires a UUID argument".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "uuid.variant requires a UUID argument".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -163,7 +171,7 @@ pub fn native_uuid_timestamp(args: &[Value]) -> Value {
     let u = match args.first().and_then(value_to_uuid) {
         Some(u) => u,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "uuid.timestamp requires a UUID argument".to_string(),
             );
             return Value::Null;
@@ -185,7 +193,7 @@ pub fn native_uuid_v3(args: &[Value]) -> Value {
             let ns = match value_to_uuid(ns_v) {
                 Some(u) => u,
                 None => {
-                    crate::websocket::set_native_error(
+                    crate::infra::runtime_state::set_native_error(
                         "uuid.v3: first argument must be a UUID (namespace)".to_string(),
                     );
                     return Value::Null;
@@ -194,7 +202,7 @@ pub fn native_uuid_v3(args: &[Value]) -> Value {
             (ns, name.as_bytes())
         }
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "uuid.v3 requires (namespace: UUID, name: string)".to_string(),
             );
             return Value::Null;
@@ -210,7 +218,7 @@ pub fn native_uuid_v5(args: &[Value]) -> Value {
             let ns = match value_to_uuid(ns_v) {
                 Some(u) => u,
                 None => {
-                    crate::websocket::set_native_error(
+                    crate::infra::runtime_state::set_native_error(
                         "uuid.v5: first argument must be a UUID (namespace)".to_string(),
                     );
                     return Value::Null;
@@ -219,7 +227,7 @@ pub fn native_uuid_v5(args: &[Value]) -> Value {
             (ns, name.as_bytes())
         }
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "uuid.v5 requires (namespace: UUID, name: string)".to_string(),
             );
             return Value::Null;

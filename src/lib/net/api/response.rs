@@ -29,7 +29,10 @@ pub fn native_api_html_response(args: &[Value]) -> Value {
 
 fn build_response(args: &[Value], tag: &str, media_type: Option<&str>) -> Value {
     let mut map = std::collections::HashMap::new();
-    map.insert(web_host::HOST_MARKER.to_string(), Value::String(tag.to_string()));
+    map.insert(
+        web_host::HOST_MARKER.to_string(),
+        Value::String(tag.to_string()),
+    );
     if let Some(content) = args.first() {
         if !matches!(content, Value::Null) {
             map.insert("content".to_string(), content.clone());

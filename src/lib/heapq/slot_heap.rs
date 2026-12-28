@@ -56,7 +56,11 @@ where
 }
 
 /// Push `item` onto the heap (sift-up). Returns error message on incomparable elements.
-pub fn heappush<F>(heap: &mut Vec<TaggedValue>, item: TaggedValue, cmp: &mut F) -> Result<(), String>
+pub fn heappush<F>(
+    heap: &mut Vec<TaggedValue>,
+    item: TaggedValue,
+    cmp: &mut F,
+) -> Result<(), String>
 where
     F: FnMut(TaggedValue, TaggedValue) -> Result<Ordering, String>,
 {

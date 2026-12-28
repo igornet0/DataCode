@@ -156,14 +156,7 @@ pub fn with_astar_buffers_and_heap<R>(
     parent_id: ValueId,
     closed_id: ValueId,
     heap_id: ValueId,
-    run: impl FnOnce(
-        &[u8],
-        &mut [i32],
-        &mut [i32],
-        &mut [i32],
-        &mut [u8],
-        &mut Vec<(i32, u32)>,
-    ) -> R,
+    run: impl FnOnce(&[u8], &mut [i32], &mut [i32], &mut [i32], &mut [u8], &mut Vec<(i32, u32)>) -> R,
 ) -> Option<R> {
     let blocked = u8_slice(store, blocked_id)?.to_vec();
     let (g_ptr, g_len) = i32_raw(store, g_id)?;

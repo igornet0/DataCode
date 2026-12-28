@@ -7,11 +7,11 @@ use std::collections::HashMap;
 /// Build a host object with the given type tag, id, and extra fields.
 pub(crate) fn host_object(tag: &str, id: usize, extra: Vec<(String, Value)>) -> Value {
     let mut map = HashMap::new();
-    map.insert(web_host::HOST_MARKER.to_string(), Value::String(tag.to_string()));
     map.insert(
-        web_host::HOST_ID.to_string(),
-        Value::Number(id as f64),
+        web_host::HOST_MARKER.to_string(),
+        Value::String(tag.to_string()),
     );
+    map.insert(web_host::HOST_ID.to_string(), Value::Number(id as f64));
     for (k, v) in extra {
         map.insert(k, v);
     }
@@ -27,8 +27,7 @@ pub(crate) fn host_id(v: &Value) -> Option<usize> {
     if !obj.str_key_contains(web_host::HOST_MARKER) {
         return None;
     }
-    obj.str_key_get(web_host::HOST_ID)
-        .and_then(value_as_usize)
+    obj.str_key_get(web_host::HOST_ID).and_then(value_as_usize)
 }
 
 /// Convert a `Value` to `f64` (number, finite int, or finite float).
@@ -92,30 +91,24 @@ pub(crate) fn strip_namespace_receiver(args: &[Value]) -> &[Value] {
     if args.is_empty() {
         return args;
     }
-    match &args[0] {
-        Value::Object(rc) => {
-            let obj = rc.borrow();
-            // Callables (native functions, `__call__` host constructors, class objects) are
-            // never namespace receivers: an argument list may legitimately start with one.
-            if is_callable_value(&args[0]) {
-                return args;
-            }
-            // Namespace objects (`net`, `net.http`, `net.api`, `net.schema`, `net.error`):
-            // plain host objects always carry `__dc_host__` and are never namespace receivers.
-            if obj.str_key_contains(web_host::HOST_MARKER) {
-                return args;
-            }
-            let is_ns = obj
-                .str_key_pairs()
-                .iter()
-                .any(|(k, _)| {
-                    k == "http" || k == "data" || k == "api" || k == "schema" || k == "error"
-                });
-            if is_ns {
-                return &args[1..];
-            }
+    if let Value::Object(rc) = &args[0] {
+        let obj = rc.borrow();
+        // Callables (native functions, `__call__` host constructors, class objects) are
+        // never namespace receivers: an argument list may legitimately start with one.
+        if is_callable_value(&args[0]) {
+            return args;
         }
-        _ => {}
+        // Namespace objects (`net`, `net.http`, `net.api`, `net.schema`, `net.error`):
+        // plain host objects always carry `__dc_host__` and are never namespace receivers.
+        if obj.str_key_contains(web_host::HOST_MARKER) {
+            return args;
+        }
+        let is_ns = obj.str_key_pairs().iter().any(|(k, _)| {
+            k == "http" || k == "data" || k == "api" || k == "schema" || k == "error"
+        });
+        if is_ns {
+            return &args[1..];
+        }
     }
     args
 }

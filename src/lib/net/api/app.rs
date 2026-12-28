@@ -2,7 +2,7 @@
 
 use crate::common::value::Value;
 use crate::common::web_host;
-use crate::net::api::host::{callable_host_object, host_id, strip_namespace_receiver};
+use crate::net::api::host::{callable_host_object, host_id, host_tag, strip_namespace_receiver};
 use crate::net::with_vm_mut;
 use crate::vm::web_registry::{AppConfig, PendingDecorator, RouterConfig};
 use std::collections::HashMap;
@@ -40,7 +40,8 @@ fn opt_string(opts: &HashMap<String, Value>, key: &str) -> Option<String> {
 }
 
 fn opt_usize(opts: &HashMap<String, Value>, key: &str) -> Option<usize> {
-    opts.get(key).and_then(crate::net::api::host::value_as_usize)
+    opts.get(key)
+        .and_then(crate::net::api::host::value_as_usize)
 }
 
 /// Declared parameter names for `net.api.App(...)` (must match `get_method_param_names`).
@@ -126,6 +127,8 @@ pub fn native_api_router(args: &[Value]) -> Value {
                     .map(|t| t.split(',').map(|s| s.trim().to_string()).collect())
                     .unwrap_or_default(),
                 dependencies: Vec::new(),
+                mounted: false,
+                mount_prefix: None,
             };
             reg.routers.push(router);
             id
@@ -158,22 +161,49 @@ pub fn native_api_router(args: &[Value]) -> Value {
     .unwrap_or(Value::Null)
 }
 
+/// Join a URL prefix and a route path, normalizing separators.
+pub(crate) fn join_route_path(prefix: &str, path: &str) -> String {
+    let prefix = prefix.trim().trim_end_matches('/');
+    let path = path.trim();
+    if prefix.is_empty() {
+        if path.is_empty() {
+            return "/".to_string();
+        }
+        return if path.starts_with('/') {
+            path.to_string()
+        } else {
+            format!("/{path}")
+        };
+    }
+    let prefix = if prefix.starts_with('/') {
+        prefix.to_string()
+    } else {
+        format!("/{prefix}")
+    };
+    if path.is_empty() || path == "/" {
+        return prefix;
+    }
+    let path = path.trim_start_matches('/');
+    format!("{prefix}/{path}")
+}
+
 /// Register a route via a pending decorator (used by `app.get(...)`, `router.post(...)`, etc.).
 fn register_route_pending(
     receiver: &Value,
     method: &str,
     template: &str,
     opts: &HashMap<String, Value>,
-    is_router: bool,
 ) -> Value {
     let Some(id) = host_id(receiver) else {
         return Value::Null;
     };
+    let is_router = host_tag(receiver).as_deref() == Some(web_host::ROUTER_HOST);
     let pending = with_vm_mut(|vm| {
         let mut reg = vm.web_registry_mut();
         let dec_id = reg.alloc_id();
         let (app_id, router_id) = if is_router {
-            (0, Some(id))
+            let app_id = reg.router(id).map(|r| r.app_id).unwrap_or(0);
+            (app_id, Some(id))
         } else {
             (id, None)
         };
@@ -207,7 +237,7 @@ pub fn native_app_get(args: &[Value]) -> Value {
         other => other.to_string(),
     };
     let opts = options_as_map(&[], &args[2..]);
-    register_route_pending(receiver, "GET", &path, &opts, false)
+    register_route_pending(receiver, "GET", &path, &opts)
 }
 
 /// Shared implementation for `post`/`put`/`patch`/`delete`/`head`/`options` methods.
@@ -222,7 +252,7 @@ fn native_app_verb(method: &str, args: &[Value]) -> Value {
         other => other.to_string(),
     };
     let opts = options_as_map(&[], &args[2..]);
-    register_route_pending(receiver, method, &path, &opts, false)
+    register_route_pending(receiver, method, &path, &opts)
 }
 
 pub fn native_app_post(args: &[Value]) -> Value {
@@ -260,7 +290,7 @@ pub fn native_app_route(args: &[Value]) -> Value {
         other => other.to_string(),
     };
     let opts = options_as_map(&[], &args[3..]);
-    register_route_pending(receiver, &method, &path, &opts, false)
+    register_route_pending(receiver, &method, &path, &opts)
 }
 
 /// `app.middleware("http")` → pending middleware decorator. args = [app, kind].
@@ -314,7 +344,11 @@ pub fn native_app_exception_handler(args: &[Value]) -> Value {
         let mut reg = vm.web_registry_mut();
         let dec_id = reg.alloc_id();
         reg.pending_decorators
-            .push(PendingDecorator::ExceptionHandler { id: dec_id, app_id: id, exc_type });
+            .push(PendingDecorator::ExceptionHandler {
+                id: dec_id,
+                app_id: id,
+                exc_type,
+            });
         dec_id
     })
     .unwrap_or(usize::MAX);
@@ -344,10 +378,54 @@ pub fn native_app_run(args: &[Value]) -> Value {
 }
 
 /// `app.include_router(router, prefix=..., tags=...)` — attach a router to an app.
+///
+/// Routes already registered on the router get the include prefix prepended (after the
+/// router's own prefix) and the include tags appended; routes registered later pick up the
+/// mounted prefix/tags directly in `native_api_apply_decorator`.
 pub fn native_app_include_router(args: &[Value]) -> Value {
     let args = strip_namespace_receiver(args);
-    // No-op for Stage 0/1 scaffolding; nested routers are materialized at blueprint build time.
-    let _ = args;
+    let Some(app_id) = args.first().and_then(host_id) else {
+        return Value::Null;
+    };
+    let Some(router_id) = args.get(1).and_then(host_id) else {
+        return Value::Null;
+    };
+    let opts = options_as_map(&["prefix", "tags"], args.get(2..).unwrap_or(&[]));
+    let include_prefix = opt_string(&opts, "prefix").unwrap_or_default();
+    let include_tags: Vec<String> = opt_string(&opts, "tags")
+        .map(|t| t.split(',').map(|s| s.trim().to_string()).collect())
+        .unwrap_or_default();
+
+    with_vm_mut(|vm| {
+        let mut reg = vm.web_registry_mut();
+        for route in reg
+            .routes
+            .iter_mut()
+            .filter(|r| r.router_id == Some(router_id))
+        {
+            route.app_id = app_id;
+            if !include_prefix.is_empty() {
+                route.template = join_route_path(&include_prefix, &route.template);
+            }
+            for tag in &include_tags {
+                if !route.tags.contains(tag) {
+                    route.tags.push(tag.clone());
+                }
+            }
+        }
+        if let Some(router) = reg.routers.iter_mut().find(|r| r.id == router_id) {
+            router.app_id = app_id;
+            router.mounted = true;
+            if !include_prefix.is_empty() {
+                router.mount_prefix = Some(include_prefix);
+            }
+            for tag in include_tags {
+                if !router.tags.contains(&tag) {
+                    router.tags.push(tag);
+                }
+            }
+        }
+    });
     Value::Null
 }
 

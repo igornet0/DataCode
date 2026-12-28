@@ -39,7 +39,10 @@ pub fn table_object(info: TableInfo) -> Value {
     map.insert(KEY_TABLE.to_string(), Value::Bool(true));
     map.insert("name".to_string(), Value::String(info.name));
     map.insert("schema".to_string(), Value::String(info.schema));
-    map.insert("type".to_string(), Value::String(info.kind.as_str().to_string()));
+    map.insert(
+        "type".to_string(),
+        Value::String(info.kind.as_str().to_string()),
+    );
     Value::legacy_object(map)
 }
 

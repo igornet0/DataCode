@@ -40,7 +40,7 @@ cd DataCode
 # Установите глобально
 make install
 # или
-./install.sh
+./scripts/install.sh
 
 # Теперь вы можете использовать datacode откуда угодно!
 datacode --help

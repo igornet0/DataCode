@@ -1045,7 +1045,7 @@ include = [
     "examples/ru/18-debug/01-operators.dc",
     "examples/ru/README.md",
     "examples/ru/run_all.sh",
-    "install.sh",
+    "scripts/install.sh",
     "packaging/**",
     "schemas/**",
     "scripts/bench_astar_parallel.sh",
@@ -1791,7 +1791,7 @@ include = [
     "tests/websocket_app_tests.rs",
     "tests/websocket_session_ve_tests.rs",
     "tests/ws_source_table_tests.rs",
-    "uninstall.sh",
+    "scripts/uninstall.sh",
     "web_helper/**",
 ]
 exclude = []
@@ -2856,7 +2856,7 @@ include = [
     "examples/ru/20-практические_проекты/калькулятор.dc",
     "examples/ru/README.md",
     "examples/ru/run_all.sh",
-    "install.sh",
+    "scripts/install.sh",
     "packaging/**",
     "profile.json.gz",
     "sandbox/**",
@@ -3640,7 +3640,7 @@ include = [
     "tests/websocket_session_ve_tests.rs",
     "tests/zz_probe_tmp.rs",
     "tmp-dc/**",
-    "uninstall.sh",
+    "scripts/uninstall.sh",
     "web_helper/**",
 ]
 exclude = []
@@ -4677,7 +4677,7 @@ include = [
     "examples/ru/18-debug/01-operators.dc",
     "examples/ru/README.md",
     "examples/ru/run_all.sh",
-    "install.sh",
+    "scripts/install.sh",
     "scripts/fix-datacode-abi-submodule.sh",
     "scripts/init-submodules.sh",
     "src/abi/mod.rs",
@@ -5369,6 +5369,6 @@ include = [
     "tests/web_module_tests.rs",
     "tests/websocket_app_tests.rs",
     "tests/ws_source_table_tests.rs",
-    "uninstall.sh",
+    "scripts/uninstall.sh",
 ]
 exclude = []

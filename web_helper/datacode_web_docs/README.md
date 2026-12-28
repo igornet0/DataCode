@@ -28,7 +28,7 @@ web_helper/
 ## Разделы
 
 1. Обзор — типы, 117 функций, модули
-2. Установка — `./install.sh` / `make install`
+2. Установка — `./scripts/install.sh` / `make install`
 3. Быстрый старт
 4. Синтаксис — уроки 01–12
 5. Типы данных — методы `s.upper()`, `t.select()`, date, set, datasource

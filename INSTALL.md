@@ -14,7 +14,7 @@
 
 2. **Запустите скрипт установки:**
    ```bash
-   ./install.sh
+   ./scripts/install.sh
    ```
    
    Или используя Make:
@@ -104,7 +104,7 @@ make examples
 
 ### Используя скрипт удаления:
 ```bash
-./uninstall.sh
+./scripts/uninstall.sh
 ```
 
 ### Или используя Make:
@@ -139,8 +139,8 @@ source ~/.bashrc  # или ~/.zshrc
 
 **Решение:** Сделайте скрипт исполняемым:
 ```bash
-chmod +x install.sh
-./install.sh
+chmod +x scripts/install.sh
+./scripts/install.sh
 ```
 
 ### Ошибка сборки

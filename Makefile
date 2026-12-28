@@ -265,12 +265,12 @@ dev: build run
 # Установка как глобальная команда
 install:
 	@echo "📦 Глобальная установка DataCode..."
-	@chmod +x install.sh
+	@chmod +x scripts/install.sh
 	@if [ "$$(uname)" = "Darwin" ]; then \
 		echo "🍎 macOS detected - will create app bundle after installation"; \
-		CREATE_APP_BUNDLE=1 ./install.sh; \
+		CREATE_APP_BUNDLE=1 ./scripts/install.sh; \
 	else \
-		./install.sh; \
+		./scripts/install.sh; \
 	fi
 
 # Обновление проекта без полной установки
@@ -295,8 +295,8 @@ update:
 # Удаление глобальной команды
 uninstall:
 	@echo "🗑️  Удаление DataCode..."
-	@chmod +x uninstall.sh
-	@./uninstall.sh
+	@chmod +x scripts/uninstall.sh
+	@./scripts/uninstall.sh
 
 # Запуск файлов примеров
 examples:

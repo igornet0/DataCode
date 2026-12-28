@@ -23,7 +23,7 @@ pub struct WebSocketConfig {
 pub struct HttpServerConfig {
     pub host: String,
     pub port: u16,
-    /// Optional app entry file (e.g. app.dc) with `@route` handlers (from `datacode_server import route`); if None, GET / returns fixed string.
+    /// Optional app entry file (e.g. app.dc) with `net.api` App/Router handlers; if None, GET / returns fixed string.
     pub app_file: Option<String>,
     /// Maximum request body size in bytes (default 1 MiB). Larger bodies → 413.
     pub body_limit: usize,
@@ -67,6 +67,31 @@ pub struct FileExecutionConfig {
     pub raw_args: Vec<String>,
 }
 
+/// Configuration for runtime introspection commands (`--info`, `--list-modules`,
+/// `--module-info`). These flags inspect the modules actually registered in a
+/// fresh runtime and never execute a script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntrospectionConfig {
+    pub command: IntrospectionCommand,
+    /// Emit machine-readable JSON (`--json`).
+    pub json: bool,
+    /// Optional native library override (`--lib path/to/lib<name>.dylib`).
+    pub native_lib: Option<String>,
+    /// Optional directory used to resolve native modules / packages (`--base-dir`).
+    pub base_dir: Option<String>,
+}
+
+/// Which introspection query to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IntrospectionCommand {
+    /// `--info`: runtime name, version, ABI version and registered modules.
+    Info,
+    /// `--list-modules`: list of registered modules.
+    ListModules,
+    /// `--module-info <name>`: metadata of one registered module.
+    ModuleInfo(String),
+}
+
 /// Parsed CLI arguments
 #[derive(Debug)]
 pub enum CliArgs {
@@ -78,6 +103,8 @@ pub enum CliArgs {
     FileExecution(FileExecutionConfig),
     /// Interactive REPL; `Option<bool>` overrides headless detection (see [`resolve_headless`]).
     Repl(Option<bool>),
+    /// Runtime introspection (`--info`, `--list-modules`, `--module-info`, `--json`).
+    Introspection(IntrospectionConfig),
 }
 
 /// Print help message
@@ -96,6 +123,13 @@ pub fn print_help() {
     println!("  datacode --headless             # Start REPL without a GUI event loop");
     println!("  datacode --base-dir <dir> main.dc  # Resolve script and .env paths from <dir> (see Path resolution below)");
     println!("  datacode script.dc --lib path/to/libml.dylib  # Load native module from this dylib (testing; overrides DPM search)");
+    println!(
+        "  datacode --info            # Show runtime info and registered modules (--json for JSON)"
+    );
+    println!(
+        "  datacode --list-modules    # List modules registered in the runtime (--json for JSON)"
+    );
+    println!("  datacode --module-info <name>  # Show metadata of one registered module (--json for JSON)");
     println!("  datacode --websocket       # Start WebSocket server for remote code execution");
     println!("  datacode --http            # Start HTTP server (or use datacode-server binary)");
     println!("  datacode --help            # Show this help");
@@ -128,6 +162,19 @@ pub fn print_help() {
     println!("  • Custom output: --build_model output.db");
     println!("  • Environment variable: DATACODE_SQLITE_OUTPUT=path.db");
     println!();
+    println!("Runtime Introspection:");
+    println!("  • datacode --info [--json]                  # runtime name/version/ABI + registered modules");
+    println!("  • datacode --list-modules [--json]          # modules actually registered in the runtime");
+    println!("  • datacode --module-info <name> [--json]    # metadata of one registered module");
+    println!("  • Modules come from the runtime registry: built-ins, enabled build features, and");
+    println!(
+        "    native/extension libraries loaded by the ABI loader (e.g. with --lib). Libraries"
+    );
+    println!("    that are only present in source but not registered are not listed.");
+    println!(
+        "  • Unknown module: datacode --module-info <name> prints an error and exits with code 1."
+    );
+    println!();
     println!("WebSocket Server:");
     println!("  • Start server: datacode --websocket");
     println!("  • With app script: datacode ws_app.dc --websocket --host 0.0.0.0 --port 8899");
@@ -135,7 +182,9 @@ pub fn print_help() {
     println!("  • Default address: ws://127.0.0.1:8080");
     println!("  • Custom host/port: datacode --websocket --host 0.0.0.0 --port 8899");
     println!("  • Or use env var: DATACODE_WS_ADDRESS=0.0.0.0:3000 datacode --websocket");
-    println!("  • --use-ve: kept for CLI compatibility (in-memory DCP VFS is always used on WebSocket)");
+    println!(
+        "  • --use-ve: kept for CLI compatibility (in-memory DCP VFS is always used on WebSocket)"
+    );
     println!("  • App script (ws_app.dc): @ws_route(\"type\") handlers (from websocket import ws_route), websocket.configure()");
     println!("    - DCP assets are read from in-memory VFS (no temp_sessions folder)");
     println!("    - getcwd() returns empty string");
@@ -143,9 +192,7 @@ pub fn print_help() {
     println!("    - execute_policy is \"restricted\" by default; opt in with configure({{\"execute_policy\": \"allow_all\"}})");
     println!("    - Host details (home, temp, user, host, env, IP) are hidden from client code");
     println!("  • Send binary WebSocket frame with raw .dcp package bytes (magic DCPK)");
-    println!(
-        "  • Receive JSON: {{\"success\": true, \"output\": \"...\", \"error\": null}}"
-    );
+    println!("  • Receive JSON: {{\"success\": true, \"output\": \"...\", \"error\": null}}");
     println!("  • SMB control still uses JSON text: smb_connect, smb_list_files, smb_read_file");
     println!();
     println!("HTTP Server (datacode-server):");
@@ -479,7 +526,7 @@ fn parse_websocket_args(args: &[String]) -> Result<WebSocketConfig, String> {
                     i += 2;
                 } else {
                     return Err(
-                        "Ошибка: --base-dir требует значение (путь к директории)".to_string(),
+                        "Ошибка: --base-dir требует значение (путь к директории)".to_string()
                     );
                 }
             }
@@ -519,12 +566,138 @@ fn parse_websocket_args(args: &[String]) -> Result<WebSocketConfig, String> {
     })
 }
 
+/// True for flags that belong exclusively to runtime introspection
+/// (`--info`, `--list-modules`, `--module-info`, `--json`).
+fn is_introspection_flag(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--info"
+            | "--list-modules"
+            | "--list_modules"
+            | "--module-info"
+            | "--module_info"
+            | "--json"
+    )
+}
+
+/// Parse introspection command flags from `args[1..]` (the argv slice after the
+/// program name). Returns:
+/// - `Ok(Some(config))` when an introspection command (`--info`,
+///   `--list-modules`, `--module-info <name>`) is present (optionally with
+///   `--json`, `--base-dir <dir>`, `--lib <path>`);
+/// - `Ok(None)` when no introspection command flag appears in argv, or only
+///   `--json` appears (left to the normal parser so `--json` still works as a
+///   script / `__main__` parameter);
+/// - `Err(message)` for malformed introspection invocations (missing
+///   `--module-info` value, unexpected extra arguments).
+fn parse_introspection_args(args: &[String]) -> Result<Option<IntrospectionConfig>, String> {
+    let mut cmd: Option<IntrospectionCommand> = None;
+    let mut json = false;
+    let mut native_lib: Option<String> = None;
+    let mut base_dir: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--info" => {
+                if cmd.is_some() {
+                    return Err("Ошибка: можно указать только одну команду: --info, --list-modules или --module-info".to_string());
+                }
+                cmd = Some(IntrospectionCommand::Info);
+                i += 1;
+            }
+            "--list-modules" | "--list_modules" => {
+                if cmd.is_some() {
+                    return Err("Ошибка: можно указать только одну команду: --info, --list-modules или --module-info".to_string());
+                }
+                cmd = Some(IntrospectionCommand::ListModules);
+                i += 1;
+            }
+            "--module-info" | "--module_info" => {
+                if cmd.is_some() {
+                    return Err("Ошибка: можно указать только одну команду: --info, --list-modules или --module-info".to_string());
+                }
+                if i + 1 >= args.len() || args[i + 1].starts_with('-') {
+                    return Err("Ошибка: --module-info требует имя модуля".to_string());
+                }
+                cmd = Some(IntrospectionCommand::ModuleInfo(args[i + 1].clone()));
+                i += 2;
+            }
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            "--lib" => {
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    native_lib = Some(args[i + 1].clone());
+                    i += 2;
+                } else {
+                    return Err(
+                        "Ошибка: --lib требует путь к нативной библиотеке (например libml.dylib)"
+                            .to_string(),
+                    );
+                }
+            }
+            "--base-dir" | "--base_dir" => {
+                if i + 1 < args.len() {
+                    base_dir = Some(args[i + 1].clone());
+                    i += 2;
+                } else {
+                    return Err(
+                        "Ошибка: --base-dir требует значение (путь к директории)".to_string()
+                    );
+                }
+            }
+            other => {
+                return Err(format!(
+                    "Ошибка: неизвестный аргумент для команды интроспекции: {}",
+                    other
+                ));
+            }
+        }
+    }
+    Ok(cmd.map(|command| IntrospectionConfig {
+        command,
+        json,
+        native_lib,
+        base_dir,
+    }))
+}
+
 /// Parse CLI arguments
 pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
     if args.len() > 1 {
         // WebSocket mode: --websocket may appear anywhere in argv
         if args.iter().skip(1).any(|a| a == "--websocket") {
             return Ok(CliArgs::WebSocket(parse_websocket_args(&args)?));
+        }
+
+        // Introspection commands may appear anywhere in argv, but only when no
+        // script file is being executed (a `.dc` path in argv takes priority so
+        // `--json` / `--info` keep working as `__main__` parameters when a
+        // script is run).
+        // When a script is present, introspection flags in *command position*
+        // (before the script path) still mean a user error; `--json` / `--info`
+        // after the script path keep flowing to the script as `__main__` args.
+        let has_script = args[1..].iter().any(|a| a.ends_with(".dc"));
+        // `--help` / `--version` keep their historical behavior regardless of
+        // other flags: only dispatch the introspection parser when an
+        // introspection flag is actually present.
+        let has_introspection_flag = args[1..].iter().any(|a| is_introspection_flag(a));
+        if !has_script && has_introspection_flag {
+            match parse_introspection_args(&args[1..]) {
+                Ok(Some(config)) => return Ok(CliArgs::Introspection(config)),
+                Ok(None) => {}
+                Err(e) => return Err(e),
+            }
+        } else if has_script
+            && args[1..]
+                .iter()
+                .take_while(|a| !a.ends_with(".dc"))
+                .any(|a| is_introspection_flag(a))
+        {
+            return Err(
+                "Ошибка: команды --info, --list-modules, --module-info и --json нельзя использовать вместе с файлом .dc".to_string(),
+            );
         }
 
         let arg = &args[1];
@@ -538,9 +711,7 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
             }
             "--update-version" | "--update_version" => {
                 if args.len() > 2 {
-                    return Err(
-                        "Опция --update-version не принимает аргументы".to_string()
-                    );
+                    return Err("Опция --update-version не принимает аргументы".to_string());
                 }
                 return Ok(CliArgs::UpdateVersion);
             }
@@ -606,6 +777,22 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                     let dc_idx = dc_idx.map(|i| i + 1);
                     if let Some(idx) = dc_idx {
                         let filename = args[idx].clone();
+                        let flag_slice: Vec<String> = args[1..]
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(pos, a)| {
+                                let is_script = pos == idx - 1;
+                                if is_script || !is_introspection_flag(a) {
+                                    Some(a.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        let script_flag_index = flag_slice
+                            .iter()
+                            .position(|a| a == &filename)
+                            .unwrap_or(idx - 1);
                         let (
                             build_model,
                             output_db,
@@ -615,7 +802,7 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                             base_dir,
                             native_lib,
                             script_args,
-                        ) = parse_file_execution_flags(&args[1..], Some(idx - 1))?;
+                        ) = parse_file_execution_flags(&flag_slice, Some(script_flag_index))?;
                         let script_path_for_check: std::path::PathBuf =
                             if let Some(ref b) = base_dir {
                                 Path::new(b).join(&filename)
@@ -666,8 +853,16 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
 
         // File execution: first arg is the .dc filename
         let filename = arg.clone();
+        // Strip dedicated introspection flags from script positional args
+        // (`__main__(json, ...)` still receives them via raw_args; they just
+        // never become positional argv entries).
+        let cleaned_script_args: Vec<String> = args[2..]
+            .iter()
+            .filter(|a| !is_introspection_flag(a))
+            .cloned()
+            .collect();
         let (build_model, output_db, debug, no_gui, headless, base_dir, native_lib, script_args) =
-            parse_file_execution_flags(&args[2..], None)?;
+            parse_file_execution_flags(&cleaned_script_args, None)?;
 
         // Check file existence: if base_dir set and path relative, resolve relative to base_dir
         let script_path_for_check: std::path::PathBuf = if let Some(ref b) = base_dir {

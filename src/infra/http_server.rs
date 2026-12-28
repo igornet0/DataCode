@@ -1,5 +1,5 @@
 // HTTP server (datacode-server)
-// Stage 1: GET / returns fixed string. Stage 2: load app.dc with @route handlers, dispatch to VM.
+// Stage 1: GET / returns fixed string. Stage 2: load app.dc with net.api handlers, dispatch to VM.
 // VM is not Send, so we run the server on the current thread and store VM in thread-local.
 
 use crate::common::value::Value;
@@ -93,7 +93,10 @@ fn match_route(table: &[RouteEntry], method: &str, path: &str) -> RouteMatch {
             None
         }
     }) {
-        return RouteMatch::Hit { handler_idx, params };
+        return RouteMatch::Hit {
+            handler_idx,
+            params,
+        };
     }
     // 3. Path matches some template under a different method → 405 with Allow.
     let mut allowed: Vec<String> = Vec::new();
@@ -126,20 +129,52 @@ fn build_request_value(
         .iter()
         .map(|(k, v)| (k.clone(), Value::String(v.clone())))
         .collect();
-    req.insert(
-        "headers".to_string(),
-        Value::legacy_object(headers_map),
-    );
+    req.insert("headers".to_string(), Value::legacy_object(headers_map));
     req.insert("body".to_string(), Value::String(body_str));
     let params_map: HashMap<String, Value> = params
         .iter()
         .map(|(k, v)| (k.clone(), Value::String(v.clone())))
         .collect();
-    req.insert(
-        "params".to_string(),
-        Value::legacy_object(params_map),
-    );
+    req.insert("params".to_string(), Value::legacy_object(params_map));
     Value::legacy_object(req)
+}
+
+/// Build the argument list for a route handler.
+///
+/// For each declared parameter, in order:
+/// - a parameter named after a `{param}` path segment receives that path value
+///   (`fn get_user(id)`);
+/// - a parameter with a default value receives its default (so `fn hello(name = "мир")`
+///   works over HTTP without being handed the request object as `name`);
+/// - any other parameter (`fn handler(req)`) receives the request object.
+///
+/// Zero-argument handlers receive no args.
+fn build_handler_args(
+    vm: &crate::vm::Vm,
+    handler_idx: usize,
+    request_value: &Value,
+    params: &HashMap<String, String>,
+) -> Vec<Value> {
+    let Some(function) = vm.get_functions().get(handler_idx) else {
+        return vec![request_value.clone()];
+    };
+    let param_names = &function.param_names;
+    if param_names.is_empty() {
+        return Vec::new();
+    }
+    param_names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            if let Some(value) = params.get(name) {
+                return Value::String(value.clone());
+            }
+            if let Some(default) = function.default_values.get(index).and_then(|v| v.as_ref()) {
+                return default.clone();
+            }
+            request_value.clone()
+        })
+        .collect()
 }
 
 /// Convert handler return Value to HTTP (status, headers, body).
@@ -169,30 +204,38 @@ fn value_to_http_response(v: Value) -> ResponsePayload {
             let headers: Vec<(String, String)> = map
                 .str_key_get("headers")
                 .and_then(|h| match h {
-                    Value::Object(hrc) => Some(hrc.borrow().str_key_pairs()
-                        .into_iter()
-                        .filter_map(|(k, v)| match v {
-                            Value::String(s) => Some((k.clone(), s.clone())),
-                            Value::Number(n) => Some((k.clone(), format!("{}", n))),
-                            Value::Bool(b) => Some((k.clone(), b.to_string())),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()),
+                    Value::Object(hrc) => Some(
+                        hrc.borrow()
+                            .str_key_pairs()
+                            .into_iter()
+                            .filter_map(|(k, v)| match v {
+                                Value::String(s) => Some((k.clone(), s.clone())),
+                                Value::Number(n) => Some((k.clone(), format!("{}", n))),
+                                Value::Bool(b) => Some((k.clone(), b.to_string())),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
                     _ => None,
                 })
                 .unwrap_or_default();
-            let media_type = map
-                .str_key_get("media_type")
-                .and_then(|m| match m {
-                    Value::String(s) => Some(s.clone()),
-                    _ => None,
-                });
+            let media_type = map.str_key_get("media_type").and_then(|m| match m {
+                Value::String(s) => Some(s.clone()),
+                _ => None,
+            });
             let mut headers = headers;
             let content = map.str_key_get("content").cloned().unwrap_or(Value::Null);
             // `RedirectResponse(url, status_code)`: emit `Location` when not explicitly set.
-            if map.str_key_get("redirect").map(|b| b.is_truthy()).unwrap_or(false) {
+            if map
+                .str_key_get("redirect")
+                .map(|b| b.is_truthy())
+                .unwrap_or(false)
+            {
                 if let Some(Value::String(url)) = map.str_key_get("url") {
-                    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("location")) {
+                    if !headers
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("location"))
+                    {
                         headers.push(("location".to_string(), url.clone()));
                     }
                 }
@@ -201,12 +244,18 @@ fn value_to_http_response(v: Value) -> ResponsePayload {
             if matches!(content, Value::Null) {
                 if let Some(Value::String(path)) = map.str_key_get("path") {
                     if let Some(mt) = &media_type {
-                        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+                        if !headers
+                            .iter()
+                            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                        {
                             headers.push(("content-type".to_string(), mt.clone()));
                         }
                     }
                     if let Some(Value::String(filename)) = map.str_key_get("filename") {
-                        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-disposition")) {
+                        if !headers
+                            .iter()
+                            .any(|(k, _)| k.eq_ignore_ascii_case("content-disposition"))
+                        {
                             headers.push((
                                 "content-disposition".to_string(),
                                 format!("attachment; filename=\"{}\"", filename),
@@ -220,7 +269,10 @@ fn value_to_http_response(v: Value) -> ResponsePayload {
             let body: Vec<u8> = match &content {
                 Value::String(s) => {
                     if let Some(mt) = &media_type {
-                        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+                        if !headers
+                            .iter()
+                            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                        {
                             headers.push(("content-type".to_string(), mt.clone()));
                         }
                     }
@@ -228,10 +280,15 @@ fn value_to_http_response(v: Value) -> ResponsePayload {
                 }
                 Value::Null => Vec::new(),
                 other => {
-                    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+                    if !headers
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                    {
                         headers.push((
                             "content-type".to_string(),
-                            media_type.clone().unwrap_or_else(|| "application/json".to_string()),
+                            media_type
+                                .clone()
+                                .unwrap_or_else(|| "application/json".to_string()),
                         ));
                     }
                     value_to_json_bytes(other).unwrap_or_default()
@@ -250,7 +307,8 @@ fn value_to_http_response(v: Value) -> ResponsePayload {
                     && matches!(map.str_key_get("body"), Some(Value::String(_)))
             };
             if !is_legacy_envelope {
-                let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+                let mut headers =
+                    vec![("content-type".to_string(), "application/json".to_string())];
                 // Keep an explicit `headers` map from a plain object when it is a real envelope
                 // (`status` + `headers`, no string `body`) so custom response headers still work.
                 let map = rc.borrow();
@@ -267,27 +325,23 @@ fn value_to_http_response(v: Value) -> ResponsePayload {
                     }
                 }
                 drop(map);
-                return (
-                    200,
-                    headers,
-                    value_to_json_bytes(&v).unwrap_or_default(),
-                );
+                return (200, headers, value_to_json_bytes(&v).unwrap_or_default());
             }
             let status = {
-                    let map = rc.borrow();
-                    map.str_key_get("status")
-                        .and_then(|n| {
-                            if let Value::Number(x) = n {
-                                Some(*x as u16)
-                            } else {
-                                None
-                            }
-                        })
-                        .unwrap_or(200)
-                };
-                let headers: Vec<(String, String)> = {
-                    let map = rc.borrow();
-                    map.str_key_get("headers")
+                let map = rc.borrow();
+                map.str_key_get("status")
+                    .and_then(|n| {
+                        if let Value::Number(x) = n {
+                            Some(*x as u16)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(200)
+            };
+            let headers: Vec<(String, String)> = {
+                let map = rc.borrow();
+                map.str_key_get("headers")
                     .and_then(|h| {
                         if let Value::Object(hrc) = h {
                             let hm = hrc.borrow();
@@ -619,7 +673,8 @@ async fn vm_handler(
                 } => {
                     let request_value =
                         build_request_value(&method, &path, &headers_vec, &query, &body, &params);
-                    match vm.call_function_by_index(handler_idx, &[request_value.clone()]) {
+                    let handler_args = build_handler_args(vm, handler_idx, &request_value, &params);
+                    match vm.call_function_by_index(handler_idx, &handler_args) {
                         Ok(v) => Ok(value_to_http_response(v)),
                         Err(e) => {
                             // `@app.exception_handler(...)`: give registered handlers a chance
@@ -677,7 +732,11 @@ async fn vm_handler(
 }
 
 /// Build an axum response from a status code, header pairs and raw body bytes.
-fn response_from_parts(status: u16, headers: &[(String, String)], body: Vec<u8>) -> axum::response::Response {
+fn response_from_parts(
+    status: u16,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+) -> axum::response::Response {
     let mut r = axum::response::Response::builder().status(status);
     for (k, v) in headers {
         if let (Ok(name), Ok(value)) = (
@@ -778,8 +837,12 @@ fn http_response_from_error_value(
                                 _ => None,
                             })
                             .unwrap_or_default();
-                        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
-                            headers.push(("content-type".to_string(), "application/json".to_string()));
+                        if !headers
+                            .iter()
+                            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                        {
+                            headers
+                                .push(("content-type".to_string(), "application/json".to_string()));
                         }
                         let detail = field("detail")
                             .or_else(|| field("details"))
@@ -792,8 +855,10 @@ fn http_response_from_error_value(
                             {
                                 m.insert(
                                     "error_type".to_string(),
-                                    serde_json::to_value(value_to_serde_json(&t).unwrap_or(serde_json::Value::Null))
-                                        .unwrap_or(serde_json::Value::Null),
+                                    serde_json::to_value(
+                                        value_to_serde_json(&t).unwrap_or(serde_json::Value::Null),
+                                    )
+                                    .unwrap_or(serde_json::Value::Null),
                                 );
                             }
                         }
@@ -834,7 +899,10 @@ fn http_response_from_error_value(
                         );
                     }
                     _ => {
-                        log_internal_error(&format!("{} handler {} {}", class, method, path), error);
+                        log_internal_error(
+                            &format!("{} handler {} {}", class, method, path),
+                            error,
+                        );
                         return generic(500, "Internal Server Error");
                     }
                 }
@@ -934,12 +1002,10 @@ fn dispatch_exception_handlers(
         .or_else(|| {
             error.error_value().and_then(|v| {
                 if let Value::Object(rc) = v {
-                    rc.borrow()
-                        .str_key_get("type")
-                        .and_then(|t| match t {
-                            Value::String(s) => Some(s.clone()),
-                            _ => None,
-                        })
+                    rc.borrow().str_key_get("type").and_then(|t| match t {
+                        Value::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
                 } else {
                     None
                 }
@@ -998,7 +1064,7 @@ fn print_local_network_hint(host: &str, port: u16) {
     }
 }
 
-/// Start HTTP server. If config.app_file is set, load app and dispatch to @route handlers.
+/// Start HTTP server. If config.app_file is set, load app and dispatch routes registered via `net.api`.
 pub fn start_http_server(config: HttpServerConfig) -> Result<(), String> {
     // SocketAddr::parse() accepts only "ip:port", not hostnames like "localhost"
     let bind_host = if config.host.eq_ignore_ascii_case("localhost") {
@@ -1034,22 +1100,14 @@ pub fn start_http_server(config: HttpServerConfig) -> Result<(), String> {
         )
         .map_err(|e| format!("Failed to run app: {}", e))?;
 
-        let mut route_table: Vec<RouteEntry> = Vec::new();
-        for (i, f) in vm.get_functions().iter().enumerate() {
-            if let (Some(ref m), Some(ref p)) = (&f.route_method, &f.route_path) {
-                route_table.push((m.clone(), p.clone(), i));
-            }
-        }
-        // Routes registered through `net.api` (`@app.get(...)`) live in the VM's WebRegistry.
+        // Routes registered through `net.api` (`App`/`Router` decorators) live in the VM's
+        // WebRegistry; it is the single source of HTTP route definitions.
         let reg = vm.web_registry();
-        for r in &reg.routes {
-            if !route_table
-                .iter()
-                .any(|(m, t, idx)| m == &r.method && t == &r.template && *idx == r.handler_fn_index)
-            {
-                route_table.push((r.method.clone(), r.template.clone(), r.handler_fn_index));
-            }
-        }
+        let route_table: Vec<RouteEntry> = reg
+            .routes
+            .iter()
+            .map(|r| (r.method.clone(), r.template.clone(), r.handler_fn_index))
+            .collect();
         let exc_handlers: Vec<ExceptionHandlerEntry> = reg
             .exception_handlers
             .iter()
@@ -1058,7 +1116,7 @@ pub fn start_http_server(config: HttpServerConfig) -> Result<(), String> {
         let debug_mode = reg.apps.iter().any(|a| a.debug);
         drop(reg);
         if route_table.is_empty() {
-            return Err("No @route handlers found in app".to_string());
+            return Err("No routes found in app".to_string());
         }
 
         HTTP_VM.with(|cell| *cell.borrow_mut() = Some(vm));
@@ -1074,11 +1132,9 @@ pub fn start_http_server(config: HttpServerConfig) -> Result<(), String> {
         }
         println!();
 
-        let router = Router::new()
-            .fallback(vm_handler)
-            .with_state(VmState {
-                body_limit: config.body_limit,
-            });
+        let router = Router::new().fallback(vm_handler).with_state(VmState {
+            body_limit: config.body_limit,
+        });
 
         // Single-threaded runtime so VM (not Send) stays on this thread
         let rt = Builder::new_current_thread()

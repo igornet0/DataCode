@@ -37,7 +37,8 @@ mod tests {
 
     #[test]
     fn diamond_import_other_order() {
-        let v = run("import shared\nshared.add(0)\nfrom left import left_add\nleft_add(1)").unwrap();
+        let v =
+            run("import shared\nshared.add(0)\nfrom left import left_add\nleft_add(1)").unwrap();
         assert_eq!(num(v), 2.0);
     }
 
@@ -92,7 +93,9 @@ mod tests {
             .iter()
             .position(|f| f.name == "add")
             .expect("add");
-        let v = vm.call_function_by_index(add, &[Value::Int(IntValue::Finite(3))]).unwrap();
+        let v = vm
+            .call_function_by_index(add, &[Value::Int(IntValue::Finite(3))])
+            .unwrap();
         assert_eq!(num(v), 3.0);
     }
 
@@ -100,7 +103,8 @@ mod tests {
 
     #[test]
     fn module_function_named_like_builtin_is_exported() {
-        let v = run("import nsattr\nfrom nsattr import count\nnsattr.count() * 10 + count()").unwrap();
+        let v =
+            run("import nsattr\nfrom nsattr import count\nnsattr.count() * 10 + count()").unwrap();
         assert_eq!(num(v), 0.0);
         let v = run("import nsattr\nnsattr.bump()\nnsattr.count()").unwrap();
         assert_eq!(num(v), 1.0);
@@ -114,7 +118,8 @@ mod tests {
         assert_eq!(num(v), 1103.0);
         let v = run("import nsattr\nlet B = nsattr.Box\nB(4).area()").unwrap();
         assert_eq!(num(v), 16.0);
-        let v = run("import nsattr\nfn make() {\n    return nsattr.Box(5)\n}\nmake().area()").unwrap();
+        let v =
+            run("import nsattr\nfn make() {\n    return nsattr.Box(5)\n}\nmake().area()").unwrap();
         assert_eq!(num(v), 25.0);
     }
 
@@ -163,9 +168,11 @@ mod tests {
     #[test]
     fn module_class_constructor_binds_named_arguments() {
         // Именованные аргументы конструктору класса из модуля связываются по имени (#20).
-        let v = run("import nsattr\nnsattr.Bag(1, 2, z = 3).n * 10 + nsattr.Bag(1, 2, z = 3).k").unwrap();
+        let v = run("import nsattr\nnsattr.Bag(1, 2, z = 3).n * 10 + nsattr.Bag(1, 2, z = 3).k")
+            .unwrap();
         assert_eq!(num(v), 21.0);
-        let v = run("from nsattr import Bag, Pt\nBag(z = 1, w = 2).k * 100 + Pt(y = 5, x = 2).s()").unwrap();
+        let v = run("from nsattr import Bag, Pt\nBag(z = 1, w = 2).k * 100 + Pt(y = 5, x = 2).s()")
+            .unwrap();
         assert_eq!(num(v), 207.0);
         let v = run("import nsattr\nnsattr.Pt(y = 1, x = 5).s()").unwrap();
         assert_eq!(num(v), 6.0);

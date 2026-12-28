@@ -876,4 +876,408 @@ mod tests {
             Err(_) => {}
         }
     }
+
+    // ========== Тесты для array mutators and counting ==========
+
+    fn assert_true(source: &str) {
+        match run(source) {
+            Ok(Value::Bool(true)) => {}
+            Ok(v) => panic!("Expected Bool(true), got {:?}\n{}", v, source),
+            Err(e) => panic!("Error: {:?}\n{}", e, source),
+        }
+    }
+
+    fn assert_value(source: &str, expected: Value) {
+        match run(source) {
+            Ok(actual) => assert_eq!(actual, expected, "source:\n{}", source),
+            Err(e) => panic!("Error: {:?}\n{}", e, source),
+        }
+    }
+
+    fn assert_runtime_error(source: &str, expected_type: data_code::common::error::ErrorType, expected_message: &str) {
+        match run(source) {
+            Err(err) => {
+                assert_eq!(err.error_type(), Some(&expected_type), "error: {:?}\n{}", err, source);
+                assert!(
+                    err.to_string().contains(expected_message),
+                    "error message {:?} did not contain {:?}\nsource:\n{}",
+                    err.to_string(),
+                    expected_message,
+                    source
+                );
+            }
+            Ok(v) => panic!("Expected {:?}, got {:?}\n{}", expected_type, v, source),
+        }
+    }
+
+    #[test]
+    fn test_array_clear_ordinary_and_empty() {
+        assert_array_result(
+            r#"
+                arr = [1, 2, 3]
+                arr.clear()
+            "#,
+            &[],
+        );
+        assert_true(
+            r#"
+                arr = [1, 2, 3]
+                result = arr.clear()
+                result == arr and len(arr) == 0
+            "#,
+        );
+        assert_array_result(
+            r#"
+                arr = []
+                arr.clear()
+            "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn test_array_clear_shared_reference_cow() {
+        assert_true(
+            r#"
+                arr = [1, 2, 3]
+                alias = arr
+                arr.clear()
+                len(arr) == 0 and len(alias) == 0
+            "#,
+        );
+        assert_true(
+            r#"
+                arr = [1, 2, 3]
+                copy = arr.clone()
+                arr.clear()
+                len(arr) == 0 and copy == [1, 2, 3]
+            "#,
+        );
+        assert_true(
+            r#"
+                fn clear_local(a) {
+                    b = a
+                    a.clear()
+                    return len(a) == 0 and len(b) == 0
+                }
+                clear_local([1, 2, 3])
+            "#,
+        );
+    }
+
+    #[test]
+    fn test_array_insert_positions_and_boundaries() {
+        assert_array_result(
+            r#"
+                arr = [1, 2, 3]
+                arr.insert(1, 9)
+            "#,
+            &[
+                Value::Number(1.0),
+                Value::Number(9.0),
+                Value::Number(2.0),
+                Value::Number(3.0),
+            ],
+        );
+        assert_array_result(
+            r#"
+                arr = [1, 2]
+                arr.insert(-1, 9)
+            "#,
+            &[
+                Value::Number(1.0),
+                Value::Number(9.0),
+                Value::Number(2.0),
+            ],
+        );
+        assert_array_result(
+            r#"
+                arr = [1, 2]
+                arr.insert(-100, 9)
+            "#,
+            &[
+                Value::Number(9.0),
+                Value::Number(1.0),
+                Value::Number(2.0),
+            ],
+        );
+        assert_array_result(
+            r#"
+                arr = [1, 2]
+                arr.insert(100, 9)
+            "#,
+            &[
+                Value::Number(1.0),
+                Value::Number(2.0),
+                Value::Number(9.0),
+            ],
+        );
+        assert_array_result(
+            r#"
+                arr = []
+                arr.insert(0, 9)
+            "#,
+            &[Value::Number(9.0)],
+        );
+        assert_array_result(
+            r#"
+                arr = [1, 2]
+                arr.insert(index=1, value=9)
+            "#,
+            &[
+                Value::Number(1.0),
+                Value::Number(9.0),
+                Value::Number(2.0),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_array_insert_shared_reference_cow() {
+        assert_true(
+            r#"
+                arr = [1, 2]
+                alias = arr
+                arr.insert(1, 9)
+                arr == [1, 9, 2] and alias == [1, 9, 2]
+            "#,
+        );
+        assert_true(
+            r#"
+                arr = [1, 2]
+                copy = arr.clone()
+                arr.insert(1, 9)
+                arr == [1, 9, 2] and copy == [1, 2]
+            "#,
+        );
+    }
+
+    #[test]
+    fn test_array_remove_duplicates_and_missing() {
+        assert_array_result(
+            r#"
+                arr = [1, 2, 1, 3, 1]
+                arr.remove(1)
+            "#,
+            &[
+                Value::Number(2.0),
+                Value::Number(1.0),
+                Value::Number(3.0),
+                Value::Number(1.0),
+            ],
+        );
+        assert_array_result(
+            r#"
+                arr = [1, 2, 3]
+                arr.remove(value=2)
+            "#,
+            &[Value::Number(1.0), Value::Number(3.0)],
+        );
+        assert_true(
+            r#"
+                arr = [1, 2]
+                alias = arr
+                arr.remove(1)
+                arr == [2] and alias == [2]
+            "#,
+        );
+        assert_runtime_error(
+            "[1, 2, 3].remove(4)",
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+        assert_runtime_error(
+            "[].remove(1)",
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+    }
+
+    #[test]
+    fn test_array_index_bounds_and_duplicates() {
+        assert_value(
+            r#"
+                arr = [1, 2, 1, 3, 1]
+                arr.index(1)
+            "#,
+            Value::Number(0.0),
+        );
+        assert_value(
+            r#"
+                arr = [1, 2, 1, 3, 1]
+                arr.index(1, 1)
+            "#,
+            Value::Number(2.0),
+        );
+        assert_value(
+            r#"
+                arr = [1, 2, 1, 3, 1]
+                arr.index(1, -2)
+            "#,
+            Value::Number(4.0),
+        );
+        assert_value(
+            r#"
+                arr = [1, 2, 1, 3, 1]
+                arr.index(1, 0, 2)
+            "#,
+            Value::Number(0.0),
+        );
+        assert_value(
+            r#"
+                arr = [1, 2, 1, 3, 1]
+                arr.index(1, 1, -1)
+            "#,
+            Value::Number(2.0),
+        );
+        assert_runtime_error(
+            r#"
+                arr = [1, 2, 1, 3, 1]
+                arr.index(1, 99)
+            "#,
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+        assert_true(
+            r#"
+                arr = [1, 2, 1]
+                arr.index(value=1, start=1, stop=3) == 2
+            "#,
+        );
+        assert_runtime_error(
+            "[1, 2, 3].index(4)",
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+        assert_runtime_error(
+            "[1, 2, 3].index(2, 2)",
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+        assert_runtime_error(
+            "[].index(1)",
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+    }
+
+    #[test]
+    fn test_array_index_and_membership_numeric_equality() {
+        assert_true(
+            r#"
+                arr = [1, 2.0, true, 1]
+                1 in arr and 1.0 in arr and 2 in arr and
+                arr.count(1) == 2 and arr.count(2.0) == 1 and arr.count(true) == 1 and
+                arr.index(2) == 1 and arr.index(1.0, 1) == 3
+            "#,
+        );
+    }
+
+    #[test]
+    fn test_count_with_value_shared_implementation() {
+        assert_value(
+            r#"
+                arr = [1, 2, 1, 2, 1]
+                count(arr, 1)
+            "#,
+            Value::Number(3.0),
+        );
+        assert_value(
+            r#"
+                arr = [1, 2, 1, 2, 1]
+                arr.count(1)
+            "#,
+            Value::Number(3.0),
+        );
+        assert_value(
+            r#"
+                arr = [1, 2, 1]
+                count(arr)
+            "#,
+            Value::Number(3.0),
+        );
+        assert_value(
+            r#"
+                arr = [1, 2, 1]
+                count(value=2, array=arr)
+            "#,
+            Value::Number(1.0),
+        );
+        assert_value(
+            r#"
+                [1, 2, 3].count(9)
+            "#,
+            Value::Number(0.0),
+        );
+    }
+
+    #[test]
+    fn test_array_index_insert_remove_on_slice_views() {
+        assert_true(
+            r#"
+                base = [1, 2, 3, 1]
+                view = base[:]
+                typeof(view) == "array" and view.index(1, 1) == 3 and view.count(1) == 2
+            "#,
+        );
+        assert_true(
+            r#"
+                base = [1, 2, 3]
+                view = base[:]
+                result = view.insert(1, 9)
+                base == [1, 2, 3] and view == [1, 9, 2, 3] and result == view
+            "#,
+        );
+        assert_true(
+            r#"
+                base = [1, 2, 3]
+                view = base[:]
+                result = view.remove(2)
+                base == [1, 2, 3] and view == [1, 3] and result == view
+            "#,
+        );
+        assert_true(
+            r#"
+                base = [1, 2, 3]
+                view = base[:]
+                result = view.clear()
+                base == [1, 2, 3] and view == [] and result == view
+            "#,
+        );
+    }
+
+    #[test]
+    fn test_array_methods_error_types() {
+        assert_true(
+            r#"
+                t = table([[1, 2, 1], [10, 20, 30]], ["n", "v"])
+                count(t.n) == 3 and count(t.n, 1) == 2 and
+                t.n.count() == 3 and t.n.count(1) == 2 and
+                t.n.index(1) == 0 and t.n.index(1, 1) == 2
+            "#,
+        );
+        assert_runtime_error(
+            "[1, 2].insert(1.5, 9)",
+            data_code::common::error::ErrorType::TypeError,
+            "index must be an integer",
+        );
+        assert_runtime_error(
+            "[1, 2].index(1, 0.5)",
+            data_code::common::error::ErrorType::TypeError,
+            "start must be an integer",
+        );
+        assert_runtime_error(
+            "[1, 2].index(1, 0, \"x\")",
+            data_code::common::error::ErrorType::TypeError,
+            "stop must be an integer",
+        );
+        assert_runtime_error(
+            r#"
+                t = table([[1, 2], [10, 20]], ["n", "v"])
+                t.n.index(9)
+            "#,
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+    }
 }

@@ -287,7 +287,7 @@ All cases below exit with code 1 and do not hang (checked in `expected/startup_e
 | Missing app file | `Failed to read app file nope.dc: No such file or directory (os error 2)` | same |
 | Syntax error | `Failed to run app: error[E0200]: Expect parameter name` + `--> file:1` excerpt | same path via shared loader |
 | Runtime init error (`raise ValueError("init boom")`, or `raise "init error"`) | `Failed to run app: error[E0400]: init boom` + `--> line 4` excerpt | same |
-| No routes (`x = 1`) | `No @route handlers found in app` | same |
+| No routes (`x = 1`) | `No routes found in app` | same |
 | Bad address `--host 999.999.1.1` | `Invalid address: invalid socket address syntax` | same |
 | Bad port `--port 99999` / `--port abc` | `Ошибка: неверный номер порта` | `Error: invalid port number` |
 | Bad `DATACODE_HTTP_ADDRESS=bogus` | `Invalid address: invalid socket address syntax` | same |

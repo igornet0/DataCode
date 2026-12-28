@@ -36,9 +36,9 @@ pub const CALL_NEXT_HOST: &str = "net.api.call_next";
 /// `net.schema` validator descriptor host object.
 pub const SCHEMA_HOST: &str = "net.schema";
 
-/// Host-callable decorator object returned by the `route(method, path)` / `ws_route(type)`
-/// factory natives; `__call__` stamps route metadata onto the decorated function.
-pub const ROUTE_DECORATOR_HOST: &str = "dc.route_decorator";
+/// Host-callable decorator object returned by the `ws_route(type)` factory native;
+/// `__call__` stamps the WebSocket message type onto the decorated function.
+pub const WS_ROUTE_DECORATOR_HOST: &str = "dc.ws_route_decorator";
 
 /// Whether a legacy-map object carries the host marker.
 pub fn is_host_object(map: &crate::common::value::ObjectKind) -> bool {

@@ -422,7 +422,10 @@ impl Table {
             materialized,
         } = data
         {
-            let flat = match Rc::try_unwrap(materialized).ok().and_then(|c| c.into_inner()) {
+            let flat = match Rc::try_unwrap(materialized)
+                .ok()
+                .and_then(|c| c.into_inner())
+            {
                 Some(flat) => flat,
                 None => interleave(&base, &extra),
             };
@@ -438,7 +441,10 @@ impl Table {
     /// Share this table's rows as an immutable base without copying them.
     /// Owned becomes Columnar with no extra columns; contents and headers stay the same.
     pub fn share_as_base(&mut self) -> Option<(Rc<SharedRows>, Vec<TypedColumn>)> {
-        if let TableData::Owned { num_cols, headers, .. } = &self.data {
+        if let TableData::Owned {
+            num_cols, headers, ..
+        } = &self.data
+        {
             if *num_cols != headers.len() || *num_cols == 0 {
                 return None;
             }
@@ -553,10 +559,7 @@ impl Table {
             return false;
         }
         match (&self.data, &other.data) {
-            (
-                TableData::Owned { flat: a, .. },
-                TableData::Owned { flat: b, .. },
-            ) => a == b,
+            (TableData::Owned { flat: a, .. }, TableData::Owned { flat: b, .. }) => a == b,
             (
                 TableData::View {
                     flat_cell_ids: a, ..
@@ -730,7 +733,9 @@ impl Table {
     /// All columns by index when the table is fully typed (Columnar with an empty base).
     pub fn typed_columns(&self) -> Option<Vec<&TypedColumn>> {
         match &self.data {
-            TableData::Columnar { base, extra, .. } if base.num_cols == 0 => Some(extra.iter().collect()),
+            TableData::Columnar { base, extra, .. } if base.num_cols == 0 => {
+                Some(extra.iter().collect())
+            }
             _ => None,
         }
     }
@@ -795,7 +800,12 @@ impl Table {
     /// Expected row width for `add_row`: `num_cols` if set, else `headers.len()` if non-empty.
     pub fn expected_row_width(&self) -> Option<usize> {
         match &self.data {
-            TableData::View { num_cols, headers, .. } | TableData::Owned { num_cols, headers, .. } => {
+            TableData::View {
+                num_cols, headers, ..
+            }
+            | TableData::Owned {
+                num_cols, headers, ..
+            } => {
                 if *num_cols > 0 {
                     Some(*num_cols)
                 } else if !headers.is_empty() {
@@ -835,9 +845,9 @@ impl Table {
                 column_cache.clear();
                 Ok(())
             }
-            TableData::View { .. } | TableData::Columnar { .. } => Err(
-                "ReadOnlyError: cannot add_row on table view; materialize first".to_string(),
-            ),
+            TableData::View { .. } | TableData::Columnar { .. } => {
+                Err("ReadOnlyError: cannot add_row on table view; materialize first".to_string())
+            }
         }
     }
 
@@ -1001,7 +1011,9 @@ impl Table {
                 column_cache.clear();
                 Ok(())
             }
-            TableData::View { .. } | TableData::Columnar { .. } => Err("table must be owned".to_string()),
+            TableData::View { .. } | TableData::Columnar { .. } => {
+                Err("table must be owned".to_string())
+            }
         }
     }
 
@@ -1033,7 +1045,9 @@ impl Table {
                 column_cache.clear();
                 Ok(rows)
             }
-            TableData::View { .. } | TableData::Columnar { .. } => Err("table must be owned".to_string()),
+            TableData::View { .. } | TableData::Columnar { .. } => {
+                Err("table must be owned".to_string())
+            }
         }
     }
 
@@ -1068,7 +1082,9 @@ impl Table {
                 column_cache.clear();
                 Ok(rows.len())
             }
-            TableData::View { .. } | TableData::Columnar { .. } => Err("table must be owned".to_string()),
+            TableData::View { .. } | TableData::Columnar { .. } => {
+                Err("table must be owned".to_string())
+            }
         }
     }
 
@@ -1104,7 +1120,13 @@ impl Table {
 
     /// Replace `Null` cells in the given columns with `replacement` on owned storage.
     pub fn replace_nulls_owned(&self, col_indices: &[usize], replacement: &Value) -> Option<Self> {
-        if let TableData::Columnar { base, extra, headers, .. } = &self.data {
+        if let TableData::Columnar {
+            base,
+            extra,
+            headers,
+            ..
+        } = &self.data
+        {
             if base.num_cols == 0 && !extra.is_empty() {
                 if col_indices.iter().any(|&c| c >= extra.len()) {
                     return None;
@@ -1144,7 +1166,12 @@ impl Table {
     pub fn push_column_owned(&mut self, name: &str, values: Vec<Value>) -> Result<(), Vec<Value>> {
         self.columnar_to_owned();
         match &mut self.data {
-            TableData::Owned { flat, num_cols, headers, column_cache } => {
+            TableData::Owned {
+                flat,
+                num_cols,
+                headers,
+                column_cache,
+            } => {
                 let nc = *num_cols;
                 let n_rows = if nc == 0 { 0 } else { flat.len() / nc };
                 if values.len() != n_rows || nc == 0 {
@@ -1168,11 +1195,7 @@ impl Table {
     }
 
     /// Append multiple columns on owned storage in one pass.
-    pub fn append_columns_owned(
-        &self,
-        names: &[String],
-        columns: &[Vec<Value>],
-    ) -> Option<Self> {
+    pub fn append_columns_owned(&self, names: &[String], columns: &[Vec<Value>]) -> Option<Self> {
         match self.owned_parts() {
             Some((flat, num_cols, headers)) => {
                 let num_cols = &num_cols;
@@ -1223,7 +1246,13 @@ impl Table {
 
     /// Contiguous row slice on owned storage.
     pub fn slice_rows_owned(&self, start_row: usize, row_count: usize) -> Option<Self> {
-        if let TableData::Columnar { base, extra, headers, .. } = &self.data {
+        if let TableData::Columnar {
+            base,
+            extra,
+            headers,
+            ..
+        } = &self.data
+        {
             if !extra.is_empty() {
                 let len = columnar_len(base, extra);
                 if start_row.saturating_add(row_count) > len {
@@ -1271,7 +1300,13 @@ impl Table {
 
     /// Gather rows by index list on owned storage.
     pub fn gather_rows_owned(&self, indices: &[usize]) -> Option<Self> {
-        if let TableData::Columnar { base, extra, headers, .. } = &self.data {
+        if let TableData::Columnar {
+            base,
+            extra,
+            headers,
+            ..
+        } = &self.data
+        {
             if !extra.is_empty() {
                 // Out-of-range indices are skipped, as on owned storage.
                 let len = columnar_len(base, extra);
@@ -1279,7 +1314,11 @@ impl Table {
                 let indices = if indices.iter().all(|&r| r < len) {
                     indices
                 } else {
-                    kept = indices.iter().copied().filter(|&r| r < len).collect::<Vec<_>>();
+                    kept = indices
+                        .iter()
+                        .copied()
+                        .filter(|&r| r < len)
+                        .collect::<Vec<_>>();
                     &kept[..]
                 };
                 return Some(columnar_map(

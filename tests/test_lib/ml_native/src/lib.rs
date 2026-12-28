@@ -317,6 +317,7 @@ pub extern "C" fn datacode_module_entry() -> *const AbiModuleDescriptor {
                 plugin_hooks: std::ptr::null(),
                 opaque_types: std::ptr::null(),
                 opaque_types_len: 0,
+                metadata: std::ptr::null(),
             });
             MODULE_PTR = Box::into_raw(desc);
         });

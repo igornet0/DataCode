@@ -93,7 +93,7 @@
   "no routes": {
     "contains": true,
     "last_lines": [
-      "No @route handlers found in app"
+      "No routes found in app"
     ],
     "rc": 1
   },

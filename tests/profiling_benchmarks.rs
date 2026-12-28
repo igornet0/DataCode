@@ -412,10 +412,7 @@ acc
         let mut rng = StdRng::seed_from_u64(42);
         let mut blocked: HashSet<(u32, u32)> = HashSet::new();
         for _ in 0..10_000 {
-            blocked.insert((
-                rng.gen_range(0..rows),
-                rng.gen_range(0..cols),
-            ));
+            blocked.insert((rng.gen_range(0..rows), rng.gen_range(0..cols)));
         }
         blocked.remove(&(0, 0));
         blocked.remove(&(goal_r, goal_c));
@@ -1058,7 +1055,13 @@ len(apply_join(left, one_row))
                 let result = $body;
                 let elapsed = start.elapsed();
                 let rows = bench_assert_table(&result);
-                println!("{}: {} rows in {:?} ({})", stringify!($name), rows, elapsed, $label);
+                println!(
+                    "{}: {} rows in {:?} ({})",
+                    stringify!($name),
+                    rows,
+                    elapsed,
+                    $label
+                );
                 let _ = (N, setup);
             }
         };
@@ -1203,11 +1206,7 @@ len(apply_join(left, one_row))
             use data_code::vm::natives::native_table_add_column;
             use data_code::Value;
             let table = bench_make_table(TABLE_OPS_N, 0.0);
-            native_table_add_column(&[
-                table,
-                Value::String("idx".into()),
-                Value::Number(0.0),
-            ])
+            native_table_add_column(&[table, Value::String("idx".into()), Value::Number(0.0)])
         },
         "add scalar column"
     );
@@ -1296,7 +1295,8 @@ len(s)
         let data_code::Value::Table(t) = table_val else {
             panic!("expected table");
         };
-        let path = std::env::temp_dir().join(format!("dc_bench_read_{}_{}.csv", n, std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("dc_bench_read_{}_{}.csv", n, std::process::id()));
         write_table_csv(&t.borrow(), &path).expect("write fixture csv");
         path
     }
@@ -1342,8 +1342,7 @@ len(m)
         }
         println!(
             "bench_table_map_abs_large: {} rows in {:?} (map abs(val))",
-            TABLE_OPS_N,
-            elapsed
+            TABLE_OPS_N, elapsed
         );
     }
 
@@ -1429,10 +1428,7 @@ len(m)
             other => panic!("expected table from read, got {:?}", other),
         };
         assert_eq!(rows, N);
-        println!(
-            "bench_table_read_csv_large: {} rows in {:?}",
-            rows, elapsed
-        );
+        println!("bench_table_read_csv_large: {} rows in {:?}", rows, elapsed);
     }
 
     #[test]
@@ -1443,20 +1439,19 @@ len(m)
 
         const N: usize = TABLE_OPS_N;
         let table = bench_make_table(N, 0.0);
-        let path = std::env::temp_dir().join(format!(
-            "dc_bench_save_{}_{}.csv",
-            N,
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("dc_bench_save_{}_{}.csv", N, std::process::id()));
         let start = Instant::now();
-        let result = native_table_save_csv(&[table, Value::String(path.to_string_lossy().to_string())]);
+        let result =
+            native_table_save_csv(&[table, Value::String(path.to_string_lossy().to_string())]);
         let elapsed = start.elapsed();
         let _ = fs::remove_file(&path);
-        assert!(matches!(result, Value::String(_)), "save failed: {:?}", result);
-        println!(
-            "bench_table_save_csv_large: {} rows in {:?}",
-            N, elapsed
+        assert!(
+            matches!(result, Value::String(_)),
+            "save failed: {:?}",
+            result
         );
+        println!("bench_table_save_csv_large: {} rows in {:?}", N, elapsed);
     }
 
     #[test]

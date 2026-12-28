@@ -132,10 +132,7 @@ impl IntegralMap {
 
     /// All occupied canonical keys (order unspecified).
     pub fn iter_canonicals(&self) -> impl Iterator<Item = i64> + '_ {
-        self.keys
-            .iter()
-            .filter(|&&k| k != EMPTY_KEY)
-            .copied()
+        self.keys.iter().filter(|&&k| k != EMPTY_KEY).copied()
     }
 
     /// All occupied `(canonical, slot)` pairs (order unspecified).
@@ -406,7 +403,9 @@ mod tests {
         let mut reference = std::collections::HashSet::new();
         let mut x: u64 = 12345;
         for _ in 0..20000 {
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let key = ((x >> 33) % 512) as i64 * 500;
             if (x >> 20) & 1 == 0 {
                 m.insert_tagged(key, TaggedValue::null());

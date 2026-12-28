@@ -9,9 +9,7 @@ pub fn ctor_suffix_matches_inferred(ctor_suffix: &str, inferred: &str) -> bool {
         return true;
     }
     if inferred == "object"
-        && (ctor_suffix == "object"
-            || ctor_suffix == "dict"
-            || ctor_suffix.starts_with("dict["))
+        && (ctor_suffix == "object" || ctor_suffix == "dict" || ctor_suffix.starts_with("dict["))
     {
         return true;
     }
@@ -19,7 +17,11 @@ pub fn ctor_suffix_matches_inferred(ctor_suffix: &str, inferred: &str) -> bool {
 }
 
 /// Whether `ctor_name` is `Class::new_{arity}_{type...}` (typed overload, not bare `new_{arity}`).
-pub fn typed_constructor_type_suffix(class_name: &str, ctor_name: &str, arity: usize) -> Option<String> {
+pub fn typed_constructor_type_suffix(
+    class_name: &str,
+    ctor_name: &str,
+    arity: usize,
+) -> Option<String> {
     let prefix = format!("{}::new_{}_", class_name, arity);
     ctor_name.strip_prefix(&prefix).map(|rest| rest.to_string())
 }

@@ -19,9 +19,7 @@ pub fn value_ord_type_name(v: &Value) -> &'static str {
         Value::Bool(_) => "bool",
         Value::String(_) => "string",
         Value::Tuple(_) => "tuple",
-        Value::Array(_) | Value::ArrayView(_) | Value::ObjectFieldList { .. } => {
-            "array"
-        }
+        Value::Array(_) | Value::ArrayView(_) | Value::ObjectFieldList { .. } => "array",
         Value::ByteBuffer(_) => "bytes",
         Value::Date(_) => "date",
         Value::Duration(_) => "duration",

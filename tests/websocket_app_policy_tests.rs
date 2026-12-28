@@ -8,9 +8,9 @@
 mod common;
 
 use common::dcp::run_session;
-use data_code::websocket::app::{app_config, bootstrap_app, route_handler_index};
-use data_code::websocket::router::{dispatch_message, ClientContext};
-use data_code::websocket::smb::SmbManager;
+use data_code::infra::websocket::app::{app_config, bootstrap_app, route_handler_index};
+use data_code::infra::websocket::router::{dispatch_message, ClientContext};
+use data_code::infra::websocket::smb::SmbManager;
 use data_code::PermissionPolicy;
 use std::sync::{Arc, Mutex};
 
@@ -23,7 +23,10 @@ fn on_client_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -
 #[test]
 fn ws_app_policy_and_routes_apply_to_client_threads() {
     // 1. No ws_app.dc: sessions are sandboxed by default.
-    assert_eq!(app_config().execute_permission_policy, PermissionPolicy::Restricted);
+    assert_eq!(
+        app_config().execute_permission_policy,
+        PermissionPolicy::Restricted
+    );
     let resp = on_client_thread(|| run_session(PROCESS_EXEC, &[]));
     assert!(
         resp.output.contains("permission denied: process.exec"),
@@ -62,11 +65,18 @@ fn ping(req) {
     });
     assert_eq!(policy, PermissionPolicy::AllowAll);
     assert!(route.is_some(), "@ws_route not found on a client thread");
-    assert!(reply.contains("pong"), "route handler did not run on a client thread: {reply}");
+    assert!(
+        reply.contains("pong"),
+        "route handler did not run on a client thread: {reply}"
+    );
 
     // 4. The opt-in applies to DCP sessions on client threads…
     let resp = on_client_thread(|| run_session(PROCESS_EXEC, &[]));
-    assert!(resp.output.contains("developer-opt-in"), "allow_all opt-in not applied: {}", resp.raw);
+    assert!(
+        resp.output.contains("developer-opt-in"),
+        "allow_all opt-in not applied: {}",
+        resp.raw
+    );
 
     // 5. …but writes to the server disk stay denied in a session.
     let name = "dc_policy_probe_out.csv";
@@ -76,6 +86,14 @@ fn ping(req) {
     let resp = on_client_thread(move || run_session(&code, &[]));
     let created = target.exists();
     let _ = std::fs::remove_file(&target);
-    assert!(!created, "save() wrote to the server disk under allow_all: {}", resp.raw);
-    assert!(!resp.success, "save() must be denied in a session: {}", resp.raw);
+    assert!(
+        !created,
+        "save() wrote to the server disk under allow_all: {}",
+        resp.raw
+    );
+    assert!(
+        !resp.success,
+        "save() must be denied in a session: {}",
+        resp.raw
+    );
 }

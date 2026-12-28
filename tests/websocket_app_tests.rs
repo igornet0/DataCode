@@ -80,9 +80,9 @@ fn ping(req) {
 
 #[test]
 fn websocket_router_dispatch_custom_route() {
-    use data_code::websocket::app::{bootstrap_app, route_handler_index};
-    use data_code::websocket::router::{dispatch_message, ClientContext};
-    use data_code::websocket::smb::SmbManager;
+    use data_code::infra::websocket::app::{bootstrap_app, route_handler_index};
+    use data_code::infra::websocket::router::{dispatch_message, ClientContext};
+    use data_code::infra::websocket::smb::SmbManager;
     use std::sync::{Arc, Mutex};
 
     let app_path = "examples/en/07-websocket/dc/ws_app.dc";

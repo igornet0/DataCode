@@ -25,8 +25,7 @@ if 4 > 1 { } else { throw ValueError("cmp") }
 
     #[test]
     fn huffman_freq_count_and_encode() {
-        let result = run(
-            r#"
+        let result = run(r#"
 import heapq
 
 fn build_huffman_codes(freq) {
@@ -75,8 +74,7 @@ for ch in text {
 }
 codes = build_huffman_codes(freq)
 huffman_encode(text, codes)
-"#,
-        );
+"#);
         match result {
             Ok(Value::String(s)) => assert!(!s.is_empty()),
             Ok(v) => panic!("expected non-empty string, got {:?}", v),

@@ -1120,7 +1120,7 @@ def stage_cli(port: int, write: bool):
             ("syntax error", [str(DATACODE_BIN), "--http", "syntax.dc"], None, "Failed to run app"),
             ("runtime init error", [str(DATACODE_BIN), "--http", "runtime.dc"], None, "Failed to run app"),
             ("runtime init error (catch-less raise)", [str(DATACODE_BIN), "--http", "handler_runtime.dc"], None, "Failed to run app"),
-            ("no routes", [str(DATACODE_BIN), "--http", "noroutes.dc"], None, "No @route handlers found in app"),
+            ("no routes", [str(DATACODE_BIN), "--http", "noroutes.dc"], None, "No routes found in app"),
             ("bad address (datacode)", [str(DATACODE_BIN), "--http", "plain.dc", "--host", "999.999.1.1", "--port", "18981"], None, "Invalid address"),
             ("bad address (datacode-server)", [str(SERVER_BIN), "plain.dc", "--host", "999.999.1.1", "--port", "18981"], None, "Invalid address"),
             ("bad port 99999 (datacode)", [str(DATACODE_BIN), "--http", "plain.dc", "--port", "99999"], None, "порта"),

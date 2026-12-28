@@ -665,8 +665,7 @@ impl ValueStore {
                 ValueCell::Tuple(vec![a, b])
             }
             ValueCell::Tuple(ids) => ValueCell::Tuple(
-                ids
-                    .into_iter()
+                ids.into_iter()
                     .map(|id| self.promote_from_call_arena(id))
                     .collect(),
             ),
@@ -681,9 +680,7 @@ impl ValueStore {
     #[inline]
     pub fn get_mut(&mut self, id: ValueId) -> Option<&mut ValueCell> {
         if id >= CALL_ARENA_BASE {
-            return self
-                .call_arena
-                .get_mut(Self::call_arena_storage_id(id));
+            return self.call_arena.get_mut(Self::call_arena_storage_id(id));
         }
         if id >= ARENA_BASE {
             return self.arena.get_mut(id);
@@ -899,7 +896,10 @@ impl ValueStore {
 
     /// Return a compact heap-pair cell to the free list (best-effort).
     pub fn recycle_heap_pair(&mut self, id: ValueId) {
-        if id == NULL_VALUE_ID || self.scratch_heap_pair == Some(id) || !self.is_heapq_owned_pair(id) {
+        if id == NULL_VALUE_ID
+            || self.scratch_heap_pair == Some(id)
+            || !self.is_heapq_owned_pair(id)
+        {
             return;
         }
         let Some(ValueCell::Array(v)) = self.get_mut(id) else {

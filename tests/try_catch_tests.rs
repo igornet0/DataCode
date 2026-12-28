@@ -16,7 +16,12 @@ mod tests {
         match result {
             Ok(v) => {
                 let n = v.as_ieee_f64().unwrap_or(f64::NAN);
-                assert!((n - expected).abs() < 1e-9, "Expected {}, got {:?}", expected, v);
+                assert!(
+                    (n - expected).abs() < 1e-9,
+                    "Expected {}, got {:?}",
+                    expected,
+                    v
+                );
             }
             Err(e) => panic!("Error: {:?}", e),
         }

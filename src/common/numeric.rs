@@ -304,15 +304,17 @@ pub fn numeric_sort_key(v: &Value) -> Option<(u8, f64)> {
         Value::Number(n) => FloatValue::from_f64_for_stack(*n).sort_atom(),
         _ => return None,
     };
-    let x = if let SortAtom::Finite(x) = atom { x } else { 0.0 };
+    let x = if let SortAtom::Finite(x) = atom {
+        x
+    } else {
+        0.0
+    };
     Some((rank(atom), x))
 }
 
 pub(crate) fn numeric_sort_class(a: SortAtom, b: SortAtom) -> Ordering {
     rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
-        (SortAtom::Finite(x), SortAtom::Finite(y)) => {
-            x.partial_cmp(&y).unwrap_or(Ordering::Equal)
-        }
+        (SortAtom::Finite(x), SortAtom::Finite(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
         _ => Ordering::Equal,
     })
 }
@@ -465,8 +467,7 @@ pub fn divide_by_zero_raises(a: &Value, b: &Value) -> bool {
         (Value::Int(_), _) | (_, Value::Int(_)) => true,
         (Value::Number(_), Value::Number(_)) => true,
         _ => {
-            integer_value_as_i64_if_whole(a).is_some()
-                && integer_value_as_i64_if_whole(b).is_some()
+            integer_value_as_i64_if_whole(a).is_some() && integer_value_as_i64_if_whole(b).is_some()
         }
     }
 }
@@ -499,11 +500,7 @@ pub fn coerce_to_int_value(v: &Value) -> IntValue {
                 FloatValue::NaN => IntValue::Finite(0),
                 FloatValue::Finite(n) => IntValue::Finite(f64_trunc_to_i64_clamped(n)),
             })
-            .or_else(|| {
-                s.parse::<f64>()
-                    .ok()
-                    .map(int_value_from_f64_lossy)
-            })
+            .or_else(|| s.parse::<f64>().ok().map(int_value_from_f64_lossy))
             .unwrap_or(IntValue::Finite(0)),
         Value::Bool(b) => IntValue::Finite(if *b { 1 } else { 0 }),
         Value::Null => IntValue::Finite(0),
@@ -580,11 +577,7 @@ pub fn coerce_to_float_value(v: &Value) -> FloatValue {
         Value::Int(i) => i.widen_to_float(),
         Value::Number(n) => FloatValue::classify_f64(*n),
         Value::String(s) => parse_special_float_string(s)
-            .or_else(|| {
-                s.parse::<f64>()
-                    .ok()
-                    .map(FloatValue::classify_f64)
-            })
+            .or_else(|| s.parse::<f64>().ok().map(FloatValue::classify_f64))
             .unwrap_or(FloatValue::Finite(0.0)),
         Value::Bool(b) => FloatValue::Finite(if *b { 1.0 } else { 0.0 }),
         Value::Null => FloatValue::Finite(0.0),
@@ -598,7 +591,10 @@ mod tests {
 
     #[test]
     fn parse_number_lexeme_underscores() {
-        assert_eq!(parse_number_lexeme("2_000_000_000").unwrap(), 2_000_000_000.0);
+        assert_eq!(
+            parse_number_lexeme("2_000_000_000").unwrap(),
+            2_000_000_000.0
+        );
         assert_eq!(parse_number_lexeme("1_234.5_6").unwrap(), 1234.56);
         assert!(parse_number_lexeme("_1").is_err());
         assert!(parse_number_lexeme("1_").is_err());
@@ -640,7 +636,10 @@ mod tests {
             Ordering::Less
         );
         assert_eq!(
-            numeric_sort_class(SortAtom::Finite(0.0), IntValue::PosInfinity.into_sort_atom()),
+            numeric_sort_class(
+                SortAtom::Finite(0.0),
+                IntValue::PosInfinity.into_sort_atom()
+            ),
             Ordering::Less
         );
         assert_eq!(

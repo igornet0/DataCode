@@ -129,8 +129,23 @@ pub extern "C" fn datacode_module_entry() -> *const AbiModuleDescriptor {
             std::mem::forget(exports_box);
             std::mem::forget(name);
 
+            // ABI 1.17 metadata: description / version / category exposed to
+            // the runtime module registry (`datacode --module-info math_native`).
+            let description = CString::new("Minimal arithmetic test module").expect("description");
+            let version = CString::new("0.1.0").expect("version");
+            let category = CString::new("test").expect("category");
+            let metadata = Box::new(datacode_sdk::abi::AbiModuleMetadata {
+                description: description.as_ptr(),
+                version: version.as_ptr(),
+                category: category.as_ptr(),
+            });
+            std::mem::forget(description);
+            std::mem::forget(version);
+            std::mem::forget(category);
+            let metadata_ptr = Box::into_raw(metadata);
+
             let desc = Box::new(AbiModuleDescriptor {
-                abi_version: AbiVersion { major: 1, minor: 3 },
+                abi_version: AbiVersion { major: 1, minor: 17 },
                 name: name_ptr,
                 functions: exports_ptr,
                 functions_len: exports_len,
@@ -143,6 +158,7 @@ pub extern "C" fn datacode_module_entry() -> *const AbiModuleDescriptor {
                 plugin_hooks: std::ptr::null(),
                 opaque_types: std::ptr::null(),
                 opaque_types_len: 0,
+                metadata: metadata_ptr,
             });
             MODULE_PTR = Box::into_raw(desc);
         });

@@ -41,7 +41,10 @@ let e = error.ValidationError("bad input", {"msg": "bad input", "loc": [], "type
 let out = [e.message, e.code, e.type, e.details["msg"], e.cause == null]
 out[0] + "|" + out[1] + "|" + out[2] + "|" + out[3] + "|" + str(out[4])
 "#;
-    assert_eq!(eval(src).unwrap(), "bad input|ERR_VALIDATION|ValidationError|bad input|true");
+    assert_eq!(
+        eval(src).unwrap(),
+        "bad input|ERR_VALIDATION|ValidationError|bad input|true"
+    );
 }
 
 #[test]
@@ -52,7 +55,10 @@ let h = error.HTTPException(404, "user not found", {"X-Why": "missing"})
 let out = [h.status_code, h.detail, h.headers["X-Why"], h.message, h.code, h.type]
 str(out[0]) + "|" + out[1] + "|" + out[2] + "|" + out[3] + "|" + out[4] + "|" + out[5]
 "#;
-    assert_eq!(eval(src).unwrap(), "404|user not found|missing|user not found|ERR_HTTP|HTTPException");
+    assert_eq!(
+        eval(src).unwrap(),
+        "404|user not found|missing|user not found|ERR_HTTP|HTTPException"
+    );
 }
 
 #[test]
@@ -91,7 +97,11 @@ boom()
 "#;
     let err = run(src).unwrap_err();
     let msg = format!("{:?}", err);
-    assert!(msg.contains("missing") || msg.contains("404"), "unexpected error: {}", msg);
+    assert!(
+        msg.contains("missing") || msg.contains("404"),
+        "unexpected error: {}",
+        msg
+    );
 }
 
 #[test]
@@ -162,8 +172,14 @@ on_validation(null)
     assert_eq!(v.to_string(), "bad");
     let reg = vm.web_registry();
     assert_eq!(reg.exception_handlers.len(), 2);
-    assert_eq!(reg.exception_handlers[0].exc_type.as_deref(), Some("ValidationError"));
-    assert_eq!(reg.exception_handlers[1].exc_type.as_deref(), Some("HTTPException"));
+    assert_eq!(
+        reg.exception_handlers[0].exc_type.as_deref(),
+        Some("ValidationError")
+    );
+    assert_eq!(
+        reg.exception_handlers[1].exc_type.as_deref(),
+        Some("HTTPException")
+    );
 }
 
 #[test]

@@ -36,17 +36,26 @@ mod tests {
 
     #[test]
     fn attribute_sees_rebound_number() {
-        assert_eq!(num("import live\nlive.bump()\nlive.bump()\nlive.COUNT"), 2.0);
+        assert_eq!(
+            num("import live\nlive.bump()\nlive.bump()\nlive.COUNT"),
+            2.0
+        );
     }
 
     #[test]
     fn attribute_sees_pushed_items() {
-        assert_eq!(num("import live\nlive.add(\"a\")\nlive.add(\"b\")\nlen(live.ITEMS)"), 3.0);
+        assert_eq!(
+            num("import live\nlive.add(\"a\")\nlive.add(\"b\")\nlen(live.ITEMS)"),
+            3.0
+        );
     }
 
     #[test]
     fn attribute_sees_rebound_list() {
-        assert_eq!(num("import live\nlive.add(\"a\")\nlive.reset_items()\nlen(live.ITEMS)"), 0.0);
+        assert_eq!(
+            num("import live\nlive.add(\"a\")\nlive.reset_items()\nlen(live.ITEMS)"),
+            0.0
+        );
     }
 
     #[test]
@@ -96,7 +105,10 @@ mod tests {
             num("from live import ITEMS, items_len\nITEMS = [1, 2, 3, 4, 5]\nitems_len()"),
             1.0
         );
-        assert_eq!(num("from live import COUNT, count\nCOUNT = 99\ncount()"), 0.0);
+        assert_eq!(
+            num("from live import COUNT, count\nCOUNT = 99\ncount()"),
+            0.0
+        );
     }
 
     #[test]

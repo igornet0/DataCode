@@ -6,9 +6,9 @@ use arrow::datatypes::{DataType, Field, Schema};
 use arrow::ipc::writer::StreamWriter;
 use arrow::record_batch::RecordBatch;
 use data_code::dcp::{clear_dcp_session, set_dcp_tables, set_dcp_vfs, DcpTables, DcpVfs};
+use data_code::infra::runtime_state::set_use_ve;
 use data_code::run_with_vm;
 use data_code::sqlite_export::{export_to_sqlite, get_exported_tables, FkCheckMode};
-use data_code::websocket::set_use_ve;
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex};
 
@@ -36,14 +36,21 @@ fn arrow_ipc(columns: &[(&str, Vec<Option<&str>>)]) -> Vec<u8> {
 }
 
 fn session() -> std::sync::MutexGuard<'static, ()> {
-    DCP_SESSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    DCP_SESSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn mount(tables: Vec<(&str, Vec<u8>)>) {
     set_use_ve(true);
     // A DCP session is active only with a mounted VFS (as in a real package).
-    set_dcp_vfs(Some(Arc::new(DcpVfs::from_assets(Vec::new()).expect("vfs"))));
-    let entries = tables.into_iter().map(|(n, b)| (n.to_string(), b)).collect();
+    set_dcp_vfs(Some(Arc::new(
+        DcpVfs::from_assets(Vec::new()).expect("vfs"),
+    )));
+    let entries = tables
+        .into_iter()
+        .map(|(n, b)| (n.to_string(), b))
+        .collect();
     set_dcp_tables(Some(Arc::new(DcpTables::from_entries(entries))));
 }
 
@@ -93,7 +100,7 @@ fn identifier_like_text_survives_dcp_vm_and_export() {
     )]);
 
     let code = r#"
-from ws import source_table
+from dcp import source_table
 global t = source_table("t")
 global hits = t["code" == "007"]
 "#;
@@ -101,7 +108,9 @@ global hits = t["code" == "007"]
     clear_dcp_session();
 
     // #6: inside the VM the value is still the string "007".
-    let hits: i64 = conn.query_row("SELECT COUNT(*) FROM hits", [], |r| r.get(0)).unwrap();
+    let hits: i64 = conn
+        .query_row("SELECT COUNT(*) FROM hits", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(hits, 1, "filter on \"007\" must match the DCP row");
 
     // #7: exported as TEXT, byte for byte.
@@ -118,8 +127,18 @@ global hits = t["code" == "007"]
     assert_eq!(
         rows,
         vec![
-            ("007".into(), "+79161234567".into(), "01234".into(), "001.20".into()),
-            ("12".into(), "89161234567".into(), "10001".into(), "3.50".into()),
+            (
+                "007".into(),
+                "+79161234567".into(),
+                "01234".into(),
+                "001.20".into()
+            ),
+            (
+                "12".into(),
+                "89161234567".into(),
+                "10001".into(),
+                "3.50".into()
+            ),
         ]
     );
 }
@@ -136,7 +155,7 @@ fn numbers_sent_as_text_still_become_numbers() {
     )]);
 
     let code = r#"
-from ws import source_table
+from dcp import source_table
 global t = source_table("t")
 global big = t["amount" > 100]
 "#;
@@ -145,10 +164,14 @@ global big = t["amount" > 100]
 
     assert_eq!(column_type(&conn, "t", "id"), "INTEGER");
     assert_eq!(column_type(&conn, "t", "amount"), "REAL");
-    let big: i64 = conn.query_row("SELECT COUNT(*) FROM big", [], |r| r.get(0)).unwrap();
+    let big: i64 = conn
+        .query_row("SELECT COUNT(*) FROM big", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(big, 1);
     let empty_is_null: i64 = conn
-        .query_row("SELECT COUNT(*) FROM t WHERE amount IS NULL", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM t WHERE amount IS NULL", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(empty_is_null, 1, "empty cell in a numeric column is NULL");
 }
@@ -163,9 +186,11 @@ global lit = table([["007", "+79161234567", "01234"], ["12", "89161234567", "100
     let (conn, _dir) = build_model(code);
     assert_eq!(column_type(&conn, "lit", "code"), "TEXT");
     let first: (String, String, String) = conn
-        .query_row("SELECT code, phone, zip FROM lit ORDER BY rowid LIMIT 1", [], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+        .query_row(
+            "SELECT code, phone, zip FROM lit ORDER BY rowid LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .unwrap();
     assert_eq!(first, ("007".into(), "+79161234567".into(), "01234".into()));
 }
@@ -176,7 +201,7 @@ fn build_model_publishes_only_global_tables() {
     mount(vec![("t", arrow_ipc(&[("id", vec![Some("1")])]))]);
 
     let code = r#"
-from ws import source_table
+from dcp import source_table
 global g = table([[1]], ["a"])
 tmp = table([[2]], ["b"])
 src = source_table("t")
@@ -190,7 +215,12 @@ categories = merge_tables(tables=[categories, source_table("t")])
 
     let (conn, _dir) = build_model(code);
     clear_dcp_session();
-    assert_eq!(user_tables(&conn), vec!["categories".to_string(), "g".to_string()]);
-    let categories: i64 = conn.query_row("SELECT COUNT(*) FROM categories", [], |r| r.get(0)).unwrap();
+    assert_eq!(
+        user_tables(&conn),
+        vec!["categories".to_string(), "g".to_string()]
+    );
+    let categories: i64 = conn
+        .query_row("SELECT COUNT(*) FROM categories", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(categories, 1);
 }

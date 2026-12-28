@@ -64,7 +64,11 @@ mod tests {
             y
         "#;
         let v = run_ok(source);
-        assert_eq!(object_len(&v).expect("expected Object"), 3, "expected 3 keys");
+        assert_eq!(
+            object_len(&v).expect("expected Object"),
+            3,
+            "expected 3 keys"
+        );
         assert!(object_has_key_with_number(&v, "a", 1.0));
         assert!(object_has_key_with_number(&v, "b", 2.0));
         assert!(object_has_key_with_number(&v, "c", 3.0));

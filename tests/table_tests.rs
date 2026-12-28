@@ -1037,7 +1037,10 @@ mod tests {
             table_row_number(t, "RowNumber", "x")
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for invalid start_from type");
+        assert!(
+            result.is_err(),
+            "Expected error for invalid start_from type"
+        );
     }
 
     #[test]
@@ -1097,7 +1100,10 @@ mod tests {
             table_distinct(t, "Missing")
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for unknown distinct column");
+        assert!(
+            result.is_err(),
+            "Expected error for unknown distinct column"
+        );
     }
 
     #[test]
@@ -1109,7 +1115,10 @@ mod tests {
             table_distinct(t, 123)
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for invalid distinct columns type");
+        assert!(
+            result.is_err(),
+            "Expected error for invalid distinct columns type"
+        );
     }
 
     #[test]
@@ -1310,7 +1319,10 @@ mod tests {
             t.aggregate({x: {op: "sum", column: "Missing"}})
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for missing aggregate column");
+        assert!(
+            result.is_err(),
+            "Expected error for missing aggregate column"
+        );
     }
 
     #[test]
@@ -1320,7 +1332,10 @@ mod tests {
             t.aggregate(123)
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for invalid aggregate spec type");
+        assert!(
+            result.is_err(),
+            "Expected error for invalid aggregate spec type"
+        );
     }
 
     #[test]
@@ -1330,7 +1345,10 @@ mod tests {
             t.aggregate({x: {op: "any", column: "Amount", where: 1}})
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for non-callable any(where)");
+        assert!(
+            result.is_err(),
+            "Expected error for non-callable any(where)"
+        );
     }
 
     #[test]
@@ -1803,7 +1821,10 @@ mod tests {
             table([[9]], ["id"])!["x"] = [1]
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected parse error for non-variable table target");
+        assert!(
+            result.is_err(),
+            "Expected parse error for non-variable table target"
+        );
     }
 
     #[test]
@@ -1883,7 +1904,10 @@ mod tests {
             orders[["total"]]
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected TypeError for single-column array index");
+        assert!(
+            result.is_err(),
+            "Expected TypeError for single-column array index"
+        );
     }
 
     #[test]
@@ -2028,7 +2052,10 @@ mod tests {
             table_split_column(t, "id", bad, ["P1"])
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error when callback does not return array");
+        assert!(
+            result.is_err(),
+            "Expected error when callback does not return array"
+        );
     }
 
     #[test]

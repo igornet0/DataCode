@@ -1,4 +1,4 @@
-//! Stage 0 — generic decorators (parser/AST/compiler) and legacy decorator compatibility.
+//! Stage 0 — generic decorators (parser/AST/compiler), `@ws_route`, and removed legacy `route`.
 
 use data_code::run;
 
@@ -122,61 +122,6 @@ add(2, 3)
 }
 
 #[test]
-fn route_decorator_from_datacode_server_stamps_metadata_and_returns_callable() {
-    // `route` is not a keyword: it is imported from `datacode_server`, stamps route
-    // metadata on the function, and returns the function itself (still callable).
-    let src = r#"
-from datacode_server import route
-
-@route("GET", "/items/{id}")
-fn index() {
-    return "ok"
-}
-
-index()
-"#;
-    assert_eq!(eval(src).unwrap(), "ok");
-}
-
-#[test]
-fn route_decorator_stamps_metadata_via_vm() {
-    let src = r#"
-from datacode_server import route
-
-@route("POST", "/items")
-fn create(req) {
-    return "created"
-}
-
-create({})
-"#;
-    let out = data_code::run_with_vm(src).expect("run");
-    let (text, vm) = out;
-    assert_eq!(text.to_string(), "created");
-    let f = vm
-        .get_functions()
-        .iter()
-        .find(|f| f.name == "create")
-        .expect("create function");
-    assert_eq!(f.route_method.as_deref(), Some("POST"));
-    assert_eq!(f.route_path.as_deref(), Some("/items"));
-}
-
-#[test]
-fn route_decorator_is_ordinary_variable_after_import() {
-    // Decorator applied in variable form: `let deco = route(...); let wrapped = deco(fn)`.
-    let src = r#"
-from datacode_server import route
-
-let deco = route("GET", "/x")
-let handler = fn(req) => "hi " + req
-let wrapped = deco(handler)
-typeof(wrapped) + ":" + wrapped("bob")
-"#;
-    assert_eq!(eval(src).unwrap(), "function:hi bob");
-}
-
-#[test]
 fn ws_route_decorator_from_websocket_stamps_metadata() {
     let src = r#"
 from websocket import ws_route
@@ -199,7 +144,30 @@ ping({})
 }
 
 #[test]
-fn route_decorator_requires_import_from_datacode_server() {
+fn ws_route_decorator_validates_arguments() {
+    let bad_ws = r#"
+from websocket import ws_route
+ws_route("")
+"#;
+    let err = eval(bad_ws).unwrap_err().to_string();
+    assert!(err.contains("ws_route()"), "unexpected error: {err}");
+}
+
+#[test]
+fn removed_route_import_from_net_fails_with_missing_export() {
+    let err = eval("from net import route\n").unwrap_err().to_string();
+    assert!(
+        err.contains("has no attribute 'route'"),
+        "expected missing export error mentioning route, got: {err}"
+    );
+    assert!(
+        err.contains("Available: api, data, error, http, schema"),
+        "expected available exports without route, got: {err}"
+    );
+}
+
+#[test]
+fn legacy_route_decorator_is_undefined_without_import() {
     let src = r#"
 @route("GET", "/")
 fn index() {
@@ -210,53 +178,15 @@ index()
 "#;
     let err = eval(src).unwrap_err().to_string();
     assert!(
-        err.contains("route"),
+        err.contains("route") || err.contains("null"),
         "expected error mentioning route, got: {err}"
     );
 }
 
 #[test]
-fn route_decorator_not_exported_from_websocket() {
-    // `ws_route` lives in `websocket`, not `datacode_server`; `route` is not in `websocket` either.
+fn route_is_not_exported_from_net_star_import() {
     let src = r#"
-from websocket import route
-route("GET", "/")
-"#;
-    let err = eval(src).unwrap_err().to_string();
-    assert!(
-        err.contains("route"),
-        "expected import error mentioning route, got: {err}"
-    );
-}
-
-#[test]
-fn route_decorator_validates_arguments() {
-    let bad_method = r#"
-from datacode_server import route
-route(1, "/")
-"#;
-    let err = eval(bad_method).unwrap_err().to_string();
-    assert!(err.contains("route()"), "unexpected error: {err}");
-
-    let bad_path = r#"
-from datacode_server import route
-route("GET", 2)
-"#;
-    let err = eval(bad_path).unwrap_err().to_string();
-    assert!(err.contains("route()"), "unexpected error: {err}");
-
-    let bad_ws = r#"
-from websocket import ws_route
-ws_route("")
-"#;
-    let err = eval(bad_ws).unwrap_err().to_string();
-    assert!(err.contains("ws_route()"), "unexpected error: {err}");
-}
-
-#[test]
-fn route_decorator_star_import_from_datacode_server() {
-    let src = r#"
-from datacode_server import *
+from net import *
 
 @route("GET", "/star")
 fn star(req) {
@@ -265,7 +195,48 @@ fn star(req) {
 
 star({})
 "#;
-    assert_eq!(eval(src).unwrap(), "starred");
+    let err = eval(src).unwrap_err().to_string();
+    assert!(
+        err.contains("null") || err.contains("route"),
+        "expected star import to omit route, got: {err}"
+    );
+}
+
+#[test]
+fn route_is_not_exported_from_websocket() {
+    let err = eval("from websocket import route\n")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("has no attribute 'route'"),
+        "expected missing export error mentioning route, got: {err}"
+    );
+}
+
+#[test]
+fn removed_datacode_server_module_cannot_be_imported() {
+    let src = r#"
+from datacode_server import route
+route("GET", "/")
+"#;
+    let err = eval(src).unwrap_err().to_string();
+    assert!(
+        err.contains("datacode_server") || err.contains("Unknown module"),
+        "expected import error mentioning datacode_server, got: {err}"
+    );
+}
+
+#[test]
+fn removed_ws_module_cannot_be_imported() {
+    let src = r#"
+from ws import source_table
+source_table("orders")
+"#;
+    let err = eval(src).unwrap_err().to_string();
+    assert!(
+        err.contains("ws") || err.contains("Unknown module"),
+        "expected import error mentioning ws, got: {err}"
+    );
 }
 
 #[test]

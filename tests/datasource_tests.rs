@@ -23,8 +23,7 @@ mod tests {
 
     #[test]
     fn datasource_file_get_table_csv() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/test_data/datasource");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_data/datasource");
         let p = escape_path(&base);
         let src = format!(
             r#"
@@ -39,8 +38,7 @@ mod tests {
 
     #[test]
     fn datasource_file_get_table_json() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/test_data/datasource");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_data/datasource");
         let p = escape_path(&base);
         let src = format!(
             r#"
@@ -55,8 +53,7 @@ mod tests {
 
     #[test]
     fn datasource_file_request() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/test_data/datasource");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_data/datasource");
         let p = escape_path(&base);
         let src = format!(
             r#"
@@ -102,8 +99,7 @@ mod tests {
 
     #[test]
     fn datasource_typeof_isinstance() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/test_data/datasource");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_data/datasource");
         let p = escape_path(&base);
         let src = format!(
             r#"
@@ -128,8 +124,7 @@ mod tests {
 
     #[test]
     fn datasource_response_json() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/test_data/datasource");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_data/datasource");
         let p = escape_path(&base);
         let src = format!(
             r#"
@@ -146,7 +141,11 @@ mod tests {
     #[test]
     fn datasource_unsupported_type() {
         let err = run_err(r#"datasource({ type: "kafka", url: "localhost:9092" })"#);
-        assert!(err.contains("unknown") || err.contains("unsupported") || err.contains("DatasourceError"));
+        assert!(
+            err.contains("unknown")
+                || err.contains("unsupported")
+                || err.contains("DatasourceError")
+        );
     }
 
     #[test]
@@ -157,8 +156,7 @@ mod tests {
 
     #[test]
     fn datasource_ping_file() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/test_data/datasource");
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_data/datasource");
         let p = escape_path(&base);
         let src = format!(
             r#"

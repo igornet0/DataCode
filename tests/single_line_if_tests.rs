@@ -17,7 +17,11 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
         let mut parser = Parser::new(tokens);
-        assert!(parser.parse().is_err(), "Expected parse error for: {}", source);
+        assert!(
+            parser.parse().is_err(),
+            "Expected parse error for: {}",
+            source
+        );
     }
 
     fn assert_number(source: &str, expected: f64) {
@@ -42,7 +46,12 @@ mod tests {
     fn test_parse_single_line_if() {
         let stmts = parse("if x > 0: return 1");
         assert_eq!(stmts.len(), 1);
-        let Stmt::If { then_branch, else_branch, .. } = &stmts[0] else {
+        let Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } = &stmts[0]
+        else {
             panic!("Expected If");
         };
         assert_eq!(then_branch.len(), 1);
@@ -241,9 +250,8 @@ mod tests {
 
     #[test]
     fn test_parse_complex_if_condition_with_continue() {
-        let stmts = parse(
-            "fn f(rows, cols, nr, nc) { if !(0 <= nr < rows and 0 <= nc < cols): continue }",
-        );
+        let stmts =
+            parse("fn f(rows, cols, nr, nc) { if !(0 <= nr < rows and 0 <= nc < cols): continue }");
         assert_eq!(stmts.len(), 1);
         let Stmt::Function { body, .. } = &stmts[0] else {
             panic!("expected fn");

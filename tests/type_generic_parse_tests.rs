@@ -208,5 +208,4 @@ mod tests {
         let lb: TypePart = serde_json::from_str(&legacy_json).unwrap();
         assert!(matches!(lb, TypePart::TypeName(ref s) if s == "int"));
     }
-
 }

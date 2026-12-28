@@ -31,7 +31,11 @@ fn int_float_add_sub_mul() {
         ("let w = 3.0", "w * 2", "int 6"),
         ("let f = 0.1", "f + 0.2", "float 0.30000000000000004"),
         ("let f = 2.5", "1000000000000 + f", "float 1000000000002.5"),
-        ("let f = 0.5", "9007199254740993 * f", "int 4503599627370496"),
+        (
+            "let f = 0.5",
+            "9007199254740993 * f",
+            "int 4503599627370496",
+        ),
         ("let f = 2.5", "f / 2", "float 1.25"),
     ]);
 }
@@ -65,10 +69,22 @@ fn float_through_functions_containers_globals() {
     check(&[
         ("fn h(x) { return x + 1.5 }", "h(1)", "float 2.5"),
         ("fn h(x) { return x * 2.0 }", "h(2)", "int 4"),
-        ("fn h(x) { let c = 2.5\n return x - c }", "h(1)", "float -1.5"),
-        ("let g = 0\nfor i in range(10) { g = g + 0.25 }", "g", "float 2.5"),
+        (
+            "fn h(x) { let c = 2.5\n return x - c }",
+            "h(1)",
+            "float -1.5",
+        ),
+        (
+            "let g = 0\nfor i in range(10) { g = g + 0.25 }",
+            "g",
+            "float 2.5",
+        ),
         ("let a = [1 + 2.5, 2.5 * 3]", "a[0] + a[1]", "int 11"),
         ("let d = {\"k\": 2.5 - 1}", "d[\"k\"]", "float 1.5"),
-        ("let s = 0.0\nfor i in range(4) { let c = i + 2.5\n s = s + c }", "s", "int 16"),
+        (
+            "let s = 0.0\nfor i in range(4) { let c = i + 2.5\n s = s + c }",
+            "s",
+            "int 16",
+        ),
     ]);
 }

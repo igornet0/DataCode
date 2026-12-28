@@ -103,7 +103,13 @@ impl SetMap {
 
     /// Insert key if not present. Returns true when a new element was added.
     /// Pass `canonical` for whole numeric keys (maintains [`ObjectMap::integral_index`]).
-    pub fn insert<F>(&mut self, hash: KeyHash, key_id: ValueId, eq: F, canonical: Option<i64>) -> bool
+    pub fn insert<F>(
+        &mut self,
+        hash: KeyHash,
+        key_id: ValueId,
+        eq: F,
+        canonical: Option<i64>,
+    ) -> bool
     where
         F: Fn(ValueId) -> bool,
     {
@@ -156,9 +162,7 @@ impl SetMap {
     }
 
     pub fn iter_key_ids(&self) -> impl Iterator<Item = ValueId> + '_ {
-        self.inner
-            .iter_entries()
-            .map(|(_, key_id, _)| key_id)
+        self.inner.iter_entries().map(|(_, key_id, _)| key_id)
     }
 
     /// Removes and returns one arbitrary stored key id. Order is unspecified (depends on map iteration).
@@ -224,7 +228,14 @@ mod tests {
         }
         assert_eq!(added, 2000, "each canonical key should insert once");
         assert_eq!(s.len(), 2000);
-        assert_eq!(s.inner_ref().buckets_ref().values().map(|v| v.len()).sum::<usize>(), 0);
+        assert_eq!(
+            s.inner_ref()
+                .buckets_ref()
+                .values()
+                .map(|v| v.len())
+                .sum::<usize>(),
+            0
+        );
         for i in 0..2000i64 {
             assert!(s.contains_integral(i), "missing {}", i);
         }

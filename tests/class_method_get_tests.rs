@@ -1,8 +1,8 @@
 //! Class instance `.get(key)` must invoke user `fn get`, not plain-dict `ObjectGetIntegral`.
 
-use data_code::{compile, run, Value};
 use data_code::bytecode::OpCode;
 use data_code::common::numeric::IntValue;
+use data_code::{compile, run, Value};
 
 fn assert_int(source: &str, expected: i64) {
     match run(source) {

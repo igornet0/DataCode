@@ -3,8 +3,8 @@
 
 use crate::common::numeric::{FloatValue, IntValue};
 use crate::common::value::Value;
-use std::cell::OnceCell;
 use crate::common::value_store::IdBuildHasher;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -112,15 +112,18 @@ impl TypedColumn {
     pub fn values(&self) -> &[Value] {
         match self {
             TypedColumn::Mixed(v) => v.as_slice(),
-            TypedColumn::F64 { data, nulls, cells, kind } => {
-                cells.get_or_init(|| build_cells(data, nulls.as_deref(), |x| kind.cell(x)))
-            }
+            TypedColumn::F64 {
+                data,
+                nulls,
+                cells,
+                kind,
+            } => cells.get_or_init(|| build_cells(data, nulls.as_deref(), |x| kind.cell(x))),
             TypedColumn::I64 { data, nulls, cells } => cells.get_or_init(|| {
                 build_cells(data, nulls.as_deref(), |x| Value::Int(IntValue::Finite(x)))
             }),
-            TypedColumn::Dict { codes, dict, cells, .. } => {
-                cells.get_or_init(|| codes.iter().map(|&c| dict[c as usize].clone()).collect())
-            }
+            TypedColumn::Dict {
+                codes, dict, cells, ..
+            } => cells.get_or_init(|| codes.iter().map(|&c| dict[c as usize].clone()).collect()),
         }
     }
 
@@ -144,7 +147,9 @@ impl TypedColumn {
 
     pub fn as_f64_of(&self, want: F64Kind) -> Option<(&[f64], Option<&[bool]>)> {
         match self {
-            TypedColumn::F64 { data, nulls, kind, .. } if *kind == want => Some((data, nulls.as_deref())),
+            TypedColumn::F64 {
+                data, nulls, kind, ..
+            } if *kind == want => Some((data, nulls.as_deref())),
             _ => None,
         }
     }
@@ -160,7 +165,12 @@ impl TypedColumn {
     /// Codes, dictionary and null entry of a Dict column.
     pub fn as_dict(&self) -> Option<(&[u32], &[Value], Option<u32>)> {
         match self {
-            TypedColumn::Dict { codes, dict, null_code, .. } => Some((codes, dict, *null_code)),
+            TypedColumn::Dict {
+                codes,
+                dict,
+                null_code,
+                ..
+            } => Some((codes, dict, *null_code)),
             _ => None,
         }
     }
@@ -201,7 +211,9 @@ impl TypedColumn {
     pub fn cell(&self, i: usize) -> Value {
         match self {
             TypedColumn::Mixed(v) => v[i].clone(),
-            TypedColumn::F64 { data, nulls, kind, .. } => {
+            TypedColumn::F64 {
+                data, nulls, kind, ..
+            } => {
                 if nulls.as_ref().is_some_and(|n| n[i]) {
                     Value::Null
                 } else {
@@ -223,8 +235,12 @@ impl TypedColumn {
     pub fn is_null(&self, i: usize) -> bool {
         match self {
             TypedColumn::Mixed(v) => matches!(v[i], Value::Null),
-            TypedColumn::F64 { nulls, .. } | TypedColumn::I64 { nulls, .. } => nulls.as_ref().is_some_and(|n| n[i]),
-            TypedColumn::Dict { codes, null_code, .. } => *null_code == Some(codes[i]),
+            TypedColumn::F64 { nulls, .. } | TypedColumn::I64 { nulls, .. } => {
+                nulls.as_ref().is_some_and(|n| n[i])
+            }
+            TypedColumn::Dict {
+                codes, null_code, ..
+            } => *null_code == Some(codes[i]),
         }
     }
 
@@ -244,18 +260,30 @@ impl TypedColumn {
             out.contains(&true).then(|| Rc::from(out))
         }
         match self {
-            TypedColumn::Mixed(v) => TypedColumn::mixed(Rc::new(indices.iter().map(|&i| v[i].clone()).collect())),
-            TypedColumn::F64 { data, nulls, kind, .. } => TypedColumn::f64_of(
+            TypedColumn::Mixed(v) => {
+                TypedColumn::mixed(Rc::new(indices.iter().map(|&i| v[i].clone()).collect()))
+            }
+            TypedColumn::F64 {
+                data, nulls, kind, ..
+            } => TypedColumn::f64_of(
                 *kind,
                 indices.iter().map(|&i| data[i]).collect(),
                 mask(nulls, indices),
             ),
-            TypedColumn::I64 { data, nulls, .. } => {
-                TypedColumn::i64(indices.iter().map(|&i| data[i]).collect(), mask(nulls, indices))
-            }
-            TypedColumn::Dict { codes, dict, null_code, .. } => {
-                TypedColumn::dict(indices.iter().map(|&i| codes[i]).collect(), dict.clone(), *null_code)
-            }
+            TypedColumn::I64 { data, nulls, .. } => TypedColumn::i64(
+                indices.iter().map(|&i| data[i]).collect(),
+                mask(nulls, indices),
+            ),
+            TypedColumn::Dict {
+                codes,
+                dict,
+                null_code,
+                ..
+            } => TypedColumn::dict(
+                indices.iter().map(|&i| codes[i]).collect(),
+                dict.clone(),
+                *null_code,
+            ),
         }
     }
 
@@ -270,21 +298,36 @@ impl TypedColumn {
         }
         match self {
             TypedColumn::Mixed(v) => TypedColumn::mixed(Rc::new(
-                indices.iter().map(|i| i.map_or(Value::Null, |i| v[i].clone())).collect(),
+                indices
+                    .iter()
+                    .map(|i| i.map_or(Value::Null, |i| v[i].clone()))
+                    .collect(),
             )),
-            TypedColumn::F64 { data, nulls, kind, .. } => TypedColumn::f64_of(
+            TypedColumn::F64 {
+                data, nulls, kind, ..
+            } => TypedColumn::f64_of(
                 *kind,
                 indices.iter().map(|i| i.map_or(0.0, |i| data[i])).collect(),
                 mask(nulls, indices),
             ),
-            TypedColumn::I64 { data, nulls, .. } => {
-                TypedColumn::i64(indices.iter().map(|i| i.map_or(0, |i| data[i])).collect(), mask(nulls, indices))
-            }
-            TypedColumn::Dict { codes, dict, null_code, .. } => {
+            TypedColumn::I64 { data, nulls, .. } => TypedColumn::i64(
+                indices.iter().map(|i| i.map_or(0, |i| data[i])).collect(),
+                mask(nulls, indices),
+            ),
+            TypedColumn::Dict {
+                codes,
+                dict,
+                null_code,
+                ..
+            } => {
                 let (dict, nc) = match null_code {
                     Some(nc) => (dict.clone(), *nc),
                     None if indices.iter().all(Option::is_some) => {
-                        return TypedColumn::dict(indices.iter().map(|i| codes[i.unwrap()]).collect(), dict.clone(), None);
+                        return TypedColumn::dict(
+                            indices.iter().map(|i| codes[i.unwrap()]).collect(),
+                            dict.clone(),
+                            None,
+                        );
                     }
                     None => {
                         let mut d = dict.to_vec();
@@ -292,7 +335,11 @@ impl TypedColumn {
                         (Rc::from(d), dict.len() as u32)
                     }
                 };
-                TypedColumn::dict(indices.iter().map(|i| i.map_or(nc, |i| codes[i])).collect(), dict, Some(nc))
+                TypedColumn::dict(
+                    indices.iter().map(|i| i.map_or(nc, |i| codes[i])).collect(),
+                    dict,
+                    Some(nc),
+                )
             }
         }
     }
@@ -311,13 +358,18 @@ impl TypedColumn {
         };
         match self {
             TypedColumn::Mixed(v) => TypedColumn::mixed(Rc::new(v[r.clone()].to_vec())),
-            TypedColumn::F64 { data, nulls, kind, .. } => {
-                TypedColumn::f64_of(*kind, Rc::from(&data[r.clone()]), mask(nulls))
+            TypedColumn::F64 {
+                data, nulls, kind, ..
+            } => TypedColumn::f64_of(*kind, Rc::from(&data[r.clone()]), mask(nulls)),
+            TypedColumn::I64 { data, nulls, .. } => {
+                TypedColumn::i64(Rc::from(&data[r.clone()]), mask(nulls))
             }
-            TypedColumn::I64 { data, nulls, .. } => TypedColumn::i64(Rc::from(&data[r.clone()]), mask(nulls)),
-            TypedColumn::Dict { codes, dict, null_code, .. } => {
-                TypedColumn::dict(Rc::from(&codes[r.clone()]), dict.clone(), *null_code)
-            }
+            TypedColumn::Dict {
+                codes,
+                dict,
+                null_code,
+                ..
+            } => TypedColumn::dict(Rc::from(&codes[r.clone()]), dict.clone(), *null_code),
         }
     }
 
@@ -325,8 +377,18 @@ impl TypedColumn {
     /// through `ColumnBuilder`, so the result equals replacing cell by cell.
     pub fn replace_nulls(&self, with: &Value) -> TypedColumn {
         match (self, with) {
-            (TypedColumn::F64 { nulls: None, .. } | TypedColumn::I64 { nulls: None, .. }, _) => self.clone(),
-            (TypedColumn::F64 { data, nulls: Some(n), kind, .. }, _) => {
+            (TypedColumn::F64 { nulls: None, .. } | TypedColumn::I64 { nulls: None, .. }, _) => {
+                self.clone()
+            }
+            (
+                TypedColumn::F64 {
+                    data,
+                    nulls: Some(n),
+                    kind,
+                    ..
+                },
+                _,
+            ) => {
                 let fill = match (kind, with) {
                     (F64Kind::Number, Value::Number(x)) => Some(*x),
                     (F64Kind::Float, Value::Float(f)) => float_bits(*f),
@@ -335,23 +397,56 @@ impl TypedColumn {
                 match fill {
                     Some(x) => TypedColumn::f64_of(
                         *kind,
-                        data.iter().zip(n.iter()).map(|(&d, &null)| if null { x } else { d }).collect(),
+                        data.iter()
+                            .zip(n.iter())
+                            .map(|(&d, &null)| if null { x } else { d })
+                            .collect(),
                         None,
                     ),
                     None => self.replace_nulls_slow(with),
                 }
             }
-            (TypedColumn::I64 { data, nulls: Some(n), .. }, Value::Int(IntValue::Finite(x))) => TypedColumn::i64(
-                data.iter().zip(n.iter()).map(|(&d, &null)| if null { *x } else { d }).collect(),
+            (
+                TypedColumn::I64 {
+                    data,
+                    nulls: Some(n),
+                    ..
+                },
+                Value::Int(IntValue::Finite(x)),
+            ) => TypedColumn::i64(
+                data.iter()
+                    .zip(n.iter())
+                    .map(|(&d, &null)| if null { *x } else { d })
+                    .collect(),
                 None,
             ),
-            (TypedColumn::Dict { null_code: None, .. }, _) | (TypedColumn::Dict { .. }, Value::Null) => self.clone(),
-            (TypedColumn::Dict { codes, dict, null_code: Some(nc), .. }, Value::String(s)) => {
+            (
+                TypedColumn::Dict {
+                    null_code: None, ..
+                },
+                _,
+            )
+            | (TypedColumn::Dict { .. }, Value::Null) => self.clone(),
+            (
+                TypedColumn::Dict {
+                    codes,
+                    dict,
+                    null_code: Some(nc),
+                    ..
+                },
+                Value::String(s),
+            ) => {
                 let nc = *nc;
-                match dict.iter().position(|d| matches!(d, Value::String(x) if x == s)) {
+                match dict
+                    .iter()
+                    .position(|d| matches!(d, Value::String(x) if x == s))
+                {
                     // `with` already has an entry: point the null code at it.
                     Some(k) => TypedColumn::dict(
-                        codes.iter().map(|&c| if c == nc { k as u32 } else { c }).collect(),
+                        codes
+                            .iter()
+                            .map(|&c| if c == nc { k as u32 } else { c })
+                            .collect(),
                         dict.clone(),
                         None,
                     ),
@@ -369,7 +464,13 @@ impl TypedColumn {
                 }
                 TypedColumn::mixed(Rc::new(
                     v.iter()
-                        .map(|c| if matches!(c, Value::Null) { with.clone() } else { c.clone() })
+                        .map(|c| {
+                            if matches!(c, Value::Null) {
+                                with.clone()
+                            } else {
+                                c.clone()
+                            }
+                        })
                         .collect(),
                 ))
             }
@@ -381,7 +482,11 @@ impl TypedColumn {
         let len = self.len();
         let mut b = ColumnBuilder::with_capacity(len);
         for i in 0..len {
-            b.push(if self.is_null(i) { with.clone() } else { self.cell(i) });
+            b.push(if self.is_null(i) {
+                with.clone()
+            } else {
+                self.cell(i)
+            });
         }
         b.finish()
     }
@@ -455,14 +560,18 @@ fn short_eq(a: &[u8], b: &[u8]) -> bool {
 
 impl DictIndex {
     fn new() -> Self {
-        DictIndex { heads: HashMap::default(), next: Vec::new() }
+        DictIndex {
+            heads: HashMap::default(),
+            next: Vec::new(),
+        }
     }
 
     #[inline]
     fn find(&self, dict: &[Value], h: u64, s: &str) -> Option<u32> {
         let mut c = *self.heads.get(&h)?;
         while c != NO_CODE {
-            if matches!(&dict[c as usize], Value::String(t) if short_eq(t.as_bytes(), s.as_bytes())) {
+            if matches!(&dict[c as usize], Value::String(t) if short_eq(t.as_bytes(), s.as_bytes()))
+            {
                 return Some(c);
             }
             c = self.next[c as usize];
@@ -553,7 +662,12 @@ impl ColumnBuilder {
                 Value::Int(IntValue::Finite(x)) => push_typed(data, nulls, Some(x)),
                 other => self.to_mixed(other),
             },
-            BuildState::Dict { codes, dict, index, null_code } => match v {
+            BuildState::Dict {
+                codes,
+                dict,
+                index,
+                null_code,
+            } => match v {
                 Value::Null => {
                     let c = *null_code.get_or_insert_with(|| {
                         index.add(dict.len() as u32, None);
@@ -566,7 +680,9 @@ impl ColumnBuilder {
                     let h = str_hash(&s);
                     match index.find(dict, h, &s) {
                         Some(c) => codes.push(c),
-                        None if codes.len() >= DICT_PROBE && dict.len() * 20 >= codes.len() * 19 => {
+                        None if codes.len() >= DICT_PROBE
+                            && dict.len() * 20 >= codes.len() * 19 =>
+                        {
                             self.to_mixed(Value::String(s))
                         }
                         None => {
@@ -620,7 +736,12 @@ impl ColumnBuilder {
                         index.add(dict.len() as u32, Some(str_hash(&s)));
                         codes.push(dict.len() as u32);
                         dict.push(Value::String(s));
-                        self.state = BuildState::Dict { codes, dict, index, null_code };
+                        self.state = BuildState::Dict {
+                            codes,
+                            dict,
+                            index,
+                            null_code,
+                        };
                     }
                     other => self.to_mixed(other),
                 }
@@ -642,7 +763,10 @@ impl ColumnBuilder {
     /// `Value::String`, so a hit pushes exactly what `push(Value::String(s))` would.
     #[inline]
     pub fn push_known_str(&mut self, s: &str) -> bool {
-        if let BuildState::Dict { codes, dict, index, .. } = &mut self.state {
+        if let BuildState::Dict {
+            codes, dict, index, ..
+        } = &mut self.state
+        {
             if let Some(c) = index.find(dict, str_hash(s), s) {
                 codes.push(c);
                 return true;
@@ -657,7 +781,9 @@ impl ColumnBuilder {
         let mut out = Vec::with_capacity(self.cap);
         match std::mem::replace(&mut self.state, BuildState::Pending(0)) {
             BuildState::Pending(n) => out.resize(n, Value::Null),
-            BuildState::F64(data, nulls, kind) => out.extend(build_cells(&data, nulls.as_deref(), |x| kind.cell(x))),
+            BuildState::F64(data, nulls, kind) => {
+                out.extend(build_cells(&data, nulls.as_deref(), |x| kind.cell(x)))
+            }
             BuildState::I64(data, nulls) => out.extend(build_cells(&data, nulls.as_deref(), |x| {
                 Value::Int(IntValue::Finite(x))
             })),
@@ -671,9 +797,16 @@ impl ColumnBuilder {
     pub fn finish(self) -> TypedColumn {
         match self.state {
             BuildState::Pending(n) => TypedColumn::mixed(Rc::new(vec![Value::Null; n])),
-            BuildState::F64(data, nulls, kind) => TypedColumn::f64_of(kind, Rc::from(data), nulls.map(Rc::from)),
+            BuildState::F64(data, nulls, kind) => {
+                TypedColumn::f64_of(kind, Rc::from(data), nulls.map(Rc::from))
+            }
             BuildState::I64(data, nulls) => TypedColumn::i64(Rc::from(data), nulls.map(Rc::from)),
-            BuildState::Dict { codes, dict, null_code, index } => {
+            BuildState::Dict {
+                codes,
+                dict,
+                null_code,
+                index,
+            } => {
                 drop(index);
                 let strings = dict.len() - null_code.is_some() as usize;
                 if strings > DICT_SPARSE && strings * 2 > codes.len() {
@@ -696,7 +829,11 @@ impl ColumnBuilder {
     }
 }
 
-fn build_cells<T: Copy>(data: &[T], nulls: Option<&[bool]>, cell: impl Fn(T) -> Value) -> Vec<Value> {
+fn build_cells<T: Copy>(
+    data: &[T],
+    nulls: Option<&[bool]>,
+    cell: impl Fn(T) -> Value,
+) -> Vec<Value> {
     match nulls {
         None => data.iter().map(|&x| cell(x)).collect(),
         Some(nulls) => data
@@ -722,13 +859,19 @@ mod tests {
 
     #[test]
     fn f64_facade_with_nulls() {
-        let col = TypedColumn::f64(Rc::from(vec![1.5, 0.0, f64::NAN]), Some(Rc::from(vec![false, true, false])));
+        let col = TypedColumn::f64(
+            Rc::from(vec![1.5, 0.0, f64::NAN]),
+            Some(Rc::from(vec![false, true, false])),
+        );
         let v = col.values();
         assert_eq!(v.len(), 3);
         assert_eq!(v[0], Value::Float(FloatValue::Finite(1.5)));
         assert_eq!(v[1], Value::Null);
         assert!(matches!(v[2], Value::Float(FloatValue::NaN)));
-        assert!(std::ptr::eq(col.values().as_ptr(), v.as_ptr()), "cells are cached");
+        assert!(
+            std::ptr::eq(col.values().as_ptr(), v.as_ptr()),
+            "cells are cached"
+        );
         assert!(col.as_mixed().is_none());
     }
 
@@ -737,7 +880,10 @@ mod tests {
         let col = TypedColumn::i64(Rc::from(vec![3, -4]), None);
         assert_eq!(
             col.values(),
-            &[Value::Int(IntValue::Finite(3)), Value::Int(IntValue::Finite(-4))]
+            &[
+                Value::Int(IntValue::Finite(3)),
+                Value::Int(IntValue::Finite(-4))
+            ]
         );
         assert_eq!(col.to_shared_values().len(), 2);
     }
@@ -758,25 +904,49 @@ mod tests {
     fn builder_picks_variant() {
         assert!(build(vec![f(1.5), f(2.0)]).as_f64().is_some());
         assert!(build(vec![i(1), i(2)]).as_i64().is_some());
-        assert!(build(vec![i(1), f(2.0)]).as_mixed().is_some(), "int/float mix stays Mixed");
+        assert!(
+            build(vec![i(1), f(2.0)]).as_mixed().is_some(),
+            "int/float mix stays Mixed"
+        );
         assert!(build(vec![f(1.0), i(2)]).as_mixed().is_some());
         assert!(build(vec![Value::Number(1.0)]).as_number().is_some());
-        assert!(build(vec![Value::Number(1.0)]).as_f64().is_none(), "Number is not Float");
-        assert!(build(vec![Value::Number(1.0), f(2.0)]).as_mixed().is_some(), "Number/Float mix stays Mixed");
+        assert!(
+            build(vec![Value::Number(1.0)]).as_f64().is_none(),
+            "Number is not Float"
+        );
+        assert!(
+            build(vec![Value::Number(1.0), f(2.0)]).as_mixed().is_some(),
+            "Number/Float mix stays Mixed"
+        );
         assert!(build(vec![f(1.0), Value::Number(2.0)]).as_mixed().is_some());
         assert!(build(vec![Value::Number(1.0), i(2)]).as_mixed().is_some());
-        assert!(build(vec![Value::Null, Value::Null]).as_mixed().is_some(), "all-null stays Mixed");
+        assert!(
+            build(vec![Value::Null, Value::Null]).as_mixed().is_some(),
+            "all-null stays Mixed"
+        );
         assert!(build(vec![]).as_mixed().is_some());
     }
 
     #[test]
     fn builder_round_trips_cells() {
         let cases = vec![
-            vec![Value::Null, f(1.5), Value::Null, f(f64::NAN), f(f64::INFINITY), f(f64::NEG_INFINITY)],
+            vec![
+                Value::Null,
+                f(1.5),
+                Value::Null,
+                f(f64::NAN),
+                f(f64::INFINITY),
+                f(f64::NEG_INFINITY),
+            ],
             vec![Value::Null, Value::Null, i(7), Value::Null, i(i64::MIN)],
             vec![i(1), Value::Null, f(2.5), Value::Null],
             vec![Value::Null, i(1), Value::Number(2.0)],
-            vec![Value::Null, Value::Number(2.5), Value::Number(f64::NAN), Value::Number(f64::INFINITY)],
+            vec![
+                Value::Null,
+                Value::Number(2.5),
+                Value::Number(f64::NAN),
+                Value::Number(f64::INFINITY),
+            ],
             vec![Value::Number(1.0), Value::Null, f(2.0)],
             vec![f(1.0), Value::Float(FloatValue::Finite(f64::INFINITY))],
         ];
@@ -796,7 +966,10 @@ mod tests {
         let (data, nulls) = col.as_f64().unwrap();
         assert_eq!(data.len(), 2);
         assert_eq!(nulls, Some(&[true, false][..]));
-        assert!(build(vec![f(2.0), f(3.0)]).as_f64().unwrap().1.is_none(), "no nulls, no mask");
+        assert!(
+            build(vec![f(2.0), f(3.0)]).as_f64().unwrap().1.is_none(),
+            "no nulls, no mask"
+        );
     }
 
     fn s(x: &str) -> Value {
@@ -814,7 +987,10 @@ mod tests {
         assert_eq!(col.values(), &vals[..]);
         assert!(col.is_null(3) && !col.is_null(1));
         assert_eq!(col.cell(4), s("a"));
-        assert!(build(vec![s("a"), i(1)]).as_mixed().is_some(), "string/int mix stays Mixed");
+        assert!(
+            build(vec![s("a"), i(1)]).as_mixed().is_some(),
+            "string/int mix stays Mixed"
+        );
         assert!(build(vec![i(1), s("a")]).as_mixed().is_some());
         assert_eq!(build(vec![s("a"), s("a")]).as_dict().unwrap().2, None);
     }
@@ -852,7 +1028,10 @@ mod tests {
         assert_eq!(g.values(), &[s("x"), Value::Null, s("y")]);
         let sl = col.slice(1, 2);
         assert_eq!(sl.values(), &[Value::Null, s("y")]);
-        assert!(std::ptr::eq(col.as_dict().unwrap().1, g.as_dict().unwrap().1));
+        assert!(std::ptr::eq(
+            col.as_dict().unwrap().1,
+            g.as_dict().unwrap().1
+        ));
     }
 
     #[test]

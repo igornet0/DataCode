@@ -1,11 +1,12 @@
-//! Integration tests for `ws` module and DCP Arrow tables.
+//! Integration tests for the `dcp` module and DCP Arrow tables.
 
 use data_code::dcp::{
     arrow_ipc_to_table, clear_dcp_session, set_dcp_metadata, set_dcp_tables, set_dcp_vfs,
     DcpDecoder, DcpTables, DcpVfs,
 };
+use data_code::infra::runtime_state::{set_use_ve, take_native_error};
+use data_code::infra::websocket::output_capture::OutputCapture;
 use data_code::run_with_vm;
-use data_code::websocket::{output_capture::OutputCapture, set_use_ve, take_native_error};
 use std::fs;
 use std::sync::Arc;
 
@@ -41,11 +42,11 @@ fn decode_with_table_fixture() {
 }
 
 #[test]
-fn ws_source_table_integration() {
+fn dcp_source_table_integration() {
     mount_table_session();
 
     let code = r#"
-from ws import source_table, tables, package_info
+from dcp import source_table, tables, package_info
 
 print("tables:", tables())
 global orders = source_table("orders", ["id", "date", "value"])
@@ -73,11 +74,11 @@ print("info:", package_info())
 }
 
 #[test]
-fn ws_star_import_source_table() {
+fn dcp_star_import_source_table() {
     mount_table_session();
 
     let code = r#"
-from ws import *
+from dcp import *
 print("tables:", tables())
 global orders = source_table("orders", ["id", "date", "value"])
 print("rows:", len(orders))
@@ -100,11 +101,11 @@ print("rows:", len(orders))
 }
 
 #[test]
-fn ws_source_table_missing_column_errors() {
+fn dcp_source_table_missing_column_errors() {
     mount_table_session();
 
     let code = r#"
-from ws import source_table
+from dcp import source_table
 global t = source_table("orders", ["missing_col"])
 "#;
 
@@ -116,12 +117,12 @@ global t = source_table("orders", ["missing_col"])
 }
 
 #[test]
-fn ws_no_session_errors() {
+fn dcp_no_session_errors() {
     clear_dcp_session();
     set_use_ve(true);
 
     let code = r#"
-from ws import tables
+from dcp import tables
 print(tables())
 "#;
 
@@ -132,11 +133,27 @@ print(tables())
 }
 
 #[test]
-fn ws_package_info_no_path_leaks() {
+fn removed_ws_import_is_rejected() {
+    let code = r#"
+from ws import source_table
+global orders = source_table("orders")
+"#;
+    let text = match run_with_vm(code) {
+        Ok(_) => panic!("from ws import must fail"),
+        Err(err) => err.to_string(),
+    };
+    assert!(
+        text.contains("ws") || text.contains("Unknown module"),
+        "expected error mentioning ws, got: {text}"
+    );
+}
+
+#[test]
+fn dcp_package_info_no_path_leaks() {
     mount_table_session();
 
     let code = r#"
-from ws import package_info, assets
+from dcp import package_info, assets
 global info = package_info()
 global paths = assets()
 print("safe")

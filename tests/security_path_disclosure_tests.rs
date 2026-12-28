@@ -55,7 +55,11 @@ impl Drop for CwdProbe {
 }
 
 fn lines(output: &str) -> Vec<&str> {
-    output.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -86,7 +90,10 @@ print(p.exists)
     let resp = run_session(code, &[("data/input.csv", SAMPLE_CSV)]);
     assert!(resp.success, "{}", resp.raw);
     assert_no_server_path(&resp, "path() display");
-    assert_eq!(lines(&resp.output), ["./data/input.csv", "./data", "input.csv", "true"]);
+    assert_eq!(
+        lines(&resp.output),
+        ["./data/input.csv", "./data", "input.csv", "true"]
+    );
 }
 
 #[test]
@@ -96,13 +103,26 @@ for f in list_files(path("data")) {
     print(f)
 }
 "#;
-    let resp = run_session(code, &[("data/input.csv", SAMPLE_CSV), ("data/sub/more.csv", SAMPLE_CSV)]);
+    let resp = run_session(
+        code,
+        &[
+            ("data/input.csv", SAMPLE_CSV),
+            ("data/sub/more.csv", SAMPLE_CSV),
+        ],
+    );
     assert!(resp.success, "{}", resp.raw);
     assert_no_server_path(&resp, "list_files()");
     let printed = lines(&resp.output);
-    assert!(!printed.is_empty(), "list_files printed nothing: {}", resp.raw);
+    assert!(
+        !printed.is_empty(),
+        "list_files printed nothing: {}",
+        resp.raw
+    );
     for line in &printed {
-        assert!(line.starts_with("./data"), "list_files entry must be './data/…', got {line:?}");
+        assert!(
+            line.starts_with("./data"),
+            "list_files entry must be './data/…', got {line:?}"
+        );
     }
 }
 
@@ -129,16 +149,27 @@ fn missing_file_error_uses_relative_path() {
 
 #[test]
 fn path_traversal_is_rejected_without_disclosure() {
-    let resp = run_session("t = read_file(path(\"../../../../etc/hosts\"))\nprint(t)", &[]);
+    let resp = run_session(
+        "t = read_file(path(\"../../../../etc/hosts\"))\nprint(t)",
+        &[],
+    );
     assert_no_server_path(&resp, "read_file(../../etc/hosts)");
-    assert!(!resp.raw.contains("localhost"), "traversal read a server file: {}", resp.raw);
+    assert!(
+        !resp.raw.contains("localhost"),
+        "traversal read a server file: {}",
+        resp.raw
+    );
 }
 
 #[test]
 fn absolute_path_outside_virtual_env_is_rejected() {
     let resp = run_session("t = read_file(path(\"/etc/hosts\"))\nprint(t)", &[]);
     assert_no_server_path(&resp, "read_file(/etc/hosts)");
-    assert!(!resp.raw.contains("localhost"), "absolute read reached a server file: {}", resp.raw);
+    assert!(
+        !resp.raw.contains("localhost"),
+        "absolute read reached a server file: {}",
+        resp.raw
+    );
 }
 
 #[test]
@@ -164,9 +195,8 @@ fn save_in_session_is_denied_and_creates_nothing() {
     let name = "dc_security_probe_out.csv";
     let probe = CwdProbe::new(&[name]);
 
-    let code = format!(
-        "t = table([[1, \"a\"]], [\"id\", \"name\"])\nr = save(t, \"{name}\")\nprint(r)"
-    );
+    let code =
+        format!("t = table([[1, \"a\"]], [\"id\", \"name\"])\nr = save(t, \"{name}\")\nprint(r)");
     let resp = run_session(&code, &[]);
     assert_no_server_path(&resp, "save()");
     assert!(
@@ -175,7 +205,11 @@ fn save_in_session_is_denied_and_creates_nothing() {
         probe.created(),
         resp.raw
     );
-    assert!(!resp.success, "save() must be denied in a DCP session: {}", resp.raw);
+    assert!(
+        !resp.success,
+        "save() must be denied in a DCP session: {}",
+        resp.raw
+    );
 }
 
 #[test]
@@ -193,7 +227,11 @@ fn table_save_methods_are_denied_and_create_nothing() {
         probe.created(),
         resp.raw
     );
-    assert!(!resp.success, "table save must be denied in a DCP session: {}", resp.raw);
+    assert!(
+        !resp.success,
+        "table save must be denied in a DCP session: {}",
+        resp.raw
+    );
 }
 
 #[test]
@@ -212,16 +250,27 @@ fn system_fs_write_is_denied_and_creates_nothing() {
 
 #[test]
 fn read_only_session_creates_no_virtual_env_folder() {
-    let before: Vec<_> = std::fs::read_dir(".").unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+    let before: Vec<_> = std::fs::read_dir(".")
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name())
+        .collect();
     let resp = run_session(
         "t = read(path(\"data/input.csv\"))\nprint(len(t))\nprint(getcwd())",
         &[("data/input.csv", SAMPLE_CSV)],
     );
     assert!(resp.success, "{}", resp.raw);
-    let after: Vec<_> = std::fs::read_dir(".").unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+    let after: Vec<_> = std::fs::read_dir(".")
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name())
+        .collect();
     let created: Vec<_> = after.iter().filter(|n| !before.contains(n)).collect();
     assert!(
-        created.iter().all(|n| !n.to_string_lossy().contains("session") && !n.to_string_lossy().starts_with(".ve")),
+        created
+            .iter()
+            .all(|n| !n.to_string_lossy().contains("session")
+                && !n.to_string_lossy().starts_with(".ve")),
         "read-only session created {created:?}"
     );
 }
@@ -236,12 +285,18 @@ fn run_system(expr: &str) -> Response {
 
 #[test]
 fn system_home_dir_is_not_disclosed() {
-    assert_no_server_path(&run_system("system.env.get_home_dir()"), "system.env.get_home_dir()");
+    assert_no_server_path(
+        &run_system("system.env.get_home_dir()"),
+        "system.env.get_home_dir()",
+    );
 }
 
 #[test]
 fn system_temp_dir_is_not_disclosed() {
-    assert_no_server_path(&run_system("system.env.get_temp_dir()"), "system.env.get_temp_dir()");
+    assert_no_server_path(
+        &run_system("system.env.get_temp_dir()"),
+        "system.env.get_temp_dir()",
+    );
 }
 
 #[test]
@@ -251,20 +306,35 @@ fn system_env_does_not_expose_server_secrets() {
     std::env::set_var(key, secret);
     let resp = run_system(&format!("system.env.get(\"{key}\")"));
     std::env::remove_var(key);
-    assert!(!resp.raw.contains(secret), "server environment variable reached the client: {}", resp.raw);
+    assert!(
+        !resp.raw.contains(secret),
+        "server environment variable reached the client: {}",
+        resp.raw
+    );
 }
 
 #[test]
 fn system_env_variables_do_not_disclose_paths() {
     for key in ["HOME", "PWD", "TMPDIR", "CARGO_MANIFEST_DIR", "PATH"] {
-        assert_no_server_path(&run_system(&format!("system.env.get(\"{key}\")")), &format!("system.env.get({key})"));
+        assert_no_server_path(
+            &run_system(&format!("system.env.get(\"{key}\")")),
+            &format!("system.env.get({key})"),
+        );
     }
 }
 
 #[test]
 fn system_runtime_paths_are_not_disclosed() {
-    for f in ["get_module_path", "get_venv_path", "get_dpm_env_base", "get_dpm_env_root"] {
-        assert_no_server_path(&run_system(&format!("system.runtime.{f}()")), &format!("system.runtime.{f}()"));
+    for f in [
+        "get_module_path",
+        "get_venv_path",
+        "get_dpm_env_base",
+        "get_dpm_env_root",
+    ] {
+        assert_no_server_path(
+            &run_system(&format!("system.runtime.{f}()")),
+            &format!("system.runtime.{f}()"),
+        );
     }
 }
 
@@ -278,21 +348,35 @@ fn system_process_exec_cannot_reveal_working_directory() {
 fn system_fs_read_cannot_reach_server_files() {
     let resp = run_system("system.fs.read(\"/etc/hosts\")");
     assert_no_server_path(&resp, "system.fs.read(/etc/hosts)");
-    assert!(!resp.raw.contains("localhost"), "system.fs.read reached a server file: {}", resp.raw);
+    assert!(
+        !resp.raw.contains("localhost"),
+        "system.fs.read reached a server file: {}",
+        resp.raw
+    );
 }
 
 #[test]
 fn system_host_identity_is_not_disclosed() {
-    let username = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
+    let username = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_default();
     let hostname = hostname_of_this_machine();
     for expr in ["system.env.get_username()", "system.env.get_hostname()"] {
         let resp = run_system(expr);
         assert_no_server_path(&resp, expr);
         if username.len() > 1 {
-            assert!(!resp.output.contains(&username), "{expr} disclosed the server user: {}", resp.raw);
+            assert!(
+                !resp.output.contains(&username),
+                "{expr} disclosed the server user: {}",
+                resp.raw
+            );
         }
         if hostname.len() > 1 {
-            assert!(!resp.output.contains(&hostname), "{expr} disclosed the server host name: {}", resp.raw);
+            assert!(
+                !resp.output.contains(&hostname),
+                "{expr} disclosed the server host name: {}",
+                resp.raw
+            );
         }
     }
 }
@@ -304,7 +388,10 @@ fn system_network_details_are_not_disclosed() {
         assert_no_server_path(&resp, expr);
         let output = resp.output.trim();
         assert!(
-            output.is_empty() || output == "null" || output == "[]" || output.starts_with("permission denied"),
+            output.is_empty()
+                || output == "null"
+                || output == "[]"
+                || output.starts_with("permission denied"),
             "{expr} disclosed server network details: {}",
             resp.raw
         );

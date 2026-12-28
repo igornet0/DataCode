@@ -119,5 +119,9 @@ len(s)
     );
     let start = Instant::now();
     assert_number(&source, n as f64);
-    println!("bench_set_add_integral_loop: n={} elapsed={:?}", n, start.elapsed());
+    println!(
+        "bench_set_add_integral_loop: n={} elapsed={:?}",
+        n,
+        start.elapsed()
+    );
 }

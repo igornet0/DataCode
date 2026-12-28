@@ -67,14 +67,8 @@ mod tests {
         let yaml_path = dir.path().join("app.yaml");
         fs::write(&yaml_path, "title: demo\nversion: 1\n").unwrap();
 
-        let toml_src = format!(
-            r#"typeof(read("{}"))"#,
-            escape_path(&toml_path)
-        );
-        let yaml_src = format!(
-            r#"typeof(read("{}"))"#,
-            escape_path(&yaml_path)
-        );
+        let toml_src = format!(r#"typeof(read("{}"))"#, escape_path(&toml_path));
+        let yaml_src = format!(r#"typeof(read("{}"))"#, escape_path(&yaml_path));
         assert_string(&run_ok(&toml_src), "object");
         assert_string(&run_ok(&yaml_src), "object");
     }

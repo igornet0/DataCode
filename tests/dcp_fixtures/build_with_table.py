@@ -17,7 +17,7 @@ HEADER_SIZE = 64
 STRING_POOL_OFFSET = 64
 
 CODE = (
-    'from ws import source_table, tables, package_info\n'
+    'from dcp import source_table, tables, package_info\n'
     'print("tables:", tables())\n'
     'global orders = source_table("orders", ["id", "date", "value"])\n'
     'print("rows:", len(orders))\n'

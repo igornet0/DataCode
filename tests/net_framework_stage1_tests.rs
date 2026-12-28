@@ -106,6 +106,93 @@ submit()
 }
 
 #[test]
+fn router_decorators_and_include_router_register_prefixed_routes() {
+    let src = r#"
+from net import api
+app = api.App()
+router = api.Router(prefix = "/users", tags = "users")
+
+@router.get("/{id}")
+fn get_user(id) {
+    return {"id": id, "name": "Алекс"}
+}
+
+@router.post("/{id}")
+fn update_user(id) {
+    return {"id": id, "updated": true}
+}
+
+app.include_router(router, prefix = "/api")
+"#;
+    let (_, vm) = run_with_vm(src).unwrap();
+    let reg = vm.web_registry();
+    assert_eq!(reg.apps.len(), 1);
+    assert_eq!(reg.routers.len(), 1);
+    assert_eq!(reg.routers[0].prefix.as_deref(), Some("/users"));
+    assert_eq!(reg.routers[0].tags, vec!["users".to_string()]);
+    assert!(reg.routers[0].mounted);
+    assert_eq!(reg.routers[0].mount_prefix.as_deref(), Some("/api"));
+
+    assert_eq!(reg.routes.len(), 2);
+    for route in &reg.routes {
+        assert_eq!(route.app_id, reg.apps[0].id);
+        assert_eq!(route.router_id, Some(reg.routers[0].id));
+        assert_eq!(route.template, "/api/users/{id}");
+        assert!(
+            route.tags.contains(&"users".to_string()),
+            "{:?}",
+            route.tags
+        );
+    }
+    assert_eq!(reg.routes[0].method, "GET");
+    assert_eq!(reg.routes[1].method, "POST");
+}
+
+#[test]
+fn routes_registered_after_include_router_receive_mount_prefix() {
+    let src = r#"
+from net import api
+app = api.App()
+router = api.Router(prefix = "/items", tags = "items")
+app.include_router(router, prefix = "/v1")
+
+@router.get("/{item_id}")
+fn item(item_id) {
+    return item_id
+}
+"#;
+    let (_, vm) = run_with_vm(src).unwrap();
+    let reg = vm.web_registry();
+    assert_eq!(reg.routes.len(), 1);
+    assert_eq!(reg.routes[0].template, "/v1/items/{item_id}");
+    assert_eq!(reg.routes[0].app_id, reg.apps[0].id);
+    assert_eq!(reg.routes[0].tags, vec!["items".to_string()]);
+}
+
+#[test]
+fn include_router_without_prefix_keeps_router_prefix() {
+    let src = r#"
+from net import api
+app = api.App()
+router = api.Router(prefix = "/tasks", tags = "tasks")
+
+@router.put("/{id}")
+fn update_task(id) {
+    return id
+}
+
+app.include_router(router)
+"#;
+    let (_, vm) = run_with_vm(src).unwrap();
+    let reg = vm.web_registry();
+    assert_eq!(reg.routes.len(), 1);
+    assert_eq!(reg.routes[0].method, "PUT");
+    assert_eq!(reg.routes[0].template, "/tasks/{id}");
+    assert_eq!(reg.routes[0].app_id, reg.apps[0].id);
+    assert_eq!(reg.routes[0].tags, vec!["tasks".to_string()]);
+}
+
+#[test]
 fn schema_validators_return_host_objects() {
     let src = r#"
 from net import schema

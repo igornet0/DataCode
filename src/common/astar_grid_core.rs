@@ -98,8 +98,7 @@ pub fn astar_grid_blocked(
     }
 
     let blocked = |id: u32| {
-        is_blocked_bits(blocked_bits, id)
-            || blocked_set.is_some_and(|s| is_blocked_hash(s, id))
+        is_blocked_bits(blocked_bits, id) || blocked_set.is_some_and(|s| is_blocked_hash(s, id))
     };
 
     let start_id = start.0 * cols + start.1;

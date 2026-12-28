@@ -97,11 +97,20 @@ mod tests {
 
     /// Edge operands around the i32 immediate boundary (inline vs boxed result).
     const EDGE: [i64; 14] = [
-        0, 1, -1, 7, -8,
-        i32::MAX as i64, i32::MIN as i64,
-        i32::MAX as i64 + 1, i32::MIN as i64 - 1,
-        1 << 40, -(1 << 40),
-        0x7fff_ffff_ffff, i64::MAX, i64::MIN + 1,
+        0,
+        1,
+        -1,
+        7,
+        -8,
+        i32::MAX as i64,
+        i32::MIN as i64,
+        i32::MAX as i64 + 1,
+        i32::MIN as i64 - 1,
+        1 << 40,
+        -(1 << 40),
+        0x7fff_ffff_ffff,
+        i64::MAX,
+        i64::MIN + 1,
     ];
 
     // Integer literals are parsed through f64, so |n| > 2^53 cannot be written

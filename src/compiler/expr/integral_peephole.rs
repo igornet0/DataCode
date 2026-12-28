@@ -17,7 +17,8 @@ pub fn expr_may_be_integral(expr: &Expr) -> bool {
             ..
         } => n.is_finite() && n.fract() == 0.0,
         Expr::Literal {
-            value: Value::Int(_), ..
+            value: Value::Int(_),
+            ..
         } => true,
         Expr::Variable { .. } => true,
         Expr::Binary { .. } | Expr::Unary { .. } => true,

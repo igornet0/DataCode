@@ -62,8 +62,14 @@ impl JoinKeyPlan {
         let mut left_indices = Vec::with_capacity(keys.len());
         let mut right_indices = Vec::with_capacity(keys.len());
         for key in keys {
-            let li = left_table.headers().iter().position(|h| h == &key.left_col)?;
-            let ri = right_table.headers().iter().position(|h| h == &key.right_col)?;
+            let li = left_table
+                .headers()
+                .iter()
+                .position(|h| h == &key.left_col)?;
+            let ri = right_table
+                .headers()
+                .iter()
+                .position(|h| h == &key.right_col)?;
             left_indices.push(li);
             right_indices.push(ri);
         }
@@ -97,12 +103,7 @@ enum JoinIndex<'a> {
 }
 
 impl<'a> JoinIndex<'a> {
-    fn contains(
-        &self,
-        row: &[Value],
-        key_indices: &[usize],
-        nulls_equal: bool,
-    ) -> bool {
+    fn contains(&self, row: &[Value], key_indices: &[usize], nulls_equal: bool) -> bool {
         match self {
             JoinIndex::Numeric(map) => extract_numeric_key(row, key_indices, nulls_equal)
                 .map(|k| map.contains_key(&k))
@@ -303,7 +304,11 @@ fn asof_backward_idx(times: &[f64], target: f64) -> Option<usize> {
             hi = mid;
         }
     }
-    if lo == 0 { None } else { Some(lo - 1) }
+    if lo == 0 {
+        None
+    } else {
+        Some(lo - 1)
+    }
 }
 
 /// First index in sorted `times` with `times[i] >= target` (forward asof).
@@ -321,7 +326,11 @@ fn asof_forward_idx(times: &[f64], target: f64) -> Option<usize> {
             hi = mid;
         }
     }
-    if lo >= times.len() { None } else { Some(lo) }
+    if lo >= times.len() {
+        None
+    } else {
+        Some(lo)
+    }
 }
 
 /// Nearest by absolute distance; ties prefer the earlier index.
@@ -335,7 +344,11 @@ fn asof_nearest_idx(times: &[f64], target: f64) -> Option<usize> {
         (Some(b), Some(f)) => {
             let db = (target - times[b]).abs();
             let df = (times[f] - target).abs();
-            if db <= df { Some(b) } else { Some(f) }
+            if db <= df {
+                Some(b)
+            } else {
+                Some(f)
+            }
         }
         (Some(b), None) => Some(b),
         (None, Some(f)) => Some(f),
@@ -474,7 +487,9 @@ fn join_typed_columns(table: &Table) -> Vec<TypedColumn> {
     }
     let rows = table.rows_ref().unwrap();
     let n = table.headers().len();
-    let mut builders: Vec<ColumnBuilder> = (0..n).map(|_| ColumnBuilder::with_capacity(rows.len())).collect();
+    let mut builders: Vec<ColumnBuilder> = (0..n)
+        .map(|_| ColumnBuilder::with_capacity(rows.len()))
+        .collect();
     for row in rows.iter() {
         for (b, v) in builders.iter_mut().zip(row) {
             b.push(v.clone());
@@ -514,7 +529,10 @@ fn typed_join(
     };
 
     let mut scratch: Vec<Value> = vec![Value::Null; left_cols.len()];
-    match (plan.left_indices.as_slice(), plan.left_indices.first().map(|&k| left_cols[k].as_dict())) {
+    match (
+        plan.left_indices.as_slice(),
+        plan.left_indices.first().map(|&k| left_cols[k].as_dict()),
+    ) {
         // Single dictionary key: one index lookup per distinct code.
         ([k], Some(Some((codes, dict, _)))) => {
             let mut per_code: Vec<Option<Option<&Vec<usize>>>> = vec![None; dict.len()];
@@ -531,7 +549,10 @@ fn typed_join(
                 for &k in &plan.left_indices {
                     scratch[k] = left_cols[k].cell(i);
                 }
-                emit(i, right_index.lookup(&scratch, &plan.left_indices, nulls_equal));
+                emit(
+                    i,
+                    right_index.lookup(&scratch, &plan.left_indices, nulls_equal),
+                );
             }
         }
     }
@@ -547,7 +568,9 @@ fn typed_join(
             col.gather_opt(&right_idx)
         });
     }
-    Some(Value::Table(Rc::new(RefCell::new(Table::from_typed_columns(headers, columns)))))
+    Some(Value::Table(Rc::new(RefCell::new(
+        Table::from_typed_columns(headers, columns),
+    ))))
 }
 
 // Выполнение INNER JOIN
@@ -564,7 +587,15 @@ fn perform_inner_join(
     };
     let right_index = build_join_index(right_table, &plan.right_indices, nulls_equal);
     let result_headers = join_result_headers(left_table, right_table, left_alias, right_alias);
-    if let Some(v) = typed_join(left_table, right_table, &plan, &right_index, nulls_equal, false, result_headers.clone()) {
+    if let Some(v) = typed_join(
+        left_table,
+        right_table,
+        &plan,
+        &right_index,
+        nulls_equal,
+        false,
+        result_headers.clone(),
+    ) {
         return v;
     }
     let left_cols = left_table.headers().len();
@@ -600,7 +631,15 @@ fn perform_left_join(
     };
     let right_index = build_join_index(right_table, &plan.right_indices, nulls_equal);
     let result_headers = join_result_headers(left_table, right_table, left_alias, right_alias);
-    if let Some(v) = typed_join(left_table, right_table, &plan, &right_index, nulls_equal, true, result_headers.clone()) {
+    if let Some(v) = typed_join(
+        left_table,
+        right_table,
+        &plan,
+        &right_index,
+        nulls_equal,
+        true,
+        result_headers.clone(),
+    ) {
         return v;
     }
     let left_cols = left_table.headers().len();
@@ -680,7 +719,8 @@ fn perform_full_join(
     let right_cols = right_table.headers().len();
     let null_left_row: Vec<Value> = vec![Value::Null; left_cols];
     let null_right_row: Vec<Value> = vec![Value::Null; right_cols];
-    let mut builder = FlatJoinBuilder::new(left_table.len() + right_table.len(), left_cols, right_cols);
+    let mut builder =
+        FlatJoinBuilder::new(left_table.len() + right_table.len(), left_cols, right_cols);
     let mut matched_right_indices = HashSet::new();
 
     let left_rr = left_table.rows_ref().unwrap();
@@ -825,7 +865,7 @@ pub fn native_table_join(args: &[Value]) -> Value {
         match parse_join_keys(&args[2], &left_table, &right_table) {
             Ok(k) => k,
             Err(err_msg) => {
-                use crate::websocket::set_native_error;
+                use crate::infra::runtime_state::set_native_error;
                 set_native_error(err_msg);
                 return Value::Null;
             }
@@ -1422,7 +1462,12 @@ pub fn native_apply_join(args: &[Value]) -> Value {
         // Восстанавливаем контекст перед каждым вызовом
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                let prev = ctx.get(); ctx.set(Some(VmExecutionContext { vm: vm_ptr, nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX), nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0) }));
+                let prev = ctx.get();
+                ctx.set(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }));
             });
         }
 

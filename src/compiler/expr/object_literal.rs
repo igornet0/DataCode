@@ -74,7 +74,8 @@ pub fn compile_object_literal(
     } else {
         let count_slot = ctx.scope.declare_local("__object_pair_count");
         let zero_index = ctx.chunk.add_constant(Value::Number(0.0));
-        ctx.chunk.write_with_line(OpCode::Constant(zero_index), line);
+        ctx.chunk
+            .write_with_line(OpCode::Constant(zero_index), line);
         ctx.chunk
             .write_with_line(OpCode::StoreLocal(count_slot), line);
         for p in pairs {

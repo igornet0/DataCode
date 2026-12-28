@@ -33,10 +33,7 @@ pub fn resolve_global_by_name(name: &str) -> Option<Value> {
 /// Invoke a [`Value::NativeFunction`] index: host natives (builtins + built-in modules) or ABI plugin.
 pub fn call_native_by_index(native_index: usize, args: &[Value]) -> Result<Value, LangError> {
     let vm_ptr = current_vm_ptr().ok_or_else(|| {
-        LangError::runtime_error(
-            "Native call requires VM context".to_string(),
-            0,
-        )
+        LangError::runtime_error("Native call requires VM context".to_string(), 0)
     })?;
     unsafe {
         let vm: &mut Vm = &mut *vm_ptr;
@@ -46,10 +43,7 @@ pub fn call_native_by_index(native_index: usize, args: &[Value]) -> Result<Value
         } else {
             let abi_i = native_index - host_len;
             let abi = *vm.get_abi_natives().get(abi_i).ok_or_else(|| {
-                LangError::runtime_error(
-                    format!("Native index {} out of range", native_index),
-                    0,
-                )
+                LangError::runtime_error(format!("Native index {} out of range", native_index), 0)
             })?;
             Ok(crate::vm::native_loader::call_abi_native(
                 abi,
@@ -70,20 +64,14 @@ pub fn invoke_value_callable(callee: &Value, args: &[Value]) -> Result<Value, La
             local_index,
         } => {
             let vm_ptr = current_vm_ptr().ok_or_else(|| {
-                LangError::runtime_error(
-                    "Callable requires VM context".to_string(),
-                    0,
-                )
+                LangError::runtime_error("Callable requires VM context".to_string(), 0)
             })?;
             unsafe {
                 let vm = &mut *vm_ptr;
                 let g_idx = vm
                     .get_module_function_index(*module_uid, *local_index)
                     .ok_or_else(|| {
-                        LangError::runtime_error(
-                            "ModuleFunction resolution failed".to_string(),
-                            0,
-                        )
+                        LangError::runtime_error("ModuleFunction resolution failed".to_string(), 0)
                     })?;
                 call_user_function(g_idx, args)
             }

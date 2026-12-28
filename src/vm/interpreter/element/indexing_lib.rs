@@ -270,7 +270,9 @@ pub fn get_database_engine(
                 "schemas" => natives
                     .iter()
                     .position(|e| e.as_fn_ptr() == Some(schemas_fn)),
-                "tables" => natives.iter().position(|e| e.as_fn_ptr() == Some(tables_fn)),
+                "tables" => natives
+                    .iter()
+                    .position(|e| e.as_fn_ptr() == Some(tables_fn)),
                 "views" => natives.iter().position(|e| e.as_fn_ptr() == Some(views_fn)),
                 "columns" => natives
                     .iter()
@@ -478,11 +480,7 @@ pub fn get_archive(
                 "path" => {
                     stack::push_id(
                         stack,
-                        store_value(
-                            Value::Path(arch.path.clone()),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(Value::Path(arch.path.clone()), value_store, heavy_store),
                     );
                 }
                 "format" => {
@@ -509,21 +507,13 @@ pub fn get_archive(
                 "count" => {
                     stack::push_id(
                         stack,
-                        store_value(
-                            Value::Number(arch.count as f64),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(Value::Number(arch.count as f64), value_store, heavy_store),
                     );
                 }
                 "size" => {
                     stack::push_id(
                         stack,
-                        store_value(
-                            Value::Number(arch.size as f64),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(Value::Number(arch.size as f64), value_store, heavy_store),
                     );
                 }
                 "compressed_size" => {
@@ -678,11 +668,7 @@ pub fn get_datasource(
                 "capabilities" => {
                     stack::push_id(
                         stack,
-                        store_value(
-                            ds.capabilities().to_value(),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(ds.capabilities().to_value(), value_store, heavy_store),
                     );
                 }
                 "request" => {
@@ -832,11 +818,7 @@ pub fn get_datasource_response(
                 "status" => {
                     stack::push_id(
                         stack,
-                        store_value(
-                            Value::Number(resp.status as f64),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(Value::Number(resp.status as f64), value_store, heavy_store),
                     );
                 }
                 "success" => {
@@ -848,11 +830,7 @@ pub fn get_datasource_response(
                 "url" => {
                     stack::push_id(
                         stack,
-                        store_value(
-                            Value::String(resp.url.clone()),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(Value::String(resp.url.clone()), value_store, heavy_store),
                     );
                 }
                 "headers" => {
@@ -1161,4 +1139,3 @@ pub fn get_http_response(
     }
     Ok(VMStatus::Continue)
 }
-

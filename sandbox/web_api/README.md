@@ -15,15 +15,44 @@ Example and library for building HTTP APIs with DataCode and `datacode-server`.
 
 2. Try the routes:
    - `GET http://127.0.0.1:8080/` → "Hello from DataCode"
-   - `GET http://127.0.0.1:8080/health` → 200 OK
-   - `GET http://127.0.0.1:8080/api/hello` → "Hello API"
-   - `GET http://127.0.0.1:8080/users/42` → "User 42"
+   - `GET http://127.0.0.1:8080/health` → `{"status":"ok"}`
+   - `GET http://127.0.0.1:8080/api/hello` → `{"message":"Hello API"}`
+   - `GET http://127.0.0.1:8080/api/users/42` → `{"id":"42","name":"User 42"}`
+   - `POST http://127.0.0.1:8080/api/users/42` → `{"id":"42","updated":true}`
 
 ## Writing handlers
 
-Use the `@route("METHOD", "/path")` decorator before a function. `route` is exported by the built-in
-`datacode_server` module, so import it first:
-`from datacode_server import route`. The function receives one argument `req` (Request) with:
+HTTP routes are declared only through `net.api`. Create an `api.App()`, optionally create an
+`api.Router(prefix = ..., tags = ...)` for a group of routes, decorate handlers with
+`@router.get(...)`, `@router.post(...)` (or `put`/`patch`/`delete`/`head`/`options`/`route`), and
+attach the router with `app.include_router(router, prefix = ...)`:
+
+```datacode
+from net import api
+
+app = api.App()
+router = api.Router(prefix = "/users", tags = "users")
+
+@router.get("/{id}")
+fn get_user(id) {
+    return {"id": id, "name": "Алекс"}
+}
+
+@router.post("/{id}")
+fn update_user(id) {
+    return {"id": id, "updated": true}
+}
+
+app.include_router(router, prefix = "/api")
+```
+
+- `App` is the HTTP application; `Router` groups routes under a shared prefix.
+- `@router.get()` / `@router.post()` register handlers; `{id}` path parameters are passed to the
+  handler by name (`fn get_user(id)`).
+- `include_router()` mounts the router under an additional prefix, producing
+  `/api/users/{id}` here.
+
+Handlers may also accept one `req` parameter (Request) with:
 
 - `req.method` – HTTP method
 - `req.path` – request path
@@ -32,11 +61,10 @@ Use the `@route("METHOD", "/path")` decorator before a function. `route` is expo
 - `req.body` – request body as string
 - `req.params` – path params for routes like `/users/{id}` (e.g. `req.params.id`)
 
-Return a string for a plain 200 response, or an object:
-
-- `{"status": 200, "body": "..."}` – status and body
-- `{"status": 200, "body": "...", "headers": {"content-type": "application/json"}}` – with headers
-- Any object without `status`/`body` is serialized as JSON with 200 OK
+Return a string for a plain 200 response, or an object (serialized as JSON):
+- `{"id": "42", "name": "User 42"}` – JSON body with status 200
+- `api.JSONResponse({...}, status, headers)` / `api.Response(...)` – explicit status/headers
+- `{"status": 200, "body": "...", "headers": {...}}` – legacy-compatible envelope
 
 ## Production with Nginx
 

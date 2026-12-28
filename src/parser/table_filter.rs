@@ -121,10 +121,7 @@ pub fn try_extract_table_filter_pred(expr: &Expr) -> Option<TableFilterPred> {
             None
         }
         Expr::Binary {
-            left,
-            op,
-            right,
-            ..
+            left, op, right, ..
         } if is_comparison_op(op) => {
             if let Expr::Literal {
                 value: Value::String(column),

@@ -19,8 +19,8 @@ use crate::vm::array_view::{
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
-use crate::vm::stack;
 use crate::vm::interpreter::element::object_dict;
+use crate::vm::stack;
 use crate::vm::store_convert::store_value;
 use crate::vm::types::VMStatus;
 
@@ -82,11 +82,8 @@ fn resolve_array_index(
             };
         }
     }
-    let error = ExceptionHandler::runtime_error(
-        frames,
-        "Array index must be a number".to_string(),
-        line,
-    );
+    let error =
+        ExceptionHandler::runtime_error(frames, "Array index must be a number".to_string(), line);
     match ExceptionHandler::handle_exception(
         stack,
         frames,
@@ -115,6 +112,10 @@ pub(crate) fn array_method_index(key: &str) -> Option<usize> {
         "any" => Some(builtin::ANY),
         "all" => Some(builtin::ALL),
         "chunk" => Some(builtin::CHUNK),
+        "clear" => Some(builtin::ARRAY_CLEAR),
+        "index" => Some(builtin::ARRAY_INDEX),
+        "insert" => Some(builtin::ARRAY_INSERT),
+        "remove" => Some(builtin::ARRAY_REMOVE),
         _ => None,
     }
 }
@@ -154,7 +155,7 @@ pub fn get_array(
         }
         let error = ExceptionHandler::runtime_error(
             &frames,
-            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, or use numeric index", key),
+            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, clear, index, insert, remove, or use numeric index", key),
             line,
         );
         return match ExceptionHandler::handle_exception(
@@ -303,7 +304,7 @@ pub fn get_array_view(
         }
         let error = ExceptionHandler::runtime_error(
             &frames,
-            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, or use numeric index", key),
+            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, clear, index, insert, remove, or use numeric index", key),
             line,
         );
         return match ExceptionHandler::handle_exception(
@@ -573,9 +574,7 @@ pub fn set_array(
     index_value: Value,
     value: Value,
 ) -> Result<VMStatus, LangError> {
-    if let Some(ValueCell::ObjectFieldList { projection, .. }) =
-        value_store.get(container_id)
-    {
+    if let Some(ValueCell::ObjectFieldList { projection, .. }) = value_store.get(container_id) {
         let msg = match projection {
             ObjectProjectionKind::Keys => "cannot modify read-only object keys view",
             ObjectProjectionKind::Values => "cannot modify read-only object values view",

@@ -3,7 +3,7 @@
 // SMB_MANAGER is thread-local RefCell<Option<Arc<Mutex<SmbManager>>>>. Lock is held only for
 // the duration of a single SMB op (e.g. read_file/list_files). See docs/gil_bottlenecks.md.
 
-use crate::websocket::smb::SmbManager;
+use crate::infra::websocket::smb::SmbManager;
 use std::sync::{Arc, Mutex};
 
 thread_local! {

@@ -22,8 +22,7 @@ impl HostFunction for MapHostFunction {
         if args.len() < 2 {
             return Err(runtime(0, "map() expects (collection, function)"));
         }
-        let vm_ptr =
-            current_vm_ptr().ok_or_else(|| runtime(0, "map: VM context not available"))?;
+        let vm_ptr = current_vm_ptr().ok_or_else(|| runtime(0, "map: VM context not available"))?;
         let f = &args[1];
         let coll = &args[0];
         unsafe {

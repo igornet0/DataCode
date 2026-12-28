@@ -7,7 +7,7 @@ pub fn native_read(args: &[Value]) -> Value {
     match read_value(args) {
         Ok(v) => v,
         Err(msg) => {
-            crate::websocket::set_native_error(msg);
+            crate::infra::runtime_state::set_native_error(msg);
             Value::Null
         }
     }
@@ -15,7 +15,7 @@ pub fn native_read(args: &[Value]) -> Value {
 
 pub fn native_save(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "save() expects data and path arguments".to_string(),
         );
         return Value::Null;
@@ -23,7 +23,7 @@ pub fn native_save(args: &[Value]) -> Value {
     match save_value(&args[0], &args[1]) {
         Ok(path) => Value::String(path),
         Err(msg) => {
-            crate::websocket::set_native_error(msg);
+            crate::infra::runtime_state::set_native_error(msg);
             Value::Null
         }
     }

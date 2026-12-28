@@ -38,7 +38,6 @@ pub(crate) fn current_vm_context() -> Option<VmExecutionContext> {
     VM_CALL_CONTEXT.with(|c| c.get())
 }
 
-
 /// Nested native/table helpers: restore [`VM_CALL_CONTEXT`] on drop (do not set to `None` mid-opcode).
 pub(crate) struct RestoreVmCallContextGuard {
     previous: Option<VmExecutionContext>,

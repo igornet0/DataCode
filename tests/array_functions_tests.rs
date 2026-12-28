@@ -894,10 +894,20 @@ mod tests {
         }
     }
 
-    fn assert_runtime_error(source: &str, expected_type: data_code::common::error::ErrorType, expected_message: &str) {
+    fn assert_runtime_error(
+        source: &str,
+        expected_type: data_code::common::error::ErrorType,
+        expected_message: &str,
+    ) {
         match run(source) {
             Err(err) => {
-                assert_eq!(err.error_type(), Some(&expected_type), "error: {:?}\n{}", err, source);
+                assert_eq!(
+                    err.error_type(),
+                    Some(&expected_type),
+                    "error: {:?}\n{}",
+                    err,
+                    source
+                );
                 assert!(
                     err.to_string().contains(expected_message),
                     "error message {:?} did not contain {:?}\nsource:\n{}",
@@ -984,33 +994,21 @@ mod tests {
                 arr = [1, 2]
                 arr.insert(-1, 9)
             "#,
-            &[
-                Value::Number(1.0),
-                Value::Number(9.0),
-                Value::Number(2.0),
-            ],
+            &[Value::Number(1.0), Value::Number(9.0), Value::Number(2.0)],
         );
         assert_array_result(
             r#"
                 arr = [1, 2]
                 arr.insert(-100, 9)
             "#,
-            &[
-                Value::Number(9.0),
-                Value::Number(1.0),
-                Value::Number(2.0),
-            ],
+            &[Value::Number(9.0), Value::Number(1.0), Value::Number(2.0)],
         );
         assert_array_result(
             r#"
                 arr = [1, 2]
                 arr.insert(100, 9)
             "#,
-            &[
-                Value::Number(1.0),
-                Value::Number(2.0),
-                Value::Number(9.0),
-            ],
+            &[Value::Number(1.0), Value::Number(2.0), Value::Number(9.0)],
         );
         assert_array_result(
             r#"
@@ -1021,14 +1019,17 @@ mod tests {
         );
         assert_array_result(
             r#"
+                arr = []
+                arr.insert(-1, 9)
+            "#,
+            &[Value::Number(9.0)],
+        );
+        assert_array_result(
+            r#"
                 arr = [1, 2]
                 arr.insert(index=1, value=9)
             "#,
-            &[
-                Value::Number(1.0),
-                Value::Number(9.0),
-                Value::Number(2.0),
-            ],
+            &[Value::Number(1.0), Value::Number(9.0), Value::Number(2.0)],
         );
     }
 
@@ -1130,6 +1131,13 @@ mod tests {
             "#,
             Value::Number(2.0),
         );
+        assert_value(
+            r#"
+                arr = [10, 20, 30, 20, 40]
+                arr.index(20, -4)
+            "#,
+            Value::Number(1.0),
+        );
         assert_runtime_error(
             r#"
                 arr = [1, 2, 1, 3, 1]
@@ -1209,6 +1217,18 @@ mod tests {
             "#,
             Value::Number(0.0),
         );
+        assert_value(
+            r#"
+                [].count(1)
+            "#,
+            Value::Number(0.0),
+        );
+        assert_value(
+            r#"
+                count([], 1)
+            "#,
+            Value::Number(0.0),
+        );
     }
 
     #[test]
@@ -1243,6 +1263,54 @@ mod tests {
                 result = view.clear()
                 base == [1, 2, 3] and view == [] and result == view
             "#,
+        );
+    }
+
+    #[test]
+    fn test_live_array_view_methods_do_not_resize_source() {
+        assert_true(
+            r#"
+                base = [10, 20, 30, 20]
+                base[:].index(20) == 1 and base[1:4].index(20) == 0 and
+                count(base[:]) == 4 and count(base[1:4], 20) == 2 and
+                base[:].count() == 4 and base[1:4].count(20) == 2
+            "#,
+        );
+        assert_true(
+            r#"
+                base = [10, 20, 30, 20, 40]
+                inserted = base[1:4].insert(0, 99)
+                removed = base[1:4].remove(20)
+                cleared = base[1:4].clear()
+                base == [10, 20, 30, 20, 40] and
+                inserted == [99, 20, 30, 20] and
+                removed == [30, 20] and
+                cleared == []
+            "#,
+        );
+        assert_true(
+            r#"
+                fn mutate_view(a) {
+                    found = a.index(20)
+                    n = a.count(20)
+                    a.insert(0, 1)
+                    a.remove(20)
+                    a.clear()
+                    return found == 0 and n == 2 and a == []
+                }
+                base = [10, 20, 30, 20]
+                mutate_view(base[1:4]) and base == [10, 20, 30, 20]
+            "#,
+        );
+        assert_runtime_error(
+            "base = [1, 2, 3]\nbase[1:].remove(9)",
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
+        );
+        assert_runtime_error(
+            "[].index(1)",
+            data_code::common::error::ErrorType::ValueError,
+            "not in array",
         );
     }
 

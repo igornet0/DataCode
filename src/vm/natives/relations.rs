@@ -72,7 +72,7 @@ fn collect_relate_columns(args: &[Value]) -> Result<Vec<ColRef>, String> {
                 let items = a.borrow();
                 if items.len() < 2 {
                     return Err(
-                        "TypeError: relate() expected at least 2 column references".to_string(),
+                        "TypeError: relate() expected at least 2 column references".to_string()
                     );
                 }
                 let mut cols = Vec::with_capacity(items.len());
@@ -84,9 +84,7 @@ fn collect_relate_columns(args: &[Value]) -> Result<Vec<ColRef>, String> {
             _ => {
                 // One non-array arg — not enough for a relation.
                 let _ = as_column_ref(&args[0])?;
-                return Err(
-                    "TypeError: relate() expected at least 2 column references".to_string(),
-                );
+                return Err("TypeError: relate() expected at least 2 column references".to_string());
             }
         }
     }
@@ -110,7 +108,12 @@ fn collect_relate_columns(args: &[Value]) -> Result<Vec<ColRef>, String> {
 }
 
 fn push_relation(pk: &ColRef, fk: &ColRef) {
-    let relation = (Rc::clone(&pk.0), pk.1.clone(), Rc::clone(&fk.0), fk.1.clone());
+    let relation = (
+        Rc::clone(&pk.0),
+        pk.1.clone(),
+        Rc::clone(&fk.0),
+        fk.1.clone(),
+    );
     if let Some(ptr) = current_vm_ptr() {
         unsafe {
             (*ptr).pending_relations.push(relation);
@@ -127,7 +130,7 @@ pub fn native_relate(args: &[Value]) -> Value {
     let cols = match collect_relate_columns(args) {
         Ok(c) => c,
         Err(msg) => {
-            crate::websocket::set_native_error(msg);
+            crate::infra::runtime_state::set_native_error(msg);
             return Value::Null;
         }
     };

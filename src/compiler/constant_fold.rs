@@ -37,12 +37,26 @@ fn int_result(n: i64) -> Value {
     Value::Int(IntValue::Finite(n))
 }
 
-fn numeric_string_concat(n: &Value) -> Option<String> {
-    let x = n.as_ieee_f64()?;
-    if x.is_nan() || x.is_infinite() {
+fn concat_operand_string(v: &Value) -> Option<String> {
+    if let Some(x) = v.as_ieee_f64() {
+        if !x.is_finite() {
+            return None;
+        }
+    }
+    Some(v.to_string())
+}
+
+/// Constant-fold `l + r` when either side is a string, matching runtime `+` concatenation.
+pub(crate) fn fold_string_concat(l: &Value, r: &Value) -> Option<Value> {
+    if !matches!(l, Value::String(_)) && !matches!(r, Value::String(_)) {
         return None;
     }
-    Some(x.to_string())
+    let left = concat_operand_string(l)?;
+    let right = concat_operand_string(r)?;
+    let mut buf = String::with_capacity(left.len() + right.len());
+    buf.push_str(&left);
+    buf.push_str(&right);
+    Some(Value::String(buf))
 }
 
 /// Оптимизация: вычисляет константные выражения во время компиляции
@@ -50,7 +64,9 @@ pub fn evaluate_constant_expr(expr: &Expr) -> Result<Option<Value>, LangError> {
     match expr {
         Expr::Literal { value, .. } => Ok(Some(value.clone())),
         Expr::ArrayLiteral { .. } => Ok(None),
-        Expr::ObjectLiteral { .. } | Expr::DictComprehension { .. } | Expr::ListComprehension { .. } => Ok(None),
+        Expr::ObjectLiteral { .. }
+        | Expr::DictComprehension { .. }
+        | Expr::ListComprehension { .. } => Ok(None),
         Expr::TupleLiteral { .. } => Ok(None),
         Expr::Property { .. } => Ok(None),
         Expr::MethodCall { .. } => Ok(None),
@@ -71,18 +87,8 @@ pub fn evaluate_constant_expr(expr: &Expr) -> Result<Option<Value>, LangError> {
                         if let Some((n1, n2)) = finite_ieee_pair(&l, &r) {
                             return Ok(Some(Value::Number(n1 + n2)));
                         }
-                        if let (Value::String(s1), Value::String(s2)) = (&l, &r) {
-                            return Ok(Some(Value::String(format!("{}{}", s1, s2))));
-                        }
-                        if let Value::String(s) = &l {
-                            if let Some(ns) = numeric_string_concat(&r) {
-                                return Ok(Some(Value::String(format!("{}{}", s, ns))));
-                            }
-                        }
-                        if let Value::String(s) = &r {
-                            if let Some(ns) = numeric_string_concat(&l) {
-                                return Ok(Some(Value::String(format!("{}{}", ns, s))));
-                            }
+                        if let Some(v) = fold_string_concat(&l, &r) {
+                            return Ok(Some(v));
                         }
                         Ok(None)
                     }
@@ -141,41 +147,39 @@ pub fn evaluate_constant_expr(expr: &Expr) -> Result<Option<Value>, LangError> {
                     }
                     TokenKind::EqualEqual => Ok(Some(Value::Bool(l == r))),
                     TokenKind::BangEqual => Ok(Some(Value::Bool(l != r))),
-                    TokenKind::Greater => Ok(Some(if let Some((n1, n2)) =
-                        finite_ieee_pair(&l, &r)
-                    {
-                        Value::Bool(n1 > n2)
-                    } else {
-                        return Ok(None);
-                    })),
+                    TokenKind::Greater => {
+                        Ok(Some(if let Some((n1, n2)) = finite_ieee_pair(&l, &r) {
+                            Value::Bool(n1 > n2)
+                        } else {
+                            return Ok(None);
+                        }))
+                    }
                     TokenKind::Less => Ok(Some(if let Some((n1, n2)) = finite_ieee_pair(&l, &r) {
                         Value::Bool(n1 < n2)
                     } else {
                         return Ok(None);
                     })),
-                    TokenKind::GreaterEqual => Ok(Some(if let Some((n1, n2)) =
-                        finite_ieee_pair(&l, &r)
-                    {
-                        Value::Bool(n1 >= n2)
-                    } else {
-                        return Ok(None);
-                    })),
-                    TokenKind::LessEqual => Ok(Some(if let Some((n1, n2)) =
-                        finite_ieee_pair(&l, &r)
-                    {
-                        Value::Bool(n1 <= n2)
-                    } else {
-                        return Ok(None);
-                    })),
+                    TokenKind::GreaterEqual => {
+                        Ok(Some(if let Some((n1, n2)) = finite_ieee_pair(&l, &r) {
+                            Value::Bool(n1 >= n2)
+                        } else {
+                            return Ok(None);
+                        }))
+                    }
+                    TokenKind::LessEqual => {
+                        Ok(Some(if let Some((n1, n2)) = finite_ieee_pair(&l, &r) {
+                            Value::Bool(n1 <= n2)
+                        } else {
+                            return Ok(None);
+                        }))
+                    }
                     TokenKind::Amp => Ok(int_pair(&l, &r).map(|(a, b)| int_result(a & b))),
                     TokenKind::Pipe => Ok(int_pair(&l, &r).map(|(a, b)| int_result(a | b))),
                     TokenKind::Caret => Ok(int_pair(&l, &r).map(|(a, b)| int_result(a ^ b))),
-                    TokenKind::LessLess => Ok(int_pair(&l, &r).and_then(|(a, b)| {
-                        shift_amount(b).map(|s| int_result(a.wrapping_shl(s)))
-                    })),
-                    TokenKind::GreaterGreater => Ok(int_pair(&l, &r).and_then(|(a, b)| {
-                        shift_amount(b).map(|s| int_result(a >> s))
-                    })),
+                    TokenKind::LessLess => Ok(int_pair(&l, &r)
+                        .and_then(|(a, b)| shift_amount(b).map(|s| int_result(a.wrapping_shl(s))))),
+                    TokenKind::GreaterGreater => Ok(int_pair(&l, &r)
+                        .and_then(|(a, b)| shift_amount(b).map(|s| int_result(a >> s)))),
                     _ => Ok(None),
                 }
             } else {

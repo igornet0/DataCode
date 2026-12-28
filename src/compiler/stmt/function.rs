@@ -41,13 +41,10 @@ fn emit_function_value_to_slot(
     slot: usize,
     line: usize,
 ) {
-    let constant_index = ctx
-        .chunk
-        .add_constant(Value::Function(function_index));
+    let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
     ctx.chunk
         .write_with_line(OpCode::Constant(constant_index), line);
-    ctx.chunk
-        .write_with_line(OpCode::StoreLocal(slot), line);
+    ctx.chunk.write_with_line(OpCode::StoreLocal(slot), line);
     ctx.local_fn_by_slot.insert(slot, function_index);
 }
 
@@ -72,7 +69,9 @@ fn store_function_and_apply_decorators(
         if let Some(slot) = parent_fn_slot {
             emit_function_value_to_slot(ctx, function_index, slot, line);
         } else if let Some(global_index) = home_global {
-            ctx.chunk.global_names.insert(global_index, name.to_string());
+            ctx.chunk
+                .global_names
+                .insert(global_index, name.to_string());
             let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
             ctx.chunk
                 .write_with_line(OpCode::Constant(constant_index), line);
@@ -109,14 +108,11 @@ fn store_function_and_apply_decorators(
     // the stack must be `[cur, dec]` (callee popped from the top), so an intervening
     // `SwapTop` keeps the fusion from firing and yields the correct stack layout.
     for &dec_slot in dec_slots.iter().rev() {
-        ctx.chunk
-            .write_with_line(OpCode::LoadLocal(cur_slot), line);
+        ctx.chunk.write_with_line(OpCode::LoadLocal(cur_slot), line);
         // Ensure the following LoadLocal(dec_slot) is not fused with this one.
-        ctx.chunk
-            .write_with_line(OpCode::Dup, line);
+        ctx.chunk.write_with_line(OpCode::Dup, line);
         ctx.chunk.write_with_line(OpCode::Pop, line);
-        ctx.chunk
-            .write_with_line(OpCode::LoadLocal(dec_slot), line);
+        ctx.chunk.write_with_line(OpCode::LoadLocal(dec_slot), line);
         ctx.chunk.write_with_line(OpCode::Call(1), line);
         ctx.chunk
             .write_with_line(OpCode::StoreLocal(cur_slot), line);
@@ -124,14 +120,13 @@ fn store_function_and_apply_decorators(
 
     // 4. Store the final value back to the home slot (rebinding the name).
     if let Some(slot) = parent_fn_slot {
-        ctx.chunk
-            .write_with_line(OpCode::LoadLocal(cur_slot), line);
-        ctx.chunk
-            .write_with_line(OpCode::StoreLocal(slot), line);
+        ctx.chunk.write_with_line(OpCode::LoadLocal(cur_slot), line);
+        ctx.chunk.write_with_line(OpCode::StoreLocal(slot), line);
     } else if let Some(global_index) = home_global {
-        ctx.chunk.global_names.insert(global_index, name.to_string());
         ctx.chunk
-            .write_with_line(OpCode::LoadLocal(cur_slot), line);
+            .global_names
+            .insert(global_index, name.to_string());
+        ctx.chunk.write_with_line(OpCode::LoadLocal(cur_slot), line);
         ctx.chunk
             .write_with_line(OpCode::StoreGlobal(global_index), line);
     }
@@ -167,7 +162,6 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         return_type,
         body,
         is_cached,
-        route,
         ws_route,
         decorators,
         line,
@@ -182,7 +176,7 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         let mut function = ctx.functions[function_index].clone();
         function.arity = params.len();
         function.is_cached = *is_cached;
-        let _ = (route, ws_route);
+        let _ = ws_route;
 
         // Сохраняем имена параметров, типы и вычисляем значения по умолчанию
         let mut param_names = Vec::new();
@@ -372,7 +366,8 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         *ctx.error_type_table = saved_error_type_table;
         ctx.current_function = saved_function;
         ctx.scope.local_count = saved_local_count;
-        ctx.scope.restore_method_object_temps(saved_method_object_temps);
+        ctx.scope
+            .restore_method_object_temps(saved_method_object_temps);
 
         // Восстанавливаем состояние меток после компиляции функции
         ctx.labels.label_counter = saved_label_counter;
@@ -382,7 +377,14 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
 
         // Сохраняем функцию: вложенные — в локальный слот родителя, top-level — в глобал,
         // затем применяем generic-декораторы снизу вверх (перепривязка имени).
-        store_function_and_apply_decorators(ctx, name, function_index, parent_fn_slot, decorators, *line)?;
+        store_function_and_apply_decorators(
+            ctx,
+            name,
+            function_index,
+            parent_fn_slot,
+            decorators,
+            *line,
+        )?;
 
         Ok(())
     } else {
@@ -401,7 +403,6 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         return_type,
         body,
         is_cached,
-        route,
         ws_route,
         decorators,
         line,
@@ -422,7 +423,7 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         function.arity = params.len();
         function.is_cached = false;
         function.is_stream = true;
-        let _ = (route, ws_route);
+        let _ = ws_route;
 
         let mut param_names = Vec::new();
         let mut param_types = Vec::new();
@@ -540,7 +541,8 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         *ctx.error_type_table = saved_error_type_table;
         ctx.current_function = saved_function;
         ctx.scope.local_count = saved_local_count;
-        ctx.scope.restore_method_object_temps(saved_method_object_temps);
+        ctx.scope
+            .restore_method_object_temps(saved_method_object_temps);
 
         ctx.labels.label_counter = saved_label_counter;
         ctx.labels.labels = saved_labels;

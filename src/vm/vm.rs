@@ -32,7 +32,24 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(crate) use crate::vm::execution_context::{current_vm_ptr, VmExecutionContext, VM_CALL_CONTEXT};
+pub(crate) use crate::vm::execution_context::{
+    current_vm_ptr, VmExecutionContext, VM_CALL_CONTEXT,
+};
+
+/// Returns `true` when the Cargo build feature `feature` (lowercase, `-`
+/// preserved, e.g. `archive-rar`) is enabled for the current build.
+///
+/// Cargo exposes enabled features to build scripts and proc-macros via
+/// `CARGO_FEATURE_<UPPER_SNAKE>` environment variables; the lookup below maps a
+/// feature name to that variable. Because runtime binaries do not embed
+/// `CARGO_FEATURE_*` variables, this is only consulted for modules declared in
+/// [`crate::vm::modules::FEATURE_GATED_MODULES`] (empty today). When a module
+/// is added there, the gating should also be reflected with a compile-time
+/// `cfg(feature = "...")` in the registration table.
+pub(crate) fn cfg_feature_enabled(feature: &str) -> bool {
+    let key = format!("CARGO_FEATURE_{}", feature.to_uppercase().replace('-', "_"));
+    std::env::var_os(&key).is_some()
+}
 
 /// Legacy function pointer type for native functions. Host layer uses HostEntry (Builtin/Extended).
 pub type NativeFn = fn(&[Value]) -> Value;
@@ -150,6 +167,8 @@ pub struct Vm {
     current_argv_value_id: Option<ValueId>,
     /// Registry of merged modules: module_uid -> ModuleInfo. Resolves ModuleFunction { module_uid, local_index } -> functions[offset + local_index].
     module_registry: RefCell<HashMap<u64, ModuleInfo>>,
+    /// Runtime registry of modules actually registered in this VM (introspection source of truth).
+    registered_modules: crate::vm::module_registry::ModuleRegistry,
     /// True for the script VM; false for child VMs. Child VMs have wrong registry for shared modules, so we must not remap there.
     is_root: bool,
     /// Policy for the built-in `system` module (`fs`, `process.exec`, `set_env`).
@@ -251,6 +270,7 @@ impl Vm {
             argv_old_indices: None,
             current_argv_value_id: None,
             module_registry: RefCell::new(HashMap::new()),
+            registered_modules: crate::vm::module_registry::ModuleRegistry::new(),
             is_root: true,
             permission_policy: PermissionPolicy::default(),
             operator_registry_snapshot: None,
@@ -322,6 +342,150 @@ impl Vm {
         v
     }
 
+    /// Snapshot of the runtime module registry (modules actually registered in
+    /// this VM, sorted by name).
+    pub fn registered_modules(&self) -> Vec<crate::vm::module_registry::ModuleMetadata> {
+        self.registered_modules.snapshot()
+    }
+
+    /// Metadata of one registered module, if it was actually registered.
+    pub fn registered_module(
+        &self,
+        name: &str,
+    ) -> Option<crate::vm::module_registry::ModuleMetadata> {
+        self.registered_modules.get(name).cloned()
+    }
+
+    /// Immutable view of the runtime module registry.
+    pub fn module_registry(&self) -> &crate::vm::module_registry::ModuleRegistry {
+        &self.registered_modules
+    }
+
+    /// Record metadata for a module that was successfully registered at runtime.
+    /// Duplicate registrations are ignored (first one wins).
+    pub(crate) fn record_registered_module(
+        &mut self,
+        meta: crate::vm::module_registry::ModuleMetadata,
+    ) {
+        let _ = self.registered_modules.register(meta);
+    }
+
+    /// Record built-in module metadata if it is not registered yet.
+    pub(crate) fn record_builtin_module(&mut self, name: &str) {
+        if self.registered_modules.contains(name) {
+            return;
+        }
+        if let Some(meta) = crate::vm::modules::builtin_module_metadata(name) {
+            let _ = self.registered_modules.register(meta);
+        }
+    }
+
+    /// Record a native / external module loaded through `try_load_native_module`.
+    pub(crate) fn record_native_module(
+        &mut self,
+        name: &str,
+        exports: &std::collections::HashMap<String, Value>,
+        sidecar: &crate::vm::native_loader::AbiModuleLoadSidecar,
+        source: crate::vm::module_registry::ModuleSource,
+    ) {
+        let meta =
+            crate::vm::module_registry::native_module_metadata(name, exports, sidecar, source);
+        self.registered_modules.upsert(meta);
+    }
+
+    /// Try to load a native module (`<name>.dcmodule`, DPM package, `--lib`
+    /// override, executable directory, …) and register it in the runtime module
+    /// registry so introspection commands can discover it.
+    ///
+    /// Returns `false` when no native library for `name` is available or the
+    /// library cannot be loaded; optional native modules (like `dataweb`) are
+    /// skipped quietly.
+    /// Public so the CLI binary (`main.rs`, a separate crate) can probe native
+    /// modules during introspection; it is additive and returns `false` when
+    /// the library is absent.
+    pub fn try_register_native_module(&mut self, name: &str) -> bool {
+        if self.registered_modules.contains(name) {
+            return true;
+        }
+        let loaded = crate::vm::native_loader::try_load_native_module(
+            name,
+            self.base_path.as_deref(),
+            self.natives.len(),
+            &mut self.abi_natives,
+            &mut self.loaded_native_libraries,
+            Some(&mut self.abi_native_export_names),
+        );
+        let (module_object, mut sidecar) = match loaded {
+            Ok(v) => v,
+            Err(_) => return false,
+        };
+        // Defensive: a descriptor loaded under a candidate name may declare a
+        // different module name (e.g. a `.dcmodule` archive). Never record the
+        // same module twice and never collide with an already-registered name.
+        let registered_name = sidecar
+            .declared_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name)
+            .to_string();
+        if self.registered_modules.contains(&registered_name) {
+            return true;
+        }
+        self.register_plugin_native_indices_from_module(
+            &registered_name,
+            &module_object,
+            sidecar.plugin_hooks.as_ref(),
+            &sidecar.opaque_types,
+        );
+        self.merge_abi_export_param_meta(std::mem::take(&mut sidecar.export_param_meta));
+        self.record_native_module(
+            &registered_name,
+            &module_object,
+            &sidecar,
+            crate::vm::module_registry::ModuleSource::Native,
+        );
+        // `.dcmodule` manifest fallback: when the native descriptor carries no
+        // ABI 1.17 `description`/`category`, use the optional manifest fields.
+        if let Some((desc, cat)) = self.dcmodule_manifest_metadata(name) {
+            self.registered_modules.fill_missing_metadata(
+                &registered_name,
+                desc.as_deref(),
+                cat.as_deref(),
+            );
+        }
+        self.loaded_modules.insert(registered_name);
+        true
+    }
+
+    /// Optional `description`/`category` from a `name.dcmodule` archive manifest.
+    fn dcmodule_manifest_metadata(&self, name: &str) -> Option<(Option<String>, Option<String>)> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(p) = self.base_path.as_deref() {
+            candidates.push(p.join(format!("{}.dcmodule", name)));
+        }
+        for pkg_root in crate::vm::file_import::get_dpm_package_paths() {
+            candidates.push(crate::dpm::path_in_packages_directory(&pkg_root, name));
+        }
+        candidates.push(
+            std::env::current_dir()
+                .unwrap_or_default()
+                .join(format!("{}.dcmodule", name)),
+        );
+        for zip_path in candidates {
+            if !zip_path.is_file() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&zip_path) else {
+                continue;
+            };
+            let Ok(manifest) = crate::dcmodule::manifest_from_zip_bytes(&bytes) else {
+                continue;
+            };
+            return Some((manifest.description, manifest.category));
+        }
+        None
+    }
+
     /// Whether the main table has loaded `name`, even while a program module's
     /// table is active. Used to prebind optional external modules (`web`) into
     /// `.dc` module tables.
@@ -370,14 +534,20 @@ impl Vm {
             let t = &mut self.program_modules[cur].table;
             std::mem::swap(&mut self.globals, &mut t.globals);
             std::mem::swap(&mut self.global_names, &mut t.global_names);
-            std::mem::swap(&mut self.explicit_global_names, &mut t.explicit_global_names);
+            std::mem::swap(
+                &mut self.explicit_global_names,
+                &mut t.explicit_global_names,
+            );
             std::mem::swap(&mut self.loaded_modules, &mut t.loaded_modules);
         }
         {
             let t = &mut self.program_modules[to as usize].table;
             std::mem::swap(&mut self.globals, &mut t.globals);
             std::mem::swap(&mut self.global_names, &mut t.global_names);
-            std::mem::swap(&mut self.explicit_global_names, &mut t.explicit_global_names);
+            std::mem::swap(
+                &mut self.explicit_global_names,
+                &mut t.explicit_global_names,
+            );
             std::mem::swap(&mut self.loaded_modules, &mut t.loaded_modules);
         }
         self.current_module = to;
@@ -385,7 +555,11 @@ impl Vm {
 
     /// Make the checked-out table match the executing frame (after a nested run loop returns).
     pub(crate) fn sync_module_table(&mut self) {
-        let m = self.frames.last().map(|f| f.function.module_id).unwrap_or(0);
+        let m = self
+            .frames
+            .last()
+            .map(|f| f.function.module_id)
+            .unwrap_or(0);
         if m != self.current_module {
             self.switch_module_table(m);
         }
@@ -547,7 +721,11 @@ impl Vm {
     /// Before running a script chunk: globals it assigns but has not assigned yet read as
     /// "used before assignment" (see [`crate::vm::global_slot::mark_unassigned_globals`]).
     pub(crate) fn mark_unassigned_globals(&mut self, chunk: &Chunk) {
-        let functions = self.functions.iter().filter(|f| f.module_id == 0).map(|f| &f.chunk);
+        let functions = self
+            .functions
+            .iter()
+            .filter(|f| f.module_id == 0)
+            .map(|f| &f.chunk);
         crate::vm::global_slot::mark_unassigned_globals(
             &mut self.globals,
             &self.global_names,
@@ -832,123 +1010,32 @@ impl Vm {
         }
     }
 
-    /// Register all built-in modules (plot, settings_env, uuid, database_engine) so native indices are consistent
+    /// Register all built-in modules (plot, settings_env, uuid, database_engine, …) so native indices are consistent
     /// across all VMs (main and sub-VMs used for module loading).
+    ///
+    /// The registration order comes from [`modules::BUILTIN_MODULE_NAMES`] (plus
+    /// [`modules::FEATURE_GATED_MODULES`] enabled at build time); every module
+    /// that registers successfully is recorded in the runtime module registry.
     /// The `ml` module is not registered here: it loads from a native `.dylib`/`.so` when present (`import ml`).
     pub fn register_all_builtin_modules(&mut self) -> Result<(), LangError> {
         use crate::vm::modules;
-        modules::register_module(
-            "plot",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "settings_env",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "uuid",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "crypto",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "database_engine",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "system",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "debug",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "heapq",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "pathfind",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "grid",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "websocket",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "ws",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "net",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "datacode_server",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
+        let mut names: Vec<&'static str> = modules::BUILTIN_MODULE_NAMES.to_vec();
+        for name in modules::feature_gated_modules(cfg_feature_enabled) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        for name in &names {
+            modules::register_module(
+                name,
+                &mut self.natives,
+                &mut self.globals,
+                &mut self.global_names,
+                &mut self.value_store,
+                &mut self.heavy_store,
+            )?;
+            self.record_builtin_module(name);
+        }
         // `web.browser` is provided by the optional external `dataweb` native
         // module. If it is not installed no `web` module is registered, so
         // `from web import browser` reports a missing optional module while
@@ -956,7 +1043,7 @@ impl Vm {
         self.attach_optional_web_module()?;
         // So `import plot` / `ensure_module_loaded` does not call register_module again and shift natives.len(),
         // which would desync ml native indices (builtin_count) from abi_natives indexing.
-        for name in modules::BUILTIN_MODULE_NAMES {
+        for name in &names {
             self.loaded_modules.insert((*name).to_string());
         }
         Ok(())
@@ -983,7 +1070,7 @@ impl Vm {
             &mut self.loaded_native_libraries,
             Some(&mut self.abi_native_export_names),
         );
-        let (module_object, sidecar) = match loaded {
+        let (module_object, mut sidecar) = match loaded {
             Ok(v) => v,
             // Optional module: any load failure (missing file, ABI mismatch,
             // broken install) leaves `web.browser` absent instead of failing
@@ -996,9 +1083,11 @@ impl Vm {
             sidecar.plugin_hooks.as_ref(),
             &sidecar.opaque_types,
         );
-        self.merge_abi_export_param_meta(sidecar.export_param_meta);
+        self.merge_abi_export_param_meta(std::mem::take(&mut sidecar.export_param_meta));
 
         let browser = module_object.get("browser").cloned();
+        let had_browser = browser.is_some();
+        let module_exports = module_object.clone();
         let module_value = Value::legacy_object(module_object);
         let module_id = crate::vm::store_convert::store_value(
             module_value,
@@ -1037,6 +1126,30 @@ impl Vm {
         }
         self.loaded_modules
             .insert(modules::DATAWEB_NATIVE_MODULE.to_string());
+        self.record_native_module(
+            modules::DATAWEB_NATIVE_MODULE,
+            &module_exports,
+            &sidecar,
+            crate::vm::module_registry::ModuleSource::Native,
+        );
+        if had_browser {
+            let version = self
+                .registered_module(modules::DATAWEB_NATIVE_MODULE)
+                .map(|m| m.version)
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+            let web_meta = crate::vm::module_registry::ModuleMetadata::new(
+                modules::OPTIONAL_WEB_MODULE,
+                version,
+                crate::vm::module_registry::ModuleSource::Extension,
+            )
+            .with_description("Browser automation via the external DataWeb module (web.browser)")
+            .with_category("automation")
+            .with_exports(vec![crate::vm::module_registry::ModuleExport::new(
+                "browser",
+                crate::vm::module_registry::ExportKind::Namespace,
+            )]);
+            self.record_registered_module(web_meta);
+        }
         Ok(())
     }
 
@@ -1219,7 +1332,10 @@ impl Vm {
     }
 
     /// `[class_name, parent, …]` for a class instance (used by isinstance and param type checks).
-    pub(crate) fn superclass_chain_for_instance_value(&mut self, value: &Value) -> Option<Vec<String>> {
+    pub(crate) fn superclass_chain_for_instance_value(
+        &mut self,
+        value: &Value,
+    ) -> Option<Vec<String>> {
         let cn = crate::vm::type_compat::instance_class_name(value)?;
         let global_names = self.global_names.clone();
         Some(crate::vm::global_utils::get_superclass_chain(
@@ -1275,8 +1391,7 @@ impl Vm {
         let resolve = |target: &Rc<RefCell<crate::common::table::Table>>| -> Option<String> {
             let mut matched: Vec<&str> = Vec::new();
             for (name, table) in &named_tables {
-                if Rc::ptr_eq(table, target)
-                    || table.borrow().same_schema_binding(&target.borrow())
+                if Rc::ptr_eq(table, target) || table.borrow().same_schema_binding(&target.borrow())
                 {
                     matched.push(name.as_str());
                 }
@@ -1693,8 +1808,8 @@ impl Vm {
 
         if let Some(frame) = self.frames.last() {
             if self.stack_sp > frame.stack_start {
-                let tv = crate::vm::stack::pop_direct(&mut self.stack)
-                    .unwrap_or(TaggedValue::null());
+                let tv =
+                    crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
                 let id = tagged_to_value_id(tv, &mut self.value_store);
                 Ok(load_value(id, &self.value_store, &self.heavy_store))
             } else {
@@ -1705,8 +1820,7 @@ impl Vm {
                 ))
             }
         } else if self.stack_sp > initial_stack_size {
-            let tv =
-                crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
+            let tv = crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
             let id = tagged_to_value_id(tv, &mut self.value_store);
             Ok(load_value(id, &self.value_store, &self.heavy_store))
         } else {
@@ -1741,13 +1855,14 @@ impl Vm {
     /// ephemeral call arena: store it in the main arena and swap the promoted copy into the
     /// pending native error, so the escaping `LangError` carries a readable object.
     pub fn promote_pending_error_value(&mut self) {
-        let promoted = crate::websocket::take_native_error_value().map(|v| {
-            let id = crate::vm::memory::store_value(v, &mut self.value_store, &mut self.heavy_store);
+        let promoted = crate::infra::runtime_state::take_native_error_value().map(|v| {
+            let id =
+                crate::vm::memory::store_value(v, &mut self.value_store, &mut self.heavy_store);
             let promoted_id = self.value_store.promote_from_call_arena(id);
             load_value(promoted_id, &self.value_store, &self.heavy_store)
         });
         if let Some(v) = promoted {
-            crate::websocket::set_native_error_value_only(v);
+            crate::infra::runtime_state::set_native_error_value_only(v);
         }
     }
 
@@ -1813,8 +1928,8 @@ impl Vm {
 
         if let Some(frame) = self.frames.last() {
             if self.stack_sp > frame.stack_start {
-                let tv = crate::vm::stack::pop_direct(&mut self.stack)
-                    .unwrap_or(TaggedValue::null());
+                let tv =
+                    crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
                 let id = tagged_to_value_id(tv, &mut self.value_store);
                 Ok(load_value(id, &self.value_store, &self.heavy_store))
             } else {

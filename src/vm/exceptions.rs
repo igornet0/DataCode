@@ -261,11 +261,10 @@ impl ExceptionHandler {
         // sees the frame depth below its starting depth and returns `Err(error)` with a
         // clean VM, so a later host->VM call starts from consistent state.
         if let Some(ctx) = crate::vm::execution_context::current_vm_context() {
-            if ctx.nested_depth != usize::MAX && vm_frames.len() == ctx.nested_depth.saturating_add(1) {
-                let base = vm_frames
-                    .first()
-                    .map(|f| f.stack_start)
-                    .unwrap_or(0);
+            if ctx.nested_depth != usize::MAX
+                && vm_frames.len() == ctx.nested_depth.saturating_add(1)
+            {
+                let base = vm_frames.first().map(|f| f.stack_start).unwrap_or(0);
                 if let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() {
                     let vm = unsafe { &mut *vm_ptr };
                     crate::vm::stack::truncate_to(vm_stack, &mut vm.stack_sp, base);

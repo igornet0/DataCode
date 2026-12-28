@@ -96,7 +96,11 @@ fn is_plain_dict(map: &ObjectMap, id: ValueId, store: &ValueStore) -> bool {
 /// `member in container` for a whole-number member and a set / plain dict container
 /// (whole-number keys live only in the integral index). `None` → general handler.
 #[inline(always)]
-fn integral_membership(member: TaggedValue, container: TaggedValue, store: &ValueStore) -> Option<bool> {
+fn integral_membership(
+    member: TaggedValue,
+    container: TaggedValue,
+    store: &ValueStore,
+) -> Option<bool> {
     let key = immediate_integral_key(member)?;
     if !container.is_heap() {
         return None;
@@ -123,8 +127,16 @@ fn integral_membership(member: TaggedValue, container: TaggedValue, store: &Valu
 /// mirroring `op_object_set_integral`. Returns false (nothing changed) when the general handler
 /// is needed (heap values / existing heap slot / other containers).
 #[inline(always)]
-fn dict_set_integral(container: TaggedValue, key: TaggedValue, value: TaggedValue, store: &mut ValueStore) -> bool {
-    if !container.is_heap() || value.is_heap() || !(value.is_number() || value.is_int() || value.is_null()) {
+fn dict_set_integral(
+    container: TaggedValue,
+    key: TaggedValue,
+    value: TaggedValue,
+    store: &mut ValueStore,
+) -> bool {
+    if !container.is_heap()
+        || value.is_heap()
+        || !(value.is_number() || value.is_int() || value.is_null())
+    {
         return false;
     }
     let Some(key) = immediate_integral_key(key) else {
@@ -154,7 +166,9 @@ fn grid_bound(tv: TaggedValue) -> Result<Option<i64>, ()> {
     if tv.is_heap() {
         return Err(());
     }
-    Ok(crate::common::numeric::tagged_integral_canonical_if_whole(tv))
+    Ok(crate::common::numeric::tagged_integral_canonical_if_whole(
+        tv,
+    ))
 }
 
 #[inline(always)]
@@ -405,7 +419,8 @@ pub(crate) fn run_fast_ops(
                     break;
                 };
                 sp -= 1;
-                stack[sp - 1] = TaggedValue::from_bool(found != matches!(op, OpCode::NotInIntegral));
+                stack[sp - 1] =
+                    TaggedValue::from_bool(found != matches!(op, OpCode::NotInIntegral));
             }
             OpCode::ObjectSetIntegral => {
                 // Stack `[value, key, dict]` → `[dict]`.
@@ -461,6 +476,9 @@ mod tests {
         assert_eq!(arith_immediates(i(i32::MAX), i(1), ArithOp::Add), None);
         assert_eq!(arith_immediates(i(1 << 20), i(1 << 20), ArithOp::Mul), None);
         assert_eq!(arith_immediates(f(1.5), f(2.0), ArithOp::Mul), Some(f(3.0)));
-        assert_eq!(arith_immediates(TaggedValue::null(), i(1), ArithOp::Add), None);
+        assert_eq!(
+            arith_immediates(TaggedValue::null(), i(1), ArithOp::Add),
+            None
+        );
     }
 }

@@ -53,10 +53,7 @@ impl ScopeManager {
     /// Declare in the scope outside active `for` pattern scopes (function scope for loop body bindings).
     pub fn declare_local_outside_for_loops(&mut self, for_loop_depth: usize, name: &str) -> usize {
         let index = self.local_count;
-        let target_idx = self
-            .locals
-            .len()
-            .saturating_sub(1 + for_loop_depth);
+        let target_idx = self.locals.len().saturating_sub(1 + for_loop_depth);
         if target_idx < self.locals.len() {
             self.locals[target_idx].insert(name.to_string(), index);
         } else if let Some(scope) = self.locals.last_mut() {
@@ -113,10 +110,7 @@ impl ScopeManager {
             return self.declare_local("__method_object");
         }
 
-        #[cfg(not(any(
-            feature = "method_object_per_call",
-            feature = "method_object_shared"
-        )))]
+        #[cfg(not(any(feature = "method_object_per_call", feature = "method_object_shared")))]
         {
             let depth = self.method_object_depth;
             self.method_object_depth += 1;
@@ -130,10 +124,7 @@ impl ScopeManager {
     }
 
     pub fn release_method_object_temp(&mut self) {
-        #[cfg(not(any(
-            feature = "method_object_per_call",
-            feature = "method_object_shared"
-        )))]
+        #[cfg(not(any(feature = "method_object_per_call", feature = "method_object_shared")))]
         {
             debug_assert!(
                 self.method_object_depth > 0,

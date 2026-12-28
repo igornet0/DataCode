@@ -18,6 +18,50 @@ flag = true
 
 ```
 
+### Assignment targets
+
+The left-hand side of `=` can be a variable or a chain of member and index accesses. Nested writes update the original object or collection; they do not copy intermediate values.
+
+```datacode
+x = 10
+x = 20
+
+task = {"id": 1, "done": false}
+task.done = true
+
+tasks = [1, 2, 3]
+tasks[0] = 10
+tasks[-1] = 30          # negative index counts from the end
+
+items = [{"done": false}]
+items[0].done = true
+
+users = [{"profile": {"name": "Igor"}}]
+users[0].profile.name = "Alex"
+users[0].profile["age"] = 23
+
+data = {"user": {"age": 20}}
+data["user"]["age"] = 23
+
+matrix = [[1, 2], [3, 4]]
+matrix[0][1] = 10
+
+object = {"items": [{"name": "Bob"}]}
+object.items[0].name = "Alex"
+```
+
+Supported targets are a variable, `this`, or a call result followed by any mix of `.field` and `[index]` steps, for example `get().items[0] = value`.
+
+Ordinary assignment of arrays and objects shares the same value: `copy_task = task` does **not** copy the object. Use `copy(task)` when an independent value is required.
+
+Limitations:
+
+- A bare function call is not a target: `foo() = 1` is an error. `foo().field = 1` is allowed and mutates the returned object or array.
+- Strings and tuples cannot be updated by index.
+- A slice cannot appear in the middle of a chain (`arr[1:2][0] = x`). Slice assignment `arr[1:3] = [...]` is still supported.
+- Literals and operator expressions are not valid targets (`1 = 2`, `[1][0] = 2`).
+- Compound assignment (`+=`, `-=`, …) works on variables and on the same member/index chains.
+
 ### Three ways to declare a variable
 
 | Syntax | Where | Effect |

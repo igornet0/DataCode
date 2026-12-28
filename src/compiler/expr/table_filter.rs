@@ -33,11 +33,7 @@ fn build_pred_value(pred: &TableFilterPred, value_index: &mut usize) -> Value {
                 Value::Number(vi as f64),
             ])))
         }
-        TableFilterPred::Membership {
-            column,
-            negate,
-            ..
-        } => {
+        TableFilterPred::Membership { column, negate, .. } => {
             let vi = *value_index;
             *value_index += 1;
             Value::Array(Rc::new(RefCell::new(vec![
@@ -47,11 +43,7 @@ fn build_pred_value(pred: &TableFilterPred, value_index: &mut usize) -> Value {
                 Value::Number(if *negate { 1.0 } else { 0.0 }),
             ])))
         }
-        TableFilterPred::StringMatch {
-            column,
-            op,
-            ..
-        } => {
+        TableFilterPred::StringMatch { column, op, .. } => {
             let vi = *value_index;
             *value_index += 1;
             Value::Array(Rc::new(RefCell::new(vec![
@@ -109,10 +101,14 @@ pub(crate) fn compile_table_filter(
         expr::compile_expr(ctx, &e)?;
     }
     if n > 0 {
-        ctx.chunk.write_with_line(crate::bytecode::OpCode::MakeArray(n), line);
+        ctx.chunk
+            .write_with_line(crate::bytecode::OpCode::MakeArray(n), line);
     } else {
-        let empty = ctx.chunk.add_constant(Value::Array(Rc::new(RefCell::new(vec![]))));
-        ctx.chunk.write_with_line(crate::bytecode::OpCode::Constant(empty), line);
+        let empty = ctx
+            .chunk
+            .add_constant(Value::Array(Rc::new(RefCell::new(vec![]))));
+        ctx.chunk
+            .write_with_line(crate::bytecode::OpCode::Constant(empty), line);
     }
 
     ctx.chunk

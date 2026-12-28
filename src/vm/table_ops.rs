@@ -1,10 +1,10 @@
 // Table access for both View (flat_cell_ids) and Owned (flat). No column materialization for hot paths.
 
 use crate::common::range_args::range_len;
-use crate::common::TaggedValue;
 use crate::common::table::{Table, TableData};
 use crate::common::value::{IterableInner, Value};
 use crate::common::value_store::{ValueId, ValueStore, NULL_VALUE_ID};
+use crate::common::TaggedValue;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::store_convert::{load_value, store_value, tagged_to_value_id};
 
@@ -139,7 +139,9 @@ pub fn get_column(
                 .collect();
             Some(column)
         }
-        TableData::Owned { .. } | TableData::Columnar { .. } => table.get_column(name).map(|c| c.clone()),
+        TableData::Owned { .. } | TableData::Columnar { .. } => {
+            table.get_column(name).map(|c| c.clone())
+        }
     }
 }
 
@@ -176,11 +178,7 @@ fn view_column_len(value: &Value) -> Option<usize> {
     match value {
         Value::Array(a) => Some(a.borrow().len()),
         Value::Iterable(rc) => match &*rc.borrow() {
-            IterableInner::Range {
-                current,
-                end,
-                step,
-            } => Some(range_len(*current, *end, *step)),
+            IterableInner::Range { current, end, step } => Some(range_len(*current, *end, *step)),
             _ => None,
         },
         _ => None,
@@ -189,17 +187,9 @@ fn view_column_len(value: &Value) -> Option<usize> {
 
 fn view_column_get(value: &Value, row: usize) -> Value {
     match value {
-        Value::Array(a) => a
-            .borrow()
-            .get(row)
-            .cloned()
-            .unwrap_or(Value::Null),
+        Value::Array(a) => a.borrow().get(row).cloned().unwrap_or(Value::Null),
         Value::Iterable(rc) => match &*rc.borrow() {
-            IterableInner::Range {
-                current,
-                end,
-                step,
-            } => {
+            IterableInner::Range { current, end, step } => {
                 let val = current + row as i64 * step;
                 if (*step > 0 && val >= *end) || (*step < 0 && val <= *end) {
                     Value::Null
@@ -239,8 +229,7 @@ pub fn build_view_flat_from_row_slots(
         return None;
     }
 
-    let column_oriented =
-        row_slots.len() == header_count && row_slots.len() != first_len;
+    let column_oriented = row_slots.len() == header_count && row_slots.len() != first_len;
 
     let flat_values: Vec<Value> = if column_oriented {
         let n_cols = header_count;

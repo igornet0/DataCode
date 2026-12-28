@@ -10,8 +10,8 @@ use crate::common::TaggedValue;
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
-use crate::vm::store_convert::load_value;
 use crate::vm::stack;
+use crate::vm::store_convert::load_value;
 use crate::vm::types::VMStatus;
 
 const BITWISE_ERR: &str = "Bitwise operator is supported only for int values";
@@ -51,9 +51,7 @@ fn runtime_type_err(
 fn value_as_bitwise_int(v: &Value) -> Option<i64> {
     match v {
         Value::Int(IntValue::Finite(n)) => Some(*n),
-        Value::Number(n) if n.is_finite() && n.fract() == 0.0 => {
-            Some(f64_trunc_to_i64_clamped(*n))
-        }
+        Value::Number(n) if n.is_finite() && n.fract() == 0.0 => Some(f64_trunc_to_i64_clamped(*n)),
         _ => None,
     }
 }
@@ -135,7 +133,16 @@ where
         tagged_as_int_i64(b_tv, value_store, heavy_store),
     ) {
         (Some(a), Some(b)) => (a, b),
-        _ => return runtime_type_err(line, stack, frames, exception_handlers, value_store, heavy_store),
+        _ => {
+            return runtime_type_err(
+                line,
+                stack,
+                frames,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
+        }
     };
     push_int(stack, frames, op(a, b), value_store);
     Ok(VMStatus::Continue)
@@ -158,15 +165,42 @@ where
     let a_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let a = match tagged_as_int_i64(a_tv, value_store, heavy_store) {
         Some(n) => n,
-        None => return runtime_type_err(line, stack, frames, exception_handlers, value_store, heavy_store),
+        None => {
+            return runtime_type_err(
+                line,
+                stack,
+                frames,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
+        }
     };
     let b = match tagged_as_int_i64(b_tv, value_store, heavy_store) {
         Some(n) => n,
-        None => return runtime_type_err(line, stack, frames, exception_handlers, value_store, heavy_store),
+        None => {
+            return runtime_type_err(
+                line,
+                stack,
+                frames,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
+        }
     };
     let shift = match shift_amount(b) {
         Some(s) => s,
-        None => return runtime_type_err(line, stack, frames, exception_handlers, value_store, heavy_store),
+        None => {
+            return runtime_type_err(
+                line,
+                stack,
+                frames,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
+        }
     };
     push_int(stack, frames, op(a, shift), value_store);
     Ok(VMStatus::Continue)
@@ -180,7 +214,15 @@ pub fn op_bit_and(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    binary_bitwise(current_ip, stack, frames, exception_handlers, value_store, heavy_store, |a, b| a & b)
+    binary_bitwise(
+        current_ip,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+        |a, b| a & b,
+    )
 }
 
 pub fn op_bit_or(
@@ -191,7 +233,15 @@ pub fn op_bit_or(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    binary_bitwise(current_ip, stack, frames, exception_handlers, value_store, heavy_store, |a, b| a | b)
+    binary_bitwise(
+        current_ip,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+        |a, b| a | b,
+    )
 }
 
 pub fn op_bit_xor(
@@ -202,7 +252,15 @@ pub fn op_bit_xor(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    binary_bitwise(current_ip, stack, frames, exception_handlers, value_store, heavy_store, |a, b| a ^ b)
+    binary_bitwise(
+        current_ip,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+        |a, b| a ^ b,
+    )
 }
 
 pub fn op_shift_left(
@@ -232,7 +290,15 @@ pub fn op_shift_right(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    shift_op(current_ip, stack, frames, exception_handlers, value_store, heavy_store, |a, s| a >> s)
+    shift_op(
+        current_ip,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+        |a, s| a >> s,
+    )
 }
 
 pub fn op_bit_not(
@@ -247,7 +313,16 @@ pub fn op_bit_not(
     let a_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let a = match tagged_as_int_i64(a_tv, value_store, heavy_store) {
         Some(n) => n,
-        None => return runtime_type_err(line, stack, frames, exception_handlers, value_store, heavy_store),
+        None => {
+            return runtime_type_err(
+                line,
+                stack,
+                frames,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
+        }
     };
     push_int(stack, frames, !a, value_store);
     Ok(VMStatus::Continue)

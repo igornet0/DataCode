@@ -4,21 +4,20 @@ use std::cmp::Ordering;
 
 use crate::common::value::{CallableSlot, Value};
 use crate::common::value_ord::value_partial_cmp;
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::iterable::{
     dispatch_callable, iterable_from_value, iterable_next, value_to_callable_slot,
 };
 use crate::vm::vm::current_vm_ptr;
-use crate::websocket::set_native_error;
 
 pub fn extremum_over_iterable(coll: &Value, key_fn: Option<&Value>, is_max: bool) -> Value {
-    let vm_ptr =
-        match current_vm_ptr() {
-            Some(p) => p,
-            None => {
-                set_native_error("RuntimeError: min/max: VM context not available".to_string());
-                return Value::Null;
-            }
-        };
+    let vm_ptr = match current_vm_ptr() {
+        Some(p) => p,
+        None => {
+            set_native_error("RuntimeError: min/max: VM context not available".to_string());
+            return Value::Null;
+        }
+    };
 
     let rc = match iterable_from_value(coll) {
         Ok(rc) => rc,
@@ -35,7 +34,8 @@ pub fn extremum_over_iterable(coll: &Value, key_fn: Option<&Value>, is_max: bool
                 Ok(pair) => {
                     if pair.1 != 1 && pair.1 != 2 {
                         set_native_error(
-                            "min/max key function must have arity 1 or 2 (item[, index])".to_string(),
+                            "min/max key function must have arity 1 or 2 (item[, index])"
+                                .to_string(),
                         );
                         return Value::Null;
                     }
@@ -79,8 +79,7 @@ pub fn extremum_over_iterable(coll: &Value, key_fn: Option<&Value>, is_max: bool
                 match k {
                     Ok(v) => {
                         if matches!(v, Value::Null) {
-                            let msg =
-                                format!("TypeError: {op}() key function returned null");
+                            let msg = format!("TypeError: {op}() key function returned null");
                             set_native_error(msg);
                             return Value::Null;
                         }
@@ -171,10 +170,7 @@ fn compute_key(
     if arity == 2 {
         dispatch_callable(
             slot,
-            &[
-                item.clone(),
-                Value::Number(linear_index as f64),
-            ],
+            &[item.clone(), Value::Number(linear_index as f64)],
             vm,
         )
     } else {

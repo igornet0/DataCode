@@ -1,6 +1,6 @@
 # DataCode Built-in Functions
 
-Reference for **118** global built-in functions (source: [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs)).  
+Reference for **122** global built-in functions (source: [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs)).  
 Code aliases: `read` → `read_file`, `read_bin` → `read_file_bin`; also `save`, `save_tables_sqlite` (extended builtins).
 
 **📚 Examples:**
@@ -19,7 +19,7 @@ Code aliases: `read` → `read_file`, `read_bin` → `read_file_bin`; also `save
 | Paths and files | [paths.md](./paths.md) | `path`, …, `getcwd`, `list_files` |
 | Math | [math.md](./math.md) | `abs`, …, `divmod`, `isinf` |
 | Strings | [strings.md](./strings.md) | `upper`, …, `starts_with`, `ends_with`, `ord` |
-| Arrays and collections | [arrays.md](./arrays.md) | `push`, …, `any`, `all`, `enum`, `set`, … |
+| Arrays and collections | [arrays.md](./arrays.md) | `push`, `clear`, `index`, `insert`, `remove`, `count`, `any`, `all`, `enum`, `set`, … |
 | Tables | [tables.md](./tables.md) | `table`, `read`/`read_file`, `table_*`, `archive`, `datasource`, … |
 | JOIN | [join.md](./join.md) | `inner_join`, `left_join`, … (12 functions) |
 | Cryptography and RNG | [cryptography-and-randomness.md](./cryptography-and-randomness.md) | `sha256`, `random`, `random_int`, … |
@@ -27,9 +27,9 @@ Code aliases: `read` → `read_file`, `read_bin` → `read_file_bin`; also `save
 ## Full list (from source)
 
 <details>
-<summary>118 global functions — expand</summary>
+<summary>122 global functions — expand</summary>
 
-Full name list is in [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs) (indices `0..117`). Summary by group:
+Full name list is in [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs) (indices `0..121`). Summary by group:
 
 | Indices | Group | Key names |
 |---------|-------|-----------|
@@ -48,6 +48,7 @@ Full name list is in [`BUILTIN_GLOBAL_NAMES`](../../../../src/vm/globals.rs) (in
 | 110–114 | tables (extended) | `table_row_number`, `table_distinct`, `table_value_map`, `table_aggregate`, `table_aggregate_group` |
 | 115–116 | files / API | `archive`, `datasource` |
 | 117 | input | `input` |
+| 118–121 | arrays (extended) | `clear`, `index`, `insert`, `remove` |
 
 Aliases: `read` = `read_file`, `read_bin` = `read_file_bin`. Extended: `save`, `save_tables_sqlite`.
 
@@ -55,7 +56,7 @@ Aliases: `read` = `read_file`, `read_bin` = `read_file_bin`. Extended: `save`, `
 
 ## Do not confuse with modules
 
-After the 118 builtins, **built-in modules** are registered in globals (`import plot`, `import uuid`, …) — separate APIs, not global functions.
+After the 122 builtins, **built-in modules** are registered in globals (`import plot`, `import uuid`, …) — separate APIs, not global functions.
 
 **DPM installable packages** (for example `ml` via `dpm add ml`) are also not builtins; see [ml-module.md](../modules/ml-module.md) and [modules/README.md](../modules/README.md).
 

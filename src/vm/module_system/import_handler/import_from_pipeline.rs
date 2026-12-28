@@ -3,14 +3,9 @@
 //! Keeps behavior identical to inlined code; larger load/import logic remains in `import_ops.rs`
 //! until further decomposition.
 
-use crate::common::{
-    error::LangError,
-    value::Value,
-    value_store::ValueStore,
-    TaggedValue,
-};
-use crate::vm::exceptions::ExceptionHandler;
 use crate::common::value_store::ValueId;
+use crate::common::{error::LangError, value::Value, value_store::ValueStore, TaggedValue};
+use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::store_convert::load_value;

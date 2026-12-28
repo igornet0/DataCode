@@ -3,16 +3,16 @@
 use crate::common::error::LangError;
 use crate::common::table::TableData;
 use crate::common::value::{CallableSlot, ChunkSource, IterableInner, Value};
-use std::collections::HashMap;
 use crate::common::value_store::{ValueId, ValueStore};
 use crate::vm::array_view::{materialize_array_view, subview, view_get_element};
 use crate::vm::generator::run_generator_next;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::natives::utils::call_user_function;
-use crate::vm::store_convert::{load_value, store_value};
 use crate::vm::set_ops::set_member_key_ids;
+use crate::vm::store_convert::{load_value, store_value};
 use crate::vm::vm::{current_vm_ptr, Vm};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 fn runtime(line: usize, msg: impl Into<String>) -> LangError {
@@ -254,7 +254,11 @@ pub fn value_to_callable_slot(f: &Value, vm: &Vm) -> Result<(CallableSlot, u8), 
 }
 
 /// Invoke a callable slot (user/native) from VM-native code (`map`-style callbacks).
-pub(crate) fn dispatch_callable(slot: &CallableSlot, args: &[Value], vm: &mut Vm) -> Result<Value, LangError> {
+pub(crate) fn dispatch_callable(
+    slot: &CallableSlot,
+    args: &[Value],
+    vm: &mut Vm,
+) -> Result<Value, LangError> {
     match slot {
         CallableSlot::UserFunction(fn_idx) => call_user_function(*fn_idx, args),
         CallableSlot::NativeFunction(nidx) => {
@@ -289,11 +293,9 @@ pub fn iterable_materialize_capacity_hint(inner: &IterableInner) -> Option<usize
         IterableInner::StreamGenerator { .. } => None,
         IterableInner::Set { element_ids, .. } => Some(element_ids.len()),
         IterableInner::String { text, .. } => Some(text.chars().count()),
-        IterableInner::Range {
-            current,
-            end,
-            step,
-        } => Some(crate::common::range_args::range_len(*current, *end, *step)),
+        IterableInner::Range { current, end, step } => {
+            Some(crate::common::range_args::range_len(*current, *end, *step))
+        }
         IterableInner::SpecialInstance { .. } => None,
     }
 }
@@ -639,11 +641,7 @@ pub fn iterable_next(inner: &mut IterableInner, vm: &mut Vm) -> Result<Option<Va
                 Ok(None)
             }
         }
-        IterableInner::Range {
-            current,
-            end,
-            step,
-        } => {
+        IterableInner::Range { current, end, step } => {
             let done = if *step > 0 {
                 *current >= *end
             } else {
@@ -743,10 +741,7 @@ mod tests {
         let v = Value::Table(Rc::new(RefCell::new(t)));
         let out = coerce_to_iterable_value(v).expect("coerce");
         match out {
-            Value::Iterable(rc) => assert!(matches!(
-                *rc.borrow(),
-                IterableInner::TableRows { .. }
-            )),
+            Value::Iterable(rc) => assert!(matches!(*rc.borrow(), IterableInner::TableRows { .. })),
             _ => panic!("expected iterable"),
         }
     }
@@ -764,10 +759,9 @@ mod tests {
         };
         let out = coerce_to_iterable_value(v).expect("coerce");
         match out {
-            Value::Iterable(rc) => assert!(matches!(
-                *rc.borrow(),
-                IterableInner::TableColumn { .. }
-            )),
+            Value::Iterable(rc) => {
+                assert!(matches!(*rc.borrow(), IterableInner::TableColumn { .. }))
+            }
             _ => panic!("expected iterable"),
         }
     }
@@ -788,10 +782,9 @@ mod tests {
         };
         let out = coerce_to_iterable_value(v).expect("coerce");
         match out {
-            Value::Iterable(rc) => assert!(matches!(
-                *rc.borrow(),
-                IterableInner::TableColumns { .. }
-            )),
+            Value::Iterable(rc) => {
+                assert!(matches!(*rc.borrow(), IterableInner::TableColumns { .. }))
+            }
             _ => panic!("expected iterable"),
         }
     }

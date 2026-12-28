@@ -24,7 +24,14 @@ pub(crate) fn set_constructing_class_for_call(
         return;
     }
     const CONSTRUCTING_CLASS_NAME: &str = "__constructing_class__";
-    if is_super_chain_call(function, frames, globals, global_names, value_store, heavy_store) {
+    if is_super_chain_call(
+        function,
+        frames,
+        globals,
+        global_names,
+        value_store,
+        heavy_store,
+    ) {
         return;
     }
     let class_to_set: Option<Value> = if let Some(class_val) = constructing_class_opt {

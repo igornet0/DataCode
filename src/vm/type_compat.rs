@@ -109,9 +109,10 @@ fn check_primitive_value_type(value: &Value, type_name_lower: &str) -> bool {
         (Value::Number(_), "float" | "num" | "number") => true,
         (Value::String(_), "str" | "string") => true,
         (Value::Bool(_), "bool" | "boolean") => true,
-        (Value::Array(_) | Value::ArrayView(_) | Value::ObjectFieldList { .. }, "array" | "list") => {
-            true
-        }
+        (
+            Value::Array(_) | Value::ArrayView(_) | Value::ObjectFieldList { .. },
+            "array" | "list",
+        ) => true,
         (Value::ByteBuffer(_), "bytes") => true,
         (Value::ByteBuffer(_), "array" | "list") => true,
         (Value::Iterable(_), "iterable") => true,

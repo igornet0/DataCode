@@ -1,13 +1,13 @@
 // Mathematical native functions
 
 use crate::common::numeric::{
-    divmod_f64, divmod_i64, FloatValue, IntValue, integer_value_as_i64_if_whole,
+    divmod_f64, divmod_i64, integer_value_as_i64_if_whole, FloatValue, IntValue,
 };
 use crate::common::value::Value;
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::iterable::coerce_to_iterable_value;
 use crate::vm::native_loader::call_abi_native;
 use crate::vm::natives::extremum::extremum_over_iterable;
-use crate::websocket::set_native_error;
 use crate::vm::vm::current_vm_ptr;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -257,9 +257,7 @@ pub fn native_round(args: &[Value]) -> Value {
     }
 
     match args[0].as_ieee_f64() {
-        Some(n) if n >= 0.0 => {
-            Value::Number(n.floor() + if n.fract() >= 0.5 { 1.0 } else { 0.0 })
-        }
+        Some(n) if n >= 0.0 => Value::Number(n.floor() + if n.fract() >= 0.5 { 1.0 } else { 0.0 }),
         Some(n) => {
             let abs_fract = n.abs().fract();
             if abs_fract > 0.5 {

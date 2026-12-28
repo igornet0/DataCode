@@ -2,15 +2,17 @@
 // Logic preserved 1:1 from executor.rs — no semantic changes.
 
 use crate::common::error::{ErrorType, LangError};
-use crate::common::numeric::{divmod_f64, divmod_i64, integer_value_as_i64_if_whole, tagged_integral_canonical_if_whole};
+use crate::common::numeric::{
+    divmod_f64, divmod_i64, integer_value_as_i64_if_whole, tagged_integral_canonical_if_whole,
+};
 use crate::common::value::Value;
 use crate::common::value_store::{ValueCell, ValueStore};
 use crate::common::TaggedValue;
+use crate::vm::array_view::materialize_array_view;
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::stack;
-use crate::vm::array_view::materialize_array_view;
 use crate::vm::store_convert::{load_value, slot_to_value, store_value};
 use crate::vm::types::VMStatus;
 
@@ -86,6 +88,9 @@ pub fn op_load_local(
         frame.ensure_slot(index);
     }
     let tv = frame.slots[index];
+    if std::env::var("DATACODE_TRACE").is_ok() {
+        eprintln!("LOAD_LOCAL {} -> {:?}", index, tv);
+    }
     stack::push(stack, tv);
     Ok(VMStatus::Continue)
 }
@@ -98,6 +103,47 @@ pub fn op_store_local(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
+    op_store_local_with_view_policy(
+        index,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+        true,
+    )
+}
+
+/// Store a method receiver, keeping a live [`crate::common::value::Value::ArrayView`] instead of
+/// copying it into an owned array. Assignment continues to materialize views.
+pub fn op_store_local_keep_view(
+    index: usize,
+    stack: &mut Vec<TaggedValue>,
+    frames: &mut Vec<CallFrame>,
+    exception_handlers: &mut Vec<ExceptionHandler>,
+    value_store: &mut ValueStore,
+    heavy_store: &mut HeavyStore,
+) -> Result<VMStatus, LangError> {
+    op_store_local_with_view_policy(
+        index,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+        false,
+    )
+}
+
+fn op_store_local_with_view_policy(
+    index: usize,
+    stack: &mut Vec<TaggedValue>,
+    frames: &mut Vec<CallFrame>,
+    exception_handlers: &mut Vec<ExceptionHandler>,
+    value_store: &mut ValueStore,
+    heavy_store: &mut HeavyStore,
+    materialize_views: bool,
+) -> Result<VMStatus, LangError> {
     let tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     // Statement `x = v` compiles without a trailing `Pop`: drop dead slots at the frame
     // boundary here, as `Pop` would.
@@ -106,7 +152,11 @@ pub fn op_store_local(
         let sp = stack::with_sp(stack, |sp| *sp);
         stack::truncate_if_at_frame(stack, sp, stack_start);
     }
-    let tv = crate::vm::array_view::materialize_tagged_if_array_view(tv, value_store, heavy_store);
+    let tv = if materialize_views {
+        crate::vm::array_view::materialize_tagged_if_array_view(tv, value_store, heavy_store)
+    } else {
+        tv
+    };
     let tv = {
         let slots = frames.last().map(|f| f.slots.as_slice()).unwrap_or(&[]);
         fork_table_if_slot_aliased(tv, slots, index, value_store, heavy_store)
@@ -121,7 +171,9 @@ pub fn op_store_local(
         let old = frame.slots[index];
         if old.is_heap() {
             let old_id = old.get_heap_id();
-            if value_store.is_heapq_owned_pair(old_id) && !value_store.holds_scratch_heap_pair(old_id) {
+            if value_store.is_heapq_owned_pair(old_id)
+                && !value_store.holds_scratch_heap_pair(old_id)
+            {
                 value_store.recycle_heap_pair(old_id);
             }
         }
@@ -183,13 +235,11 @@ pub fn op_pop_at_frame_base(
     frames: &mut Vec<CallFrame>,
 ) -> Result<VMStatus, LangError> {
     let frame_stack_start = frames.last().map(|f| f.stack_start);
-    let sp_after = crate::vm::stack::with_sp(stack, |sp| {
-        match frame_stack_start {
-            Some(stack_start) if *sp > stack_start => stack_start,
-            Some(stack_start) => (*sp).min(stack_start),
-            None if *sp > 0 => *sp - 1,
-            None => 0,
-        }
+    let sp_after = crate::vm::stack::with_sp(stack, |sp| match frame_stack_start {
+        Some(stack_start) if *sp > stack_start => stack_start,
+        Some(stack_start) => (*sp).min(stack_start),
+        None if *sp > 0 => *sp - 1,
+        None => 0,
     });
     let sync_start = frame_stack_start.unwrap_or(0);
     crate::vm::stack::truncate_if_at_frame(stack, sp_after, sync_start);
@@ -329,11 +379,8 @@ pub fn op_heappop_unpack2(
             line,
         ));
     };
-    match crate::vm::runtime::call_engine::heappop_unpack2_locals(
-        value_store,
-        heavy_store,
-        heap_id,
-    ) {
+    match crate::vm::runtime::call_engine::heappop_unpack2_locals(value_store, heavy_store, heap_id)
+    {
         Ok((f_tv, n_tv)) => {
             let frame = frames.last_mut().unwrap();
             if f_slot >= frame.slots.len() {
@@ -360,12 +407,7 @@ pub fn op_heappop_unpack2(
             } else {
                 ErrorType::TypeError
             };
-            let error = ExceptionHandler::runtime_error_with_type(
-                frames,
-                msg,
-                line,
-                err_type,
-            );
+            let error = ExceptionHandler::runtime_error_with_type(frames, msg, line, err_type);
             return ExceptionHandler::handle_exception_vm(
                 stack,
                 frames,
@@ -398,34 +440,35 @@ pub fn op_divmod_unpack2(
         })
     };
 
-    let (q_tv, r_tv) = if let (Some(ai), Some(bi)) = (integral_operand(a_tv), integral_operand(b_tv)) {
-        if bi == 0 {
+    let (q_tv, r_tv) =
+        if let (Some(ai), Some(bi)) = (integral_operand(a_tv), integral_operand(b_tv)) {
+            if bi == 0 {
+                return Err(LangError::runtime_error(
+                    "ZeroDivisionError: integer division or modulo by zero".to_string(),
+                    line,
+                ));
+            }
+            let (q, r) = divmod_i64(ai, bi);
+            (
+                TaggedValue::from_f64(q as f64),
+                TaggedValue::from_f64(r as f64),
+            )
+        } else if a_tv.is_number() && b_tv.is_number() {
+            let y = b_tv.get_f64();
+            if y == 0.0 {
+                return Err(LangError::runtime_error(
+                    "ZeroDivisionError: float division or modulo by zero".to_string(),
+                    line,
+                ));
+            }
+            let (q, r) = divmod_f64(a_tv.get_f64(), y);
+            (TaggedValue::from_f64(q), TaggedValue::from_f64(r))
+        } else {
             return Err(LangError::runtime_error(
-                "ZeroDivisionError: integer division or modulo by zero".to_string(),
+                "TypeError: divmod() expected numeric operands".to_string(),
                 line,
             ));
-        }
-        let (q, r) = divmod_i64(ai, bi);
-        (
-            TaggedValue::from_f64(q as f64),
-            TaggedValue::from_f64(r as f64),
-        )
-    } else if a_tv.is_number() && b_tv.is_number() {
-        let y = b_tv.get_f64();
-        if y == 0.0 {
-            return Err(LangError::runtime_error(
-                "ZeroDivisionError: float division or modulo by zero".to_string(),
-                line,
-            ));
-        }
-        let (q, r) = divmod_f64(a_tv.get_f64(), y);
-        (TaggedValue::from_f64(q), TaggedValue::from_f64(r))
-    } else {
-        return Err(LangError::runtime_error(
-            "TypeError: divmod() expected numeric operands".to_string(),
-            line,
-        ));
-    };
+        };
 
     let frame = frames.last_mut().unwrap();
     if q_slot >= frame.slots.len() {
@@ -531,11 +574,7 @@ pub fn op_heappop_flat(
             line,
         ));
     };
-    match crate::vm::runtime::call_engine::heappop_store(
-        value_store,
-        heavy_store,
-        heap_id,
-    ) {
+    match crate::vm::runtime::call_engine::heappop_store(value_store, heavy_store, heap_id) {
         Ok(root) => {
             stack::push(stack, root);
             Ok(VMStatus::Continue)
@@ -546,12 +585,7 @@ pub fn op_heappop_flat(
             } else {
                 ErrorType::TypeError
             };
-            let error = ExceptionHandler::runtime_error_with_type(
-                frames,
-                msg,
-                line,
-                err_type,
-            );
+            let error = ExceptionHandler::runtime_error_with_type(frames, msg, line, err_type);
             ExceptionHandler::handle_exception_vm(
                 stack,
                 frames,

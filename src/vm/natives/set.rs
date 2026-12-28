@@ -19,8 +19,8 @@ fn extend_set_from_iterable(set: &Rc<RefCell<SetMap>>, iterable: Value) -> Resul
     };
     unsafe {
         let vm = &mut *vm_ptr;
-        let coerced = crate::vm::iterable::coerce_to_iterable_value(iterable)
-            .map_err(|e| e.to_string())?;
+        let coerced =
+            crate::vm::iterable::coerce_to_iterable_value(iterable).map_err(|e| e.to_string())?;
         let Value::Iterable(rc) = coerced else {
             return Err("TypeError: expected an iterable".to_string());
         };
@@ -66,7 +66,7 @@ pub fn native_set(args: &[Value]) -> Value {
                     (*vm_ptr).with_stores_mut(|store, heap| {
                         for item in a.borrow().iter() {
                             if let Err(msg) = set_insert_material(&mut m, item, store, heap) {
-                                crate::websocket::set_native_error(msg);
+                                crate::infra::runtime_state::set_native_error(msg);
                                 failed = true;
                                 break;
                             }
@@ -91,14 +91,14 @@ pub fn native_set(args: &[Value]) -> Value {
                         } else {
                             msg
                         };
-                        crate::websocket::set_native_error(msg);
+                        crate::infra::runtime_state::set_native_error(msg);
                         Value::Null
                     }
                 }
             }
         },
         n => {
-            crate::websocket::set_native_error(format!(
+            crate::infra::runtime_state::set_native_error(format!(
                 "TypeError: set() expected at most 1 argument, got {}",
                 n
             ));
@@ -122,7 +122,7 @@ pub fn native_set_add(args: &[Value]) -> Value {
     unsafe {
         (*vm_ptr).with_stores_mut(|store, heap| {
             if let Err(msg) = set_insert_material(&mut s.borrow_mut(), &item, store, heap) {
-                crate::websocket::set_native_error(msg);
+                crate::infra::runtime_state::set_native_error(msg);
             }
         });
     }
@@ -142,7 +142,7 @@ pub fn native_set_remove(args: &[Value]) -> Value {
         return Value::Null;
     };
     if !is_hashable_value(item) {
-        crate::websocket::set_native_error(format!(
+        crate::infra::runtime_state::set_native_error(format!(
             "unhashable type: {}",
             get_type_name_value(item)
         ));
@@ -154,7 +154,7 @@ pub fn native_set_remove(args: &[Value]) -> Value {
         })
     };
     if !removed {
-        crate::websocket::set_native_error(format!("KeyError: {}", item.to_string()));
+        crate::infra::runtime_state::set_native_error(format!("KeyError: {}", item.to_string()));
     }
     Value::Set(Rc::clone(s))
 }
@@ -203,7 +203,9 @@ pub fn native_set_pop(args: &[Value]) -> Value {
     match popped {
         Some(v) => v,
         None => {
-            crate::websocket::set_native_error("KeyError: pop from empty set".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "KeyError: pop from empty set".to_string(),
+            );
             Value::Null
         }
     }
@@ -234,7 +236,7 @@ pub fn native_set_copy(args: &[Value]) -> Value {
             match crate::vm::deep_copy::deep_copy(&args[0], store, heap) {
                 Ok(v) => v,
                 Err(msg) => {
-                    crate::websocket::set_native_error(msg);
+                    crate::infra::runtime_state::set_native_error(msg);
                     if let Value::Set(s) = &args[0] {
                         Value::Set(Rc::clone(s))
                     } else {
@@ -255,7 +257,7 @@ pub fn native_set_update(args: &[Value]) -> Value {
         return Value::Null;
     };
     if let Err(msg) = extend_set_from_iterable(s, args[1].clone()) {
-        crate::websocket::set_native_error(msg);
+        crate::infra::runtime_state::set_native_error(msg);
     }
     Value::Set(Rc::clone(s))
 }
@@ -273,9 +275,7 @@ pub fn native_set_contains(args: &[Value]) -> Value {
         return Value::Null;
     };
     let found = unsafe {
-        (*vm_ptr).with_stores_mut(|store, heap| {
-            set_contains_value(&s.borrow(), item, store, heap)
-        })
+        (*vm_ptr).with_stores_mut(|store, heap| set_contains_value(&s.borrow(), item, store, heap))
     };
     Value::Bool(found)
 }

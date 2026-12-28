@@ -12,7 +12,7 @@ Unified **production** documentation: numbered sections from your first script t
 |---|---------|----------|----------|
 | **0** | [Syntax](./0-syntax/README.md) | Beginners | Lessons **01–12**: how to write code |
 | **1** | [Examples](./1-examples/README.md) | Beginners | Hands-on → [`examples/en/`](../../examples/en/) |
-| **2** | [Language](./2-language/README.md) | Users | Types, 118 functions, tables, modules |
+| **2** | [Language](./2-language/README.md) | Users | Types, 122 functions, tables, modules |
 | **200** | [Developers](./200-developers/README.md) | Core | VM, ABI, `.dcmodule`, native lifecycle |
 
 ---
@@ -41,7 +41,7 @@ Builtin coverage matrix: [COVERAGE.md](./COVERAGE.md) (`python3 scripts/generate
 ### Types and functions
 
 - [Data types](./2-language/data-types/README.md)
-- [Built-in functions — 118 fn](./2-language/functions/README.md)
+- [Built-in functions — 122 fn](./2-language/functions/README.md)
 - [Tables and JOIN](./2-language/tables/README.md)
 - [Scoping and closures](./2-language/scoping-and-closures.md)
 - [Special methods](./2-language/special-methods.md)

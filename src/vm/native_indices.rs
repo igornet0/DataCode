@@ -193,6 +193,16 @@ pub mod builtin {
     pub const COLUMN_MAP: usize = 163;
     /// `columns.map(fn)` — via `GetArrayElement` on `Value::ColumnsReference`.
     pub const COLUMNS_MAP: usize = 164;
+    /// `input([prompt])` — global builtin; reads a line from stdin.
+    pub const INPUT: usize = 165;
+    /// `arr.clear()` — array mutator.
+    pub const ARRAY_CLEAR: usize = 166;
+    /// `arr.index(value)` or `index(arr, value)` — array search.
+    pub const ARRAY_INDEX: usize = 167;
+    /// `arr.insert(index, value)` — array mutator.
+    pub const ARRAY_INSERT: usize = 168;
+    /// `arr.remove(value)` — array mutator.
+    pub const ARRAY_REMOVE: usize = 169;
 }
 
 /// First `table(data, headers)` fast path in `native_call/execute.rs` (uses index `45`; registry slot `45` is `any`).
@@ -200,7 +210,7 @@ pub const TABLE_DATA_HEADERS_FAST_PATH_LEGACY: usize = 45;
 
 /// Human-readable builtin name for VM profiling (`native#21` → `"abs"`).
 pub fn builtin_native_name(index: usize) -> &'static str {
-    const NAMES: [&str; builtin::COLUMNS_MAP + 1] = [
+    const NAMES: [&str; builtin::ARRAY_REMOVE + 1] = [
         "print",
         "len",
         "range",
@@ -366,6 +376,11 @@ pub fn builtin_native_name(index: usize) -> &'static str {
         "response.save_json",
         "column.map",
         "columns.map",
+        "input",
+        "array.clear",
+        "array.index",
+        "array.insert",
+        "array.remove",
     ];
     NAMES.get(index).copied().unwrap_or("native")
 }

@@ -15,13 +15,13 @@ use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::global_utils::{get_superclass_chain, global_index_by_name};
 use crate::vm::heavy_store::HeavyStore;
+use crate::vm::special_methods::{
+    class_has_special, dispatch_special, dispatch_special_by_id, is_class_instance,
+};
 use crate::vm::stack;
 use crate::vm::store_convert::{
     load_value, object_cell_try_lookup_by_key_id, object_map_upsert, promote_value_id_if_escapes,
     store_value, tagged_to_value_id,
-};
-use crate::vm::special_methods::{
-    class_has_special, dispatch_special, dispatch_special_by_id, is_class_instance,
 };
 use crate::vm::types::VMStatus;
 
@@ -50,13 +50,7 @@ fn lookup_field_on_class_hierarchy(
         Rc<RefCell<crate::vm::module_object::ModuleObject>>,
     >,
 ) -> Option<Value> {
-    let chain = get_superclass_chain(
-        globals,
-        global_names,
-        class_name,
-        value_store,
-        heavy_store,
-    );
+    let chain = get_superclass_chain(globals, global_names, class_name, value_store, heavy_store);
     for cn in chain {
         if let Some(idx) = global_index_by_name(global_names, &cn) {
             if idx < globals.len() {
@@ -162,7 +156,8 @@ pub(crate) fn get_object(
             }
             // Class private variables: forbid read from outside
             if map.str_key_contains("__class_name") && key != "model_config" {
-                if let Some(Value::Array(private_vars_rc)) = map.str_key_get("__class_private_vars") {
+                if let Some(Value::Array(private_vars_rc)) = map.str_key_get("__class_private_vars")
+                {
                     let private_vars = private_vars_rc.borrow();
                     let is_private = private_vars.iter().any(|v| {
                         if let Value::String(s) = v {
@@ -204,7 +199,8 @@ pub(crate) fn get_object(
                 }
             }
             // Class protected variables: allow only from this class or subclasses
-            if let Some(Value::Array(protected_vars_rc)) = map.str_key_get("__class_protected_vars") {
+            if let Some(Value::Array(protected_vars_rc)) = map.str_key_get("__class_protected_vars")
+            {
                 let protected_vars = protected_vars_rc.borrow();
                 let is_protected = protected_vars.iter().any(|v| {
                     if let Value::String(s) = v {
@@ -276,9 +272,10 @@ pub(crate) fn get_object(
                 }
             }
             // Instance private fields: allow only from the defining class
-            if let (Some(Value::String(ref class_name)), Some(Value::Array(private_fields_rc))) =
-                (map.str_key_get("__class_name"), map.str_key_get("__private_fields"))
-            {
+            if let (Some(Value::String(ref class_name)), Some(Value::Array(private_fields_rc))) = (
+                map.str_key_get("__class_name"),
+                map.str_key_get("__private_fields"),
+            ) {
                 let private_fields_slice = private_fields_rc.borrow();
                 let is_private_field = private_fields_slice.iter().any(|v| {
                     if let Value::String(s) = v {
@@ -347,8 +344,10 @@ pub(crate) fn get_object(
             if let (
                 Some(Value::String(ref instance_class)),
                 Some(Value::Array(protected_fields_rc)),
-            ) = (map.str_key_get("__class_name"), map.str_key_get("__protected_fields"))
-            {
+            ) = (
+                map.str_key_get("__class_name"),
+                map.str_key_get("__protected_fields"),
+            ) {
                 let protected_fields_slice = protected_fields_rc.borrow();
                 let is_protected_field = protected_fields_slice.iter().any(|v| {
                     if let Value::String(s) = v {
@@ -404,9 +403,10 @@ pub(crate) fn get_object(
                 }
             }
             // Instance private methods: allow only from the defining class
-            if let (Some(Value::String(ref class_name)), Some(Value::Array(private_methods_rc))) =
-                (map.str_key_get("__class_name"), map.str_key_get("__private_methods"))
-            {
+            if let (Some(Value::String(ref class_name)), Some(Value::Array(private_methods_rc))) = (
+                map.str_key_get("__class_name"),
+                map.str_key_get("__private_methods"),
+            ) {
                 let private_methods_slice = private_methods_rc.borrow();
                 let is_private_method = private_methods_slice.iter().any(|v| {
                     if let Value::String(s) = v {
@@ -475,8 +475,10 @@ pub(crate) fn get_object(
             if let (
                 Some(Value::String(ref instance_class)),
                 Some(Value::Array(protected_methods_rc)),
-            ) = (map.str_key_get("__class_name"), map.str_key_get("__protected_methods"))
-            {
+            ) = (
+                map.str_key_get("__class_name"),
+                map.str_key_get("__protected_methods"),
+            ) {
                 let protected_methods_slice = protected_methods_rc.borrow();
                 let is_protected_method = protected_methods_slice.iter().any(|v| {
                     if let Value::String(s) = v {
@@ -521,7 +523,9 @@ pub(crate) fn get_object(
             }
             let direct = map.str_key_get(key.as_str());
             let try_class_fallback = direct.map_or(true, |v| matches!(v, Value::Null));
-            if try_class_fallback && map.str_key_contains("__class") && !in_user_constructor(frames)
+            if try_class_fallback
+                && map.str_key_contains("__class")
+                && !in_user_constructor(frames)
                 && !in_special_method(frames, "get")
             {
                 let instance = Value::Object(map_rc.clone());
@@ -529,10 +533,7 @@ pub(crate) fn get_object(
                     if let Ok(Some(result)) =
                         dispatch_special(&instance, "@get", std::slice::from_ref(&index_value))
                     {
-                        stack::push_id(
-                            stack,
-                            store_value(result, value_store, heavy_store),
-                        );
+                        stack::push_id(stack, store_value(result, value_store, heavy_store));
                         return Ok(VMStatus::Continue);
                     }
                 }
@@ -546,8 +547,12 @@ pub(crate) fn get_object(
                     let container_id = tagged_to_value_id(container_tv, value_store);
                     let key_mat = Value::String(key.clone());
                     let kid = store_value(key_mat, value_store, heavy_store);
-                    let heap_field_id =
-                        object_cell_try_lookup_by_key_id(container_id, kid, value_store, heavy_store);
+                    let heap_field_id = object_cell_try_lookup_by_key_id(
+                        container_id,
+                        kid,
+                        value_store,
+                        heavy_store,
+                    );
                     if let Some(vid) = heap_field_id {
                         stack::push_id(stack, vid);
                     } else {
@@ -615,10 +620,7 @@ pub(crate) fn get_object(
                     } else if key == "metadata" {
                         stack::push_id(stack, store_value(method_val, value_store, heavy_store));
                     } else if let Some(default_val) = field_descriptor_default(&method_val) {
-                        stack::push_id(
-                            stack,
-                            store_value(default_val, value_store, heavy_store),
-                        );
+                        stack::push_id(stack, store_value(default_val, value_store, heavy_store));
                     } else {
                         debug_println!(
                             "[DEBUG GetArrayElement] key '{}' not found, pushing Null",
@@ -649,10 +651,7 @@ pub(crate) fn get_object(
                     if let Ok(Some(result)) =
                         dispatch_special(&instance, "@get", std::slice::from_ref(&index_value))
                     {
-                        stack::push_id(
-                            stack,
-                            store_value(result, value_store, heavy_store),
-                        );
+                        stack::push_id(stack, store_value(result, value_store, heavy_store));
                         return Ok(VMStatus::Continue);
                     }
                 }
@@ -714,9 +713,7 @@ pub(crate) fn set_object(
         && !in_special_method(frames, "set")
     {
         let key_id = store_value(Value::String(key.clone()), value_store, heavy_store);
-        if let Ok(Some(_)) =
-            dispatch_special_by_id(container_id, "@set", &[key_id, value_id])
-        {
+        if let Ok(Some(_)) = dispatch_special_by_id(container_id, "@set", &[key_id, value_id]) {
             stack::push_id(stack, container_id);
             return Ok(VMStatus::Continue);
         }
@@ -746,7 +743,9 @@ pub(crate) fn set_object(
     let allow_main_init =
         frames.len() == 1 && frames.first().map(|f| f.function.name.as_str()) == Some("<main>");
     if is_class_private_var && !allow_main_init {
-        let class_name = obj_rc.borrow().str_key_get("__class_name")
+        let class_name = obj_rc
+            .borrow()
+            .str_key_get("__class_name")
             .and_then(|v| {
                 if let Value::String(s) = v {
                     Some(s.clone())
@@ -776,9 +775,10 @@ pub(crate) fn set_object(
     // Instance private fields: allow write only from the defining class
     let (is_instance_private_denied, private_error_msg) = {
         let map = obj_rc.borrow();
-        if let (Some(Value::String(ref class_name)), Some(Value::Array(private_fields_rc))) =
-            (map.str_key_get("__class_name"), map.str_key_get("__private_fields"))
-        {
+        if let (Some(Value::String(ref class_name)), Some(Value::Array(private_fields_rc))) = (
+            map.str_key_get("__class_name"),
+            map.str_key_get("__private_fields"),
+        ) {
             let is_private = private_fields_rc.borrow().iter().any(|v| {
                 if let Value::String(s) = v {
                     s.as_str() == key
@@ -940,9 +940,10 @@ pub(crate) fn set_object(
     // Instance protected fields: allow write only from this class or subclasses
     let (is_instance_protected_denied, instance_protected_msg) = {
         let map = obj_rc.borrow();
-        if let (Some(Value::String(ref instance_class)), Some(Value::Array(protected_fields_rc))) =
-            (map.str_key_get("__class_name"), map.str_key_get("__protected_fields"))
-        {
+        if let (Some(Value::String(ref instance_class)), Some(Value::Array(protected_fields_rc))) = (
+            map.str_key_get("__class_name"),
+            map.str_key_get("__protected_fields"),
+        ) {
             let is_protected = protected_fields_rc.borrow().iter().any(|v| {
                 if let Value::String(s) = v {
                     s.as_str() == key
@@ -1007,7 +1008,14 @@ pub(crate) fn set_object(
     let kid = store_value(key_material.clone(), value_store, heavy_store);
     let value_id = promote_value_id_if_escapes(container_id, value_id, value_store);
     if let Some(ValueCell::Object(mut omap)) = value_store.get(container_id).cloned() {
-        object_map_upsert(&mut omap, value_store, heavy_store, &key_material, kid, value_id);
+        object_map_upsert(
+            &mut omap,
+            value_store,
+            heavy_store,
+            &key_material,
+            kid,
+            value_id,
+        );
         debug_println!(
             "[DEBUG SetArrayElement] object key '{}' set, keys now: {}",
             key,

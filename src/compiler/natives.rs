@@ -133,6 +133,11 @@ pub fn register_natives(globals: &mut std::collections::HashMap<String, usize>) 
     register(globals, "table_aggregate_group");
     register(globals, "archive");
     register(globals, "datasource");
+    register(globals, "input");
+    register(globals, "clear");
+    register(globals, "index");
+    register(globals, "insert");
+    register(globals, "remove");
 
     // Built-in module globals
     // Order matches `crate::vm::modules::BUILTIN_MODULE_NAMES` (deterministic indices for chunk/linker).
@@ -144,10 +149,7 @@ pub fn register_natives(globals: &mut std::collections::HashMap<String, usize>) 
     if let Some(&idx) = globals.get("read_file") {
         globals.insert("read".to_string(), idx);
     }
-    globals.insert(
-        "save".to_string(),
-        crate::vm::native_indices::builtin::SAVE,
-    );
+    globals.insert("save".to_string(), crate::vm::native_indices::builtin::SAVE);
     globals.insert(
         "save_tables_sqlite".to_string(),
         crate::vm::native_indices::builtin::SAVE_TABLES_SQLITE,
@@ -178,6 +180,7 @@ pub fn get_native_function_params(function_name: &str) -> Option<Vec<String>> {
         "isinf" => Some(vec!["value".to_string()]),
         "copy" => Some(vec!["value".to_string()]),
         "ord" => Some(vec!["ch".to_string()]),
+        "input" => Some(vec!["prompt".to_string()]),
         "bool" => Some(vec!["value".to_string()]),
         "str" => Some(vec!["value".to_string()]),
         "typeof" => Some(vec!["value".to_string()]),
@@ -213,7 +216,20 @@ pub fn get_native_function_params(function_name: &str) -> Option<Vec<String>> {
         "sort" => Some(vec!["iterable".to_string()]),
         "sum" => Some(vec!["array".to_string()]),
         "average" => Some(vec!["array".to_string()]),
-        "count" => Some(vec!["array".to_string()]),
+        "count" => Some(vec!["array".to_string(), "value".to_string()]),
+        "clear" => Some(vec!["array".to_string()]),
+        "index" => Some(vec![
+            "array".to_string(),
+            "value".to_string(),
+            "start".to_string(),
+            "stop".to_string(),
+        ]),
+        "insert" => Some(vec![
+            "array".to_string(),
+            "index".to_string(),
+            "value".to_string(),
+        ]),
+        "remove" => Some(vec!["array".to_string(), "value".to_string()]),
         "table_info" => Some(vec!["table".to_string()]),
         "show_table" => Some(vec!["table".to_string()]),
         "now" => Some(vec![]),
@@ -318,10 +334,22 @@ pub fn get_native_function_params(function_name: &str) -> Option<Vec<String>> {
         "table_aggregate_group" => Some(vec!["table".to_string(), "spec".to_string()]),
         "archive" => Some(vec!["path".to_string()]),
         "datasource" => Some(vec!["config".to_string()]),
-        "table_rename" => Some(vec!["table".to_string(), "mapping".to_string(), "new_name".to_string()]),
+        "table_rename" => Some(vec![
+            "table".to_string(),
+            "mapping".to_string(),
+            "new_name".to_string(),
+        ]),
         "table_drop_column" => Some(vec!["table".to_string(), "column".to_string()]),
-        "table_add_column" => Some(vec!["table".to_string(), "name".to_string(), "value".to_string()]),
-        "table_map" => Some(vec!["table".to_string(), "column".to_string(), "function".to_string()]),
+        "table_add_column" => Some(vec![
+            "table".to_string(),
+            "name".to_string(),
+            "value".to_string(),
+        ]),
+        "table_map" => Some(vec![
+            "table".to_string(),
+            "column".to_string(),
+            "function".to_string(),
+        ]),
         "table_split_column" => Some(vec![
             "table".to_string(),
             "column".to_string(),
@@ -446,7 +474,8 @@ pub fn get_native_varkw_param(function_name: &str) -> Option<&'static str> {
 /// Whether a call site must emit `CallVariadic` due to spread syntax at the call site.
 pub fn call_needs_variadic_opcode(args: &[crate::parser::ast::Arg]) -> bool {
     use crate::parser::ast::Arg;
-    args.iter().any(|a| matches!(a, Arg::UnpackArray(_) | Arg::UnpackObject(_)))
+    args.iter()
+        .any(|a| matches!(a, Arg::UnpackArray(_) | Arg::UnpackObject(_)))
 }
 
 /// Pack CallVariadic operand: `(n_pos) | (n_star << 8) | (n_named << 16) | (n_starstar << 24)`.
@@ -456,16 +485,22 @@ pub fn pack_call_variadic_operand(
     n_named: usize,
     n_starstar: usize,
 ) -> u32 {
-    ((n_starstar as u32) << 24)
-        | ((n_named as u32) << 16)
-        | ((n_star as u32) << 8)
-        | (n_pos as u32)
+    ((n_starstar as u32) << 24) | ((n_named as u32) << 16) | ((n_star as u32) << 8) | (n_pos as u32)
 }
 
 /// Parameter names for **method** calls (`receiver.method(...)`), distinct from globals with the same name.
 pub fn get_method_param_names(method: &str) -> Option<Vec<String>> {
     match method {
         "push" => Some(vec!["item".to_string(), "ignore".to_string()]),
+        "count" => Some(vec!["value".to_string()]),
+        "clear" => Some(vec![]),
+        "index" => Some(vec![
+            "value".to_string(),
+            "start".to_string(),
+            "stop".to_string(),
+        ]),
+        "insert" => Some(vec!["index".to_string(), "value".to_string()]),
+        "remove" => Some(vec!["value".to_string()]),
         "save_csv" | "save_sqlite" => Some(vec!["path".to_string()]),
         // `web.browser.open` — named kwargs: stealth=, options=, profile=
         "open" => Some(vec![
@@ -489,7 +524,9 @@ pub fn get_method_param_names(method: &str) -> Option<Vec<String>> {
             "timeout".to_string(),
             "debug".to_string(),
         ]),
-        "Router" => Some(vec![
+        "Router" => Some(vec!["prefix".to_string(), "tags".to_string()]),
+        "include_router" => Some(vec![
+            "router".to_string(),
             "prefix".to_string(),
             "tags".to_string(),
         ]),
@@ -531,7 +568,10 @@ pub fn get_method_param_names(method: &str) -> Option<Vec<String>> {
 }
 
 /// Map legacy/alternate keyword names to canonical method parameter names.
-pub fn normalize_method_kwargs(method: &str, args: &[crate::parser::ast::Arg]) -> Vec<crate::parser::ast::Arg> {
+pub fn normalize_method_kwargs(
+    method: &str,
+    args: &[crate::parser::ast::Arg],
+) -> Vec<crate::parser::ast::Arg> {
     use crate::parser::ast::Arg;
     args.iter()
         .map(|a| match a {

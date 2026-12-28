@@ -74,9 +74,7 @@ pub fn get_table(
                 stack::push_id(
                     stack,
                     store_value(
-                        Value::NativeFunction(
-                            crate::vm::native_indices::builtin::TABLE_ROW_NUMBER,
-                        ),
+                        Value::NativeFunction(crate::vm::native_indices::builtin::TABLE_ROW_NUMBER),
                         value_store,
                         heavy_store,
                     ),
@@ -116,7 +114,9 @@ pub fn get_table(
                 stack::push_id(
                     stack,
                     store_value(
-                        Value::NativeFunction(crate::vm::native_indices::builtin::TABLE_DROP_COLUMN),
+                        Value::NativeFunction(
+                            crate::vm::native_indices::builtin::TABLE_DROP_COLUMN,
+                        ),
                         value_store,
                         heavy_store,
                     ),
@@ -222,7 +222,9 @@ pub fn get_table(
                 stack::push_id(
                     stack,
                     store_value(
-                        Value::NativeFunction(crate::vm::native_indices::builtin::TABLE_SAVE_SQLITE),
+                        Value::NativeFunction(
+                            crate::vm::native_indices::builtin::TABLE_SAVE_SQLITE,
+                        ),
                         value_store,
                         heavy_store,
                     ),
@@ -364,12 +366,8 @@ pub fn get_table(
                     );
                 }
                 Err((message, err_type)) => {
-                    let error = ExceptionHandler::runtime_error_with_type(
-                        &frames,
-                        message,
-                        line,
-                        err_type,
-                    );
+                    let error =
+                        ExceptionHandler::runtime_error_with_type(&frames, message, line, err_type);
                     match ExceptionHandler::handle_exception(
                         stack,
                         frames,
@@ -439,11 +437,7 @@ pub fn get_table(
                 }
                 stack::push_id(
                     stack,
-                    store_value(
-                        Value::legacy_object(row_dict),
-                        value_store,
-                        heavy_store,
-                    ),
+                    store_value(Value::legacy_object(row_dict), value_store, heavy_store),
                 );
             } else {
                 let error = ExceptionHandler::runtime_error_with_type(

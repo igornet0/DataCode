@@ -103,7 +103,8 @@ pub fn compile_try_catch(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<()
             let over_catch_label = ctx.labels.create_label();
             ctx.labels
                 .emit_jump(ctx.chunk, *ctx.current_line, false, over_catch_label)?;
-            ctx.labels.mark_label(over_catch_label, ctx.chunk.code.len());
+            ctx.labels
+                .mark_label(over_catch_label, ctx.chunk.code.len());
 
             // Компилируем тело catch блока
             for stmt in &catch_block.body {
@@ -134,7 +135,8 @@ pub fn compile_try_catch(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<()
         ctx.labels.mark_label(after_try_label, ctx.chunk.code.len());
         if else_block.is_none() {
             if let Some(ref after_catch_label) = after_catch_label {
-                ctx.labels.mark_label(*after_catch_label, ctx.chunk.code.len());
+                ctx.labels
+                    .mark_label(*after_catch_label, ctx.chunk.code.len());
             }
         }
 

@@ -20,10 +20,7 @@ pub enum TypePart {
     /// Конкретное строковое значение (литеральный тип): "dev", "prod"
     LiteralStr(String),
     /// Параметризованный тип: `tuple[int, int]`, `Optional[T]`, `Column[int]`, …
-    Generic {
-        base: String,
-        args: Vec<TypePart>,
-    },
+    Generic { base: String, args: Vec<TypePart> },
     /// Альтернативы через `|` (внутри скобок в generic-параметре или после раскрытия группы).
     Union(Vec<TypePart>),
 }
@@ -216,7 +213,82 @@ pub enum IfBranch {
     Block(Vec<Stmt>),
 }
 
-/// Левая часть распаковки: `x` или `arr[i]`.
+/// Один шаг пути цели присваивания после корневого выражения: `.name` или `[index]`.
+#[derive(Debug, Clone)]
+pub enum AssignStep {
+    /// Доступ к свойству/ключу: `object.name` (именованный ключ).
+    Member { name: String, line: usize },
+    /// Индекс или срез: `object[...]`.
+    Index { index: IndexExpr, line: usize },
+}
+
+impl AssignStep {
+    pub fn line(&self) -> usize {
+        match self {
+            AssignStep::Member { line, .. } | AssignStep::Index { line, .. } => *line,
+        }
+    }
+}
+
+/// Цель присваивания: корневое выражение + цепочка шагов доступа.
+///
+/// - `a` → `root=Variable("a")`, `steps=[]`
+/// - `this.field` → `root=This`, `steps=[Member("field")]`
+/// - `a.b.c` → `root=Variable("a")`, `steps=[Member("b"), Member("c")]`
+/// - `tasks[0].done` → `root=Variable("tasks")`, `steps=[Index(0), Member("done")]`
+/// - `get_obj().data[0]` → `root=CallValue{...}`, `steps=[Member("data"), Index(0)]`
+#[derive(Debug, Clone)]
+pub struct AssignTargetExpr {
+    pub root: Box<Expr>,
+    pub steps: Vec<AssignStep>,
+}
+
+impl AssignTargetExpr {
+    pub fn new(root: Expr, steps: Vec<AssignStep>) -> Self {
+        Self {
+            root: Box::new(root),
+            steps,
+        }
+    }
+
+    /// Простая переменная (`x = ...`): корень — `Variable`, шагов нет.
+    pub fn simple_variable(&self) -> Option<&str> {
+        if self.steps.is_empty() {
+            if let Expr::Variable { name, .. } = self.root.as_ref() {
+                return Some(name.as_str());
+            }
+        }
+        None
+    }
+
+    /// `this` без шагов и без свойства.
+    pub fn is_bare_this(&self) -> bool {
+        self.steps.is_empty() && matches!(self.root.as_ref(), Expr::This { .. })
+    }
+
+    /// Best-effort dotted textual form for diagnostics (`a.b`, `a[...].b`, `f().x`).
+    pub fn display_name(&self) -> String {
+        let mut out = match self.root.as_ref() {
+            Expr::Variable { name, .. } => name.clone(),
+            Expr::This { .. } => "this".to_string(),
+            Expr::Call { name, .. } => format!("{}()", name),
+            Expr::MethodCall { method, .. } => format!("{}().{}", "<expr>", method),
+            _ => "<expr>".to_string(),
+        };
+        for step in &self.steps {
+            match step {
+                AssignStep::Member { name, .. } => {
+                    out.push('.');
+                    out.push_str(name);
+                }
+                AssignStep::Index { .. } => out.push_str("[...]"),
+            }
+        }
+        out
+    }
+}
+
+/// Левая часть распаковки: `x` или цепочка доступа (`arr[i]`, `tasks[0].done`, `obj.field`).
 #[derive(Debug, Clone)]
 pub enum AssignTarget {
     Name(String),
@@ -224,6 +296,17 @@ pub enum AssignTarget {
         array: Box<Expr>,
         index: Box<Expr>,
     },
+    /// Произвольная цепочка: `a.b`, `a[i].b`, `obj.m[i]`, ...
+    Path(AssignTargetExpr),
+}
+
+impl AssignTarget {
+    pub fn from_path(path: AssignTargetExpr) -> Self {
+        if let Some(name) = path.simple_variable() {
+            return AssignTarget::Name(name.to_string());
+        }
+        AssignTarget::Path(path)
+    }
 }
 
 /// Строковая операция в фильтре таблицы: `col & contains(...)`.
@@ -301,11 +384,15 @@ pub enum Expr {
     },
     Assign {
         name: String,
+        /// Полная цель присваивания (`target = value`). Для простой переменной — `Variable` без шагов.
+        target: AssignTargetExpr,
         value: Box<Expr>,
         line: usize,
     },
     AssignOp {
         name: String,
+        /// Полная цель составного присваивания (`target += value`).
+        target: AssignTargetExpr,
         op: TokenKind,
         value: Box<Expr>,
         line: usize,
@@ -567,12 +654,10 @@ pub enum Stmt {
         return_type: Option<Vec<TypePart>>, // Тип возвращаемого значения (union)
         body: Vec<Stmt>,
         is_cached: bool,
-        /// Runtime route metadata set by the `route(...)` decorator from `datacode_server`.
-        route: Option<(String, String)>,
         /// Runtime WebSocket message type set by the `ws_route(...)` decorator from `websocket`.
         ws_route: Option<String>,
         /// Generic decorator expressions (evaluated top-to-bottom, applied bottom-up).
-        /// `@route(...)`/`@ws_route(...)` are ordinary generic decorators; only `@cache`
+        /// `@ws_route(...)` is an ordinary generic decorator; only `@cache`
         /// remains metadata-only and is NOT added here.
         decorators: Vec<Expr>,
         line: usize,
@@ -584,7 +669,6 @@ pub enum Stmt {
         return_type: Option<Vec<TypePart>>,
         body: Vec<Stmt>,
         is_cached: bool,
-        route: Option<(String, String)>,
         ws_route: Option<String>,
         /// Generic decorator expressions (evaluated top-to-bottom, applied bottom-up).
         decorators: Vec<Expr>,

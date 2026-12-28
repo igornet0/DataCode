@@ -29,8 +29,9 @@ pub use manifest::{
     find_project_root, load_manifest, project_name_for_env, set_manifest_env_base, DpmManifest,
 };
 pub use registry::{
-    fetch_registry_index, registry_cache_path, registry_index_url, resolve_package_source,
-    resolve_registry_package, current_target, RegistryArtifact, RegistryIndex, RegistryPackage,
+    current_target, fetch_registry_index, registry_cache_path, registry_index_url,
+    resolve_package_source, resolve_registry_package, RegistryArtifact, RegistryIndex,
+    RegistryPackage,
 };
 pub use setup::{run_setup_for_package, run_setup_if_present, ENV_DPM_SETUP_AUTO};
 

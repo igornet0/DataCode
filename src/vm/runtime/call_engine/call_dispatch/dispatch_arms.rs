@@ -39,28 +39,26 @@ pub(super) fn dispatch_call_arms(
     vm_ptr: *mut crate::vm::vm::Vm,
 ) -> Result<VMStatus, LangError> {
     match actual_callee {
-        Value::NativeFunction(native_index) => {
-            super::super::native_call::execute_native_call(
-                native_index,
-                arity,
-                line,
-                stack,
-                frames,
-                natives,
-                exception_handlers,
-                value_store,
-                heavy_store,
-                native_args_buffer,
-                reusable_native_arg_ids,
-                reusable_all_popped,
-                abi_natives,
-                explicit_relations,
-                explicit_primary_keys,
-                globals,
-                explicit_global_names,
-                vm_ptr,
-            )
-        }
+        Value::NativeFunction(native_index) => super::super::native_call::execute_native_call(
+            native_index,
+            arity,
+            line,
+            stack,
+            frames,
+            natives,
+            exception_handlers,
+            value_store,
+            heavy_store,
+            native_args_buffer,
+            reusable_native_arg_ids,
+            reusable_all_popped,
+            abi_natives,
+            explicit_relations,
+            explicit_primary_keys,
+            globals,
+            explicit_global_names,
+            vm_ptr,
+        ),
         Value::PluginOpaque { tag, .. } => {
             let Some(native_idx) = (unsafe { (*vm_ptr).plugin_call_native_for_tag(tag) }) else {
                 let error = ExceptionHandler::runtime_error(

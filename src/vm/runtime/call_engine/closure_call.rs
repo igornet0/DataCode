@@ -182,12 +182,11 @@ pub(crate) fn execute_closure_call(
         // the callee than the last (`this`, `array`-like) arguments. First popped value becomes
         // `this` already in left‑to‑right order → reversing wrongly swaps bindings (constructor
         // helpers like `_init(items)`). Detect the common arity‑2 `{this, array}` edge and skip.
-        let skip_reverse_two_arg_this_receiver_on_top =
-            args.len() == 2
-                && function.param_names.first().map(|s| s.as_str()) == Some("this")
-                && function.param_names.len() >= 2
-                && crate::vm::calls::get_type_name_value(&args[0]) == "object"
-                && crate::vm::calls::get_type_name_value(&args[1]) == "array";
+        let skip_reverse_two_arg_this_receiver_on_top = args.len() == 2
+            && function.param_names.first().map(|s| s.as_str()) == Some("this")
+            && function.param_names.len() >= 2
+            && crate::vm::calls::get_type_name_value(&args[0]) == "object"
+            && crate::vm::calls::get_type_name_value(&args[1]) == "array";
         if !skip_reverse_two_arg_this_receiver_on_top {
             arg_tvs.reverse();
             args.reverse();

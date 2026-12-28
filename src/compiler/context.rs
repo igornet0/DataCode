@@ -91,7 +91,8 @@ pub struct CompilationContext<'a> {
     /// Nesting depth of active `for` pattern scopes (for declaring body locals in function scope).
     pub for_loop_scope_depth: &'a mut usize,
     /// Module-level names known to hold compile-time constants (for default parameter values).
-    pub compile_time_bindings: &'a mut std::collections::HashMap<String, crate::common::value::Value>,
+    pub compile_time_bindings:
+        &'a mut std::collections::HashMap<String, crate::common::value::Value>,
     /// Per-compile pass counter for duplicate function names (nested fns with the same name).
     pub function_compile_pass: &'a mut std::collections::HashMap<String, usize>,
     /// Local slot index -> user function index (nested fn bindings and self-recursion).

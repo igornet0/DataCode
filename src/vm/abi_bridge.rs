@@ -428,9 +428,7 @@ mod tests {
     #[test]
     fn bridge_object_handle() {
         let mut ctx = AbiBridgeContext::new();
-        let obj = Value::Object(Rc::new(RefCell::new(ObjectKind::Legacy(
-            HashMap::new(),
-        ))));
+        let obj = Value::Object(Rc::new(RefCell::new(ObjectKind::Legacy(HashMap::new()))));
         let a = ctx.value_to_abi(&obj).unwrap();
         match a {
             AbiValue::Object(h) => {

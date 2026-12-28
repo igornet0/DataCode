@@ -3,11 +3,11 @@
 use data_code::dcmodule::{default_output_path, pack_directory};
 use data_code::dpm::{
     clear_manifest_env_base, current_target, datacode_version_satisfies, env_root,
-    fetch_registry_index, find_project_root, install_artifact, install_package,
-    path_in_packages_directory, prefer_source_build, RegistryPackage, load_lock, load_manifest, lock_file_name, packages_dir,
+    fetch_registry_index, find_project_root, install_artifact, install_package, load_lock,
+    load_manifest, lock_file_name, packages_dir, path_in_packages_directory, prefer_source_build,
     resolve_registry_package, run_add_database, run_init_database, run_init_wizard,
     run_setup_for_package, run_setup_if_present, set_manifest_env_base, set_virtualenvs_in_project,
-    virtualenvs_in_project, write_lock, LockPackage, ENV_DPM_ENV_BASE,
+    virtualenvs_in_project, write_lock, LockPackage, RegistryPackage, ENV_DPM_ENV_BASE,
 };
 use std::path::{Path, PathBuf};
 

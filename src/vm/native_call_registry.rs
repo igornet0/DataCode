@@ -113,7 +113,10 @@ impl NativeCallParamRegistry {
                         });
                     }
                 };
-                let exports = self.method_to_export.entry(method_name.clone()).or_default();
+                let exports = self
+                    .method_to_export
+                    .entry(method_name.clone())
+                    .or_default();
                 if !exports.contains(&export_key) {
                     exports.push(export_key);
                 }
@@ -211,7 +214,10 @@ mod tests {
         r.merge_from_descriptor_value(&v, "ml").expect("merge");
         assert_eq!(
             r.exports_for_method("split"),
-            &["native_dataset_split".to_string(), "native_dataset_split_fold".to_string()]
+            &[
+                "native_dataset_split".to_string(),
+                "native_dataset_split_fold".to_string()
+            ]
         );
         assert_eq!(r.export_for_method("split"), Some("native_dataset_split"));
     }

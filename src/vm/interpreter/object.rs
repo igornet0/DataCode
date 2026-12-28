@@ -10,6 +10,7 @@ use crate::common::{
     value_store::{ValueCell, ValueId, ValueStore},
 };
 use crate::vm::exceptions::ExceptionHandler;
+use crate::vm::execution_context::RestoreVmCallContextGuard;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::native_loader::call_abi_native;
@@ -17,7 +18,6 @@ use crate::vm::stack;
 use crate::vm::store_convert::tagged_to_value_id;
 use crate::vm::store_convert::{load_value, object_map_upsert, store_value};
 use crate::vm::types::VMStatus;
-use crate::vm::execution_context::RestoreVmCallContextGuard;
 use crate::vm::vm::{current_vm_ptr, Vm};
 
 use super::helpers::pop_to_value_id;
@@ -226,8 +226,7 @@ pub fn op_make_set(
 ) -> Result<VMStatus, LangError> {
     let mut smap = SetMap::with_capacity(count);
     for _ in 0..count {
-        let elem_id =
-            pop_to_value_id(stack, frames, exception_handlers, value_store, heavy_store)?;
+        let elem_id = pop_to_value_id(stack, frames, exception_handlers, value_store, heavy_store)?;
         let elem = load_value(elem_id, value_store, heavy_store);
         if !crate::common::type_model::is_hashable_value(&elem) {
             return Err(ExceptionHandler::runtime_error(
@@ -262,13 +261,7 @@ pub fn op_make_set_dynamic(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    let count_tv = stack::pop(
-        stack,
-        frames,
-        exception_handlers,
-        value_store,
-        heavy_store,
-    )?;
+    let count_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let count = if count_tv.is_number() {
         count_tv.get_f64() as usize
     } else if count_tv.is_int() {
@@ -280,7 +273,15 @@ pub fn op_make_set_dynamic(
             line,
         ));
     };
-    op_make_set(count, line, stack, frames, exception_handlers, value_store, heavy_store)
+    op_make_set(
+        count,
+        line,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+    )
 }
 
 pub fn op_unpack_object(
@@ -784,7 +785,10 @@ pub fn op_clone(
     let cloned = match crate::vm::deep_copy::deep_copy(&value, value_store, heavy_store) {
         Ok(v) => v,
         Err(msg) => {
-            let line = frames.last().map(|f| f.function.chunk.get_line(f.ip)).unwrap_or(0);
+            let line = frames
+                .last()
+                .map(|f| f.function.chunk.get_line(f.ip))
+                .unwrap_or(0);
             let error = ExceptionHandler::runtime_error(&frames, msg, line);
             return match ExceptionHandler::handle_exception(
                 stack,

@@ -3,7 +3,10 @@
 
 use crate::common::{
     error::LangError,
-    numeric::{divide_by_zero_raises, floor_mod_i64, ieee_div_quotient_value, integer_value_as_i64_if_whole, number_is_int_surface, IntValue},
+    numeric::{
+        divide_by_zero_raises, floor_mod_i64, ieee_div_quotient_value,
+        integer_value_as_i64_if_whole, number_is_int_surface, IntValue,
+    },
     value::Value,
     value_store::{ValueCell, ValueId, ValueStore},
     TaggedValue,
@@ -39,8 +42,7 @@ fn try_special_binary_op(
     if !crate::vm::special_methods::is_class_instance(a) {
         return Ok(None);
     }
-    if let Some(result) =
-        crate::vm::special_methods::try_dispatch_binary_arithmetic(a, method, b)?
+    if let Some(result) = crate::vm::special_methods::try_dispatch_binary_arithmetic(a, method, b)?
     {
         crate::vm::memory::push_result(stack, result, value_store, heavy_store);
         return Ok(Some(VMStatus::Continue));
@@ -85,7 +87,11 @@ fn f64_whole_to_i64_exact(f: f64) -> Option<i64> {
         return None;
     }
     let i = f as i64;
-    if (i as f64) == f { Some(i) } else { None }
+    if (i as f64) == f {
+        Some(i)
+    } else {
+        None
+    }
 }
 
 #[inline]
@@ -136,7 +142,11 @@ fn push_int_i64_result(
     } else {
         stack::push_id(
             stack,
-            store_value(Value::Int(IntValue::Finite(result)), value_store, heavy_store),
+            store_value(
+                Value::Int(IntValue::Finite(result)),
+                value_store,
+                heavy_store,
+            ),
         );
     }
 }
@@ -159,7 +169,11 @@ fn try_int_binop_values(a: &Value, b: &Value, op: fn(i64, i64) -> i64) -> Option
 /// An immediate int maps to `Value::Number`, as main-scope interning does; for add/sub/mul
 /// the ephemeral `Value::Int` form gives the same result because no side is `Int` on both.
 #[inline]
-fn heap_float_operands(a_tv: TaggedValue, b_tv: TaggedValue, store: &ValueStore) -> Option<(Value, Value)> {
+fn heap_float_operands(
+    a_tv: TaggedValue,
+    b_tv: TaggedValue,
+    store: &ValueStore,
+) -> Option<(Value, Value)> {
     let fa = crate::vm::interpreter::comparison::tagged_heap_float(a_tv, store);
     let fb = crate::vm::interpreter::comparison::tagged_heap_float(b_tv, store);
     if fa.is_none() && fb.is_none() {
@@ -478,14 +492,14 @@ pub fn op_mul(
         return Ok(VMStatus::Continue);
     }
     let result = operations::binary_mul(
-            &a,
-            &b,
-            frames,
-            stack,
-            exception_handlers,
-            value_store,
-            heavy_store,
-        )?;
+        &a,
+        &b,
+        frames,
+        stack,
+        exception_handlers,
+        value_store,
+        heavy_store,
+    )?;
     crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
 }
@@ -632,11 +646,11 @@ pub fn op_div(
                     })
                     .unwrap_or(0);
                 let error = ExceptionHandler::runtime_error_with_type(
-                frames,
-                "Division by zero".to_string(),
-                line,
-                crate::common::error::ErrorType::ZeroDivisionError,
-            );
+                    frames,
+                    "Division by zero".to_string(),
+                    line,
+                    crate::common::error::ErrorType::ZeroDivisionError,
+                );
                 return ExceptionHandler::handle_exception_vm(
                     stack,
                     frames,
@@ -694,19 +708,23 @@ pub fn op_div(
         }
         stack::push_id(
             stack,
-            store_value(ieee_div_quotient_value(&a, &b, x, y), value_store, heavy_store),
+            store_value(
+                ieee_div_quotient_value(&a, &b, x, y),
+                value_store,
+                heavy_store,
+            ),
         );
         return Ok(VMStatus::Continue);
     }
     let result = operations::binary_div(
-            &a,
-            &b,
-            frames,
-            stack,
-            exception_handlers,
-            value_store,
-            heavy_store,
-        )?;
+        &a,
+        &b,
+        frames,
+        stack,
+        exception_handlers,
+        value_store,
+        heavy_store,
+    )?;
     crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
 }
@@ -817,14 +835,20 @@ pub fn op_mod(
             if b == 0 {
                 let line = frames
                     .last()
-                    .map(|f| if f.ip > 0 { f.function.chunk.get_line(f.ip - 1) } else { 0 })
+                    .map(|f| {
+                        if f.ip > 0 {
+                            f.function.chunk.get_line(f.ip - 1)
+                        } else {
+                            0
+                        }
+                    })
                     .unwrap_or(0);
                 let error = ExceptionHandler::runtime_error_with_type(
-                frames,
-                "Modulo by zero".to_string(),
-                line,
-                crate::common::error::ErrorType::ZeroDivisionError,
-            );
+                    frames,
+                    "Modulo by zero".to_string(),
+                    line,
+                    crate::common::error::ErrorType::ZeroDivisionError,
+                );
                 return ExceptionHandler::handle_exception_vm(
                     stack,
                     frames,
@@ -864,7 +888,13 @@ pub fn op_mod(
         if bi == 0 {
             let line = frames
                 .last()
-                .map(|f| if f.ip > 0 { f.function.chunk.get_line(f.ip - 1) } else { 0 })
+                .map(|f| {
+                    if f.ip > 0 {
+                        f.function.chunk.get_line(f.ip - 1)
+                    } else {
+                        0
+                    }
+                })
                 .unwrap_or(0);
             let error = ExceptionHandler::runtime_error_with_type(
                 frames,

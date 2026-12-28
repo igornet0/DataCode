@@ -1,13 +1,13 @@
 //! Set runtime helpers (membership, equality, algebra).
 
 use crate::common::numeric::{hash_integral_key, integer_value_as_i64_if_whole};
-use std::collections::HashSet;
 use crate::common::set_map::SetMap;
 use crate::common::type_model::{is_hashable_value, object_key_hash_value};
 use crate::common::value::Value;
 use crate::common::value_store::{ValueId, ValueStore};
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::store_convert::{load_value, store_value};
+use std::collections::HashSet;
 
 /// All member key ids: bucket chains plus integral-only entries when the side table is in use.
 pub fn set_member_key_ids(map: &SetMap, store: &mut ValueStore) -> Vec<ValueId> {
@@ -33,12 +33,7 @@ pub fn set_member_key_ids(map: &SetMap, store: &mut ValueStore) -> Vec<ValueId> 
     ids
 }
 
-pub fn sets_equal(
-    a: &SetMap,
-    b: &SetMap,
-    store: &mut ValueStore,
-    heap: &HeavyStore,
-) -> bool {
+pub fn sets_equal(a: &SetMap, b: &SetMap, store: &mut ValueStore, heap: &HeavyStore) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -62,8 +57,8 @@ pub fn set_contains_value(
             return true;
         }
     }
-    let Some(h) = crate::vm::special_methods::try_instance_hash(elem)
-        .or_else(|| object_key_hash_value(elem))
+    let Some(h) =
+        crate::vm::special_methods::try_instance_hash(elem).or_else(|| object_key_hash_value(elem))
     else {
         return false;
     };
@@ -93,12 +88,7 @@ pub fn set_insert_material(
         .or_else(|| object_key_hash_value(elem))
         .expect("hashable");
     let kid = store_value(elem.clone(), store, heap);
-    Ok(map.insert(
-        h,
-        kid,
-        |id| load_value(id, store, heap) == *elem,
-        None,
-    ))
+    Ok(map.insert(h, kid, |id| load_value(id, store, heap) == *elem, None))
 }
 
 pub fn set_remove_material(
@@ -112,16 +102,12 @@ pub fn set_remove_material(
             return map.discard_integral(canonical);
         }
     }
-    let Some(h) = crate::vm::special_methods::try_instance_hash(elem)
-        .or_else(|| object_key_hash_value(elem))
+    let Some(h) =
+        crate::vm::special_methods::try_instance_hash(elem).or_else(|| object_key_hash_value(elem))
     else {
         return false;
     };
-    map.remove(
-        h,
-        |id| load_value(id, store, heap) == *elem,
-        None,
-    )
+    map.remove(h, |id| load_value(id, store, heap) == *elem, None)
 }
 
 /// Like [`set_remove_material`] but named for discard semantics (same implementation).
@@ -136,10 +122,7 @@ pub fn set_discard_material(
 }
 
 /// Remove and return an arbitrary element id from the set, if non-empty.
-pub fn set_pop_key_id(
-    map: &mut SetMap,
-    store: &mut ValueStore,
-) -> Option<ValueId> {
+pub fn set_pop_key_id(map: &mut SetMap, store: &mut ValueStore) -> Option<ValueId> {
     map.pop_arbitrary(|canonical| store.intern_whole_i64(canonical))
 }
 
@@ -152,12 +135,7 @@ pub fn set_copy(map: &SetMap, store: &mut ValueStore, heap: &mut HeavyStore) -> 
     store_value(Value::Set(Rc::new(RefCell::new(out))), store, heap)
 }
 
-pub fn set_union(
-    a: &SetMap,
-    b: &SetMap,
-    store: &mut ValueStore,
-    heap: &mut HeavyStore,
-) -> ValueId {
+pub fn set_union(a: &SetMap, b: &SetMap, store: &mut ValueStore, heap: &mut HeavyStore) -> ValueId {
     let mut out = SetMap::with_capacity(a.len() + b.len());
     for kid in set_member_key_ids(a, store)
         .into_iter()
@@ -239,12 +217,7 @@ pub fn set_symmetric_difference(
     )
 }
 
-pub fn set_is_subset(
-    a: &SetMap,
-    b: &SetMap,
-    store: &mut ValueStore,
-    heap: &HeavyStore,
-) -> bool {
+pub fn set_is_subset(a: &SetMap, b: &SetMap, store: &mut ValueStore, heap: &HeavyStore) -> bool {
     for kid in set_member_key_ids(a, store) {
         let v = load_value(kid, store, heap);
         if !set_contains_value(b, &v, store, heap) {
@@ -254,11 +227,7 @@ pub fn set_is_subset(
     true
 }
 
-pub fn format_set_display(
-    map: &SetMap,
-    store: &mut ValueStore,
-    heap: &HeavyStore,
-) -> String {
+pub fn format_set_display(map: &SetMap, store: &mut ValueStore, heap: &HeavyStore) -> String {
     if map.is_empty() {
         return "set()".to_string();
     }
@@ -311,10 +280,7 @@ pub fn load_set_map(id: ValueId, store: &ValueStore, heap: &HeavyStore) -> Optio
     }
 }
 
-pub fn check_iter_not_modified(
-    map: &SetMap,
-    start_generation: u64,
-) -> Result<(), &'static str> {
+pub fn check_iter_not_modified(map: &SetMap, start_generation: u64) -> Result<(), &'static str> {
     if map.generation() != start_generation {
         Err("set modified during iteration")
     } else {

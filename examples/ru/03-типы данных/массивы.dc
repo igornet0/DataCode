@@ -1,6 +1,7 @@
 # Массивы: создание, глобальные функции, методы и агрегаты
-# array(), array_with_capacity(), push/pop, unique, reverse, sort,
-# sum, average, count, len, min/max, any, all, map/filter/reduce, arr.chunk(n)
+# array(), array_with_capacity(), push/pop, clear/insert/remove/index,
+# unique, reverse, sort, sum, average, count, len, min/max, any, all,
+# map/filter/reduce, arr.chunk(n)
 
 print("=== Массивы в DataCode ===")
 print()
@@ -37,6 +38,19 @@ print("pop(stack) =", pop(stack), " осталось:", stack)
 print("pop(stack) =", pop(stack), " осталось:", stack)
 print("pop(stack) =", pop(stack), " осталось:", stack)
 print("pop([]) =", pop([]))
+print()
+
+# --- clear, insert, remove, index, count(value) ---
+print("--- clear, insert, remove, index, count ---")
+items = [10, 20, 30, 20]
+print("index(20):", items.index(20))
+print("count(20):", items.count(20), count(items, 20))
+items.insert(1, 99)
+print("после insert:", items)
+items.remove(20)
+print("после remove:", items)
+items.clear()
+print("после clear:", items, "len:", len(items))
 print()
 
 # --- unique, reverse, sort ---

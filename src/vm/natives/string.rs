@@ -2,7 +2,7 @@
 
 use crate::common::numeric::IntValue;
 use crate::common::value::Value;
-use crate::websocket::set_native_error;
+use crate::infra::runtime_state::set_native_error;
 use std::cell::RefCell;
 use std::rc::Rc;
 

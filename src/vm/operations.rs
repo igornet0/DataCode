@@ -3,10 +3,10 @@
 use crate::common::{
     error::{ErrorType, LangError},
     numeric::{divide_by_zero_raises, ieee_div_quotient_value, IntValue},
+    typed_column::F64Kind,
     value::Value,
     value_ord::value_partial_cmp,
     value_store::ValueStore,
-    typed_column::F64Kind,
     TaggedValue,
 };
 use crate::vm::exceptions::ExceptionHandler;
@@ -17,7 +17,6 @@ use crate::vm::native_loader::{call_abi_native, take_last_abi_error};
 use crate::vm::vm::current_vm_ptr;
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::fmt::Write;
 use std::rc::Rc;
 
 /// Two `PluginOpaque` values and loaded `ml.opaque_binop`: delegate to libml (`add`/`sub`/…).
@@ -60,6 +59,40 @@ fn get_line(frames: &mut Vec<CallFrame>) -> usize {
     }
 }
 
+/// Textual form of an operand for `+` string concatenation.
+///
+/// Mirrors `str()`/display formatting, including class `@string()` methods, and
+/// consumes lazy iterables the same way the dedicated concatenation path did.
+fn concat_operand_to_string(v: &Value) -> Result<String, LangError> {
+    if let Value::Iterable(it) = v {
+        if let Some(vm_ptr) = current_vm_ptr() {
+            unsafe {
+                let vm = &mut *vm_ptr;
+                let mut inner = it.borrow().clone();
+                let mut parts = Vec::new();
+                loop {
+                    match iterable_next(&mut inner, vm) {
+                        Ok(None) => break,
+                        Ok(Some(elem)) => parts.push(elem.to_string()),
+                        Err(e) => return Err(e),
+                    }
+                }
+                return Ok(format!("[{}]", parts.join(", ")));
+            }
+        }
+    }
+    if let Value::Set(s) = v {
+        if let Some(vm_ptr) = current_vm_ptr() {
+            return Ok(unsafe {
+                (*vm_ptr).with_stores_mut(|store, heap| {
+                    crate::vm::set_ops::set_to_repr_string(&s.borrow(), store, heap)
+                })
+            });
+        }
+    }
+    Ok(v.to_string())
+}
+
 /// Binary addition operation
 pub fn binary_add(
     a: &Value,
@@ -76,8 +109,43 @@ pub fn binary_add(
     }
     if let Some(r) = column_arith(a, b, ColumnOp::Add, value_store, heavy_store) {
         return r.or_else(|e| {
-            raise_column_arith_error(e, line, frames, stack, exception_handlers, value_store, heavy_store)
+            raise_column_arith_error(
+                e,
+                line,
+                frames,
+                stack,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
         });
+    }
+    // String concatenation: `+` with at least one string operand converts the
+    // other operand to its textual form (numbers, bools, null, collections, `@string` objects, …).
+    if matches!(a, Value::String(_)) || matches!(b, Value::String(_)) {
+        return match (a, b) {
+            (Value::String(s1), Value::String(s2)) => {
+                let mut buf = String::with_capacity(s1.len() + s2.len());
+                buf.push_str(s1);
+                buf.push_str(s2);
+                Ok(Value::String(buf))
+            }
+            (Value::String(s), other) => {
+                let rhs = concat_operand_to_string(other)?;
+                let mut buf = String::with_capacity(s.len() + rhs.len());
+                buf.push_str(s);
+                buf.push_str(&rhs);
+                Ok(Value::String(buf))
+            }
+            (other, Value::String(s)) => {
+                let lhs = concat_operand_to_string(other)?;
+                let mut buf = String::with_capacity(lhs.len() + s.len());
+                buf.push_str(&lhs);
+                buf.push_str(s);
+                Ok(Value::String(buf))
+            }
+            _ => unreachable!(),
+        };
     }
     // Convert null to 0 for arithmetic operations (useful for class fields with default values)
     let a = if matches!(a, Value::Null) {
@@ -93,141 +161,11 @@ pub fn binary_add(
 
     match (a, b) {
         (Value::Number(n1), Value::Number(n2)) => Ok(Value::Number(n1 + n2)),
-        (Value::String(s1), Value::String(s2)) => {
-            let mut buf = String::with_capacity(s1.len() + s2.len());
-            buf.push_str(s1);
-            buf.push_str(s2);
-            Ok(Value::String(buf))
-        }
-        (Value::String(s), Value::Number(n)) => {
-            let mut buf = String::with_capacity(s.len() + 24);
-            buf.push_str(s);
-            let _ = write!(buf, "{}", n);
-            Ok(Value::String(buf))
-        }
-        (Value::String(s), v) if v.as_ieee_f64().is_some() => {
-            let mut buf = String::with_capacity(s.len() + 24);
-            buf.push_str(s);
-            buf.push_str(&v.to_string());
-            Ok(Value::String(buf))
-        }
-        (Value::String(s), Value::Date(d)) => {
-            let mut buf = String::with_capacity(s.len() + 40);
-            buf.push_str(s);
-            buf.push_str(&d.to_rfc3339());
-            Ok(Value::String(buf))
-        }
-        (Value::Date(d), Value::String(s)) => {
-            let mut buf = String::with_capacity(40 + s.len());
-            buf.push_str(&d.to_rfc3339());
-            buf.push_str(s);
-            Ok(Value::String(buf))
-        }
-        (Value::Number(n), Value::String(s)) => {
-            let mut buf = String::with_capacity(24 + s.len());
-            let _ = write!(buf, "{}", n);
-            buf.push_str(s);
-            Ok(Value::String(buf))
-        }
-        (v, Value::String(s)) if v.as_ieee_f64().is_some() => {
-            let mut buf = String::with_capacity(24 + s.len());
-            buf.push_str(&v.to_string());
-            buf.push_str(s);
-            Ok(Value::String(buf))
-        }
         (Value::Array(arr1), Value::Array(arr2)) => {
             // Array concatenation
             let mut result = arr1.borrow().clone();
             result.extend_from_slice(&arr2.borrow());
             Ok(Value::Array(Rc::new(RefCell::new(result))))
-        }
-        (Value::String(s), Value::Bool(b)) => Ok(Value::String(format!("{}{}", s, b))),
-        (Value::Bool(b), Value::String(s)) => Ok(Value::String(format!("{}{}", b, s))),
-        (Value::String(s), Value::Array(arr)) => {
-            let inner = arr
-                .borrow()
-                .iter()
-                .map(|v| v.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            Ok(Value::String(format!("{}[{}]", s, inner)))
-        }
-        (Value::Array(arr), Value::String(s)) => {
-            let inner = arr
-                .borrow()
-                .iter()
-                .map(|v| v.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            Ok(Value::String(format!("[{}]{}", inner, s)))
-        }
-        (Value::String(s), Value::Iterable(it)) => {
-            let Some(vm_ptr) = current_vm_ptr() else {
-                let error = ExceptionHandler::runtime_error(
-                    frames,
-                    "Operands must be numbers or strings".to_string(),
-                    line,
-                );
-                return ExceptionHandler::handle_exception_null_value(
-                    stack,
-                    frames,
-                    exception_handlers,
-                    error,
-                    value_store,
-                    heavy_store,
-                );
-            };
-            unsafe {
-                let vm = &mut *vm_ptr;
-                let mut inner = it.borrow().clone();
-                let mut parts = Vec::new();
-                loop {
-                    match iterable_next(&mut inner, vm) {
-                        Ok(None) => break,
-                        Ok(Some(elem)) => parts.push(elem.to_string()),
-                        Err(e) => return Err(e),
-                    }
-                }
-                Ok(Value::String(format!(
-                    "{}[{}]",
-                    s,
-                    parts.join(", ")
-                )))
-            }
-        }
-        (Value::Iterable(it), Value::String(s)) => {
-            let Some(vm_ptr) = current_vm_ptr() else {
-                let error = ExceptionHandler::runtime_error(
-                    frames,
-                    "Operands must be numbers or strings".to_string(),
-                    line,
-                );
-                return ExceptionHandler::handle_exception_null_value(
-                    stack,
-                    frames,
-                    exception_handlers,
-                    error,
-                    value_store,
-                    heavy_store,
-                );
-            };
-            unsafe {
-                let vm = &mut *vm_ptr;
-                let mut inner = it.borrow().clone();
-                let mut parts = Vec::new();
-                loop {
-                    match iterable_next(&mut inner, vm) {
-                        Ok(None) => break,
-                        Ok(Some(elem)) => parts.push(elem.to_string()),
-                        Err(e) => return Err(e),
-                    }
-                }
-                Ok(Value::String(format!(
-                    "[{}]{}",
-                    parts.join(", "),
-                    s
-                )))
-            }
         }
         (Value::Date(d), Value::Duration(dur)) | (Value::Duration(dur), Value::Date(d)) => {
             match d.checked_add_signed(*dur) {
@@ -283,7 +221,15 @@ pub fn binary_sub(
     }
     if let Some(r) = column_arith(a, b, ColumnOp::Sub, value_store, heavy_store) {
         return r.or_else(|e| {
-            raise_column_arith_error(e, line, frames, stack, exception_handlers, value_store, heavy_store)
+            raise_column_arith_error(
+                e,
+                line,
+                frames,
+                stack,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
         });
     }
     // Convert null to 0 for arithmetic operations
@@ -353,7 +299,15 @@ pub fn binary_mul(
     }
     if let Some(r) = column_arith(a, b, ColumnOp::Mul, value_store, heavy_store) {
         return r.or_else(|e| {
-            raise_column_arith_error(e, line, frames, stack, exception_handlers, value_store, heavy_store)
+            raise_column_arith_error(
+                e,
+                line,
+                frames,
+                stack,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
         });
     }
     match (a, b) {
@@ -401,10 +355,7 @@ pub fn binary_mul(
                 unsafe {
                     let va = Value::Array(Rc::clone(a1));
                     let vb = Value::Array(Rc::clone(a2));
-                    if let Some(out) = (*vm_ptr)
-                        .compute_mut()
-                        .try_mul_values(&va, &vb)
-                    {
+                    if let Some(out) = (*vm_ptr).compute_mut().try_mul_values(&va, &vb) {
                         return Ok(out);
                     }
                 }
@@ -598,13 +549,20 @@ pub fn binary_div(
     let line = get_line(frames);
     if let Some(r) = column_arith(a, b, ColumnOp::Div, value_store, heavy_store) {
         return r.or_else(|e| {
-            raise_column_arith_error(e, line, frames, stack, exception_handlers, value_store, heavy_store)
+            raise_column_arith_error(
+                e,
+                line,
+                frames,
+                stack,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
         });
     }
     if let (Some(x), Some(y)) = (a.as_ieee_f64(), b.as_ieee_f64()) {
         if y == 0.0 && divide_by_zero_raises(a, b) {
-            let error =
-                ExceptionHandler::runtime_error_with_type(
+            let error = ExceptionHandler::runtime_error_with_type(
                 frames,
                 "Division by zero".to_string(),
                 line,
@@ -624,13 +582,12 @@ pub fn binary_div(
     match (a, b) {
         (Value::Number(n1), Value::Number(n2)) => {
             if *n2 == 0.0 {
-                let error =
-                    ExceptionHandler::runtime_error_with_type(
-                frames,
-                "Division by zero".to_string(),
-                line,
-                crate::common::error::ErrorType::ZeroDivisionError,
-            );
+                let error = ExceptionHandler::runtime_error_with_type(
+                    frames,
+                    "Division by zero".to_string(),
+                    line,
+                    crate::common::error::ErrorType::ZeroDivisionError,
+                );
                 ExceptionHandler::handle_exception_null_value(
                     stack,
                     frames,
@@ -694,8 +651,7 @@ pub fn binary_int_div(
     let line = get_line(frames);
     if let (Some(x), Some(y)) = (a.as_ieee_f64(), b.as_ieee_f64()) {
         if y == 0.0 {
-            let error =
-                ExceptionHandler::runtime_error_with_type(
+            let error = ExceptionHandler::runtime_error_with_type(
                 frames,
                 "Division by zero".to_string(),
                 line,
@@ -715,13 +671,12 @@ pub fn binary_int_div(
     match (a, b) {
         (Value::Number(n1), Value::Number(n2)) => {
             if *n2 == 0.0 {
-                let error =
-                    ExceptionHandler::runtime_error_with_type(
-                frames,
-                "Division by zero".to_string(),
-                line,
-                crate::common::error::ErrorType::ZeroDivisionError,
-            );
+                let error = ExceptionHandler::runtime_error_with_type(
+                    frames,
+                    "Division by zero".to_string(),
+                    line,
+                    crate::common::error::ErrorType::ZeroDivisionError,
+                );
                 ExceptionHandler::handle_exception_null_value(
                     stack,
                     frames,
@@ -766,8 +721,7 @@ pub fn binary_mod(
     let line = get_line(frames);
     if let (Some(x), Some(y)) = (a.as_ieee_f64(), b.as_ieee_f64()) {
         if y == 0.0 {
-            let error =
-                ExceptionHandler::runtime_error_with_type(
+            let error = ExceptionHandler::runtime_error_with_type(
                 frames,
                 "Modulo by zero".to_string(),
                 line,
@@ -788,13 +742,12 @@ pub fn binary_mod(
     match (a, b) {
         (Value::Number(n1), Value::Number(n2)) => {
             if *n2 == 0.0 {
-                let error =
-                    ExceptionHandler::runtime_error_with_type(
-                frames,
-                "Modulo by zero".to_string(),
-                line,
-                crate::common::error::ErrorType::ZeroDivisionError,
-            );
+                let error = ExceptionHandler::runtime_error_with_type(
+                    frames,
+                    "Modulo by zero".to_string(),
+                    line,
+                    crate::common::error::ErrorType::ZeroDivisionError,
+                );
                 ExceptionHandler::handle_exception_null_value(
                     stack,
                     frames,
@@ -874,12 +827,8 @@ pub fn binary_greater(
     match value_partial_cmp(a, b) {
         Ok(ord) => Ok(Value::Bool(ord == Ordering::Greater)),
         Err(msg) => {
-            let error = ExceptionHandler::runtime_error_with_type(
-                &frames,
-                msg,
-                line,
-                ErrorType::TypeError,
-            );
+            let error =
+                ExceptionHandler::runtime_error_with_type(&frames, msg, line, ErrorType::TypeError);
             ExceptionHandler::handle_exception_null_value(
                 stack,
                 frames,
@@ -906,12 +855,8 @@ pub fn binary_less(
     match value_partial_cmp(a, b) {
         Ok(ord) => Ok(Value::Bool(ord == Ordering::Less)),
         Err(msg) => {
-            let error = ExceptionHandler::runtime_error_with_type(
-                &frames,
-                msg,
-                line,
-                ErrorType::TypeError,
-            );
+            let error =
+                ExceptionHandler::runtime_error_with_type(&frames, msg, line, ErrorType::TypeError);
             ExceptionHandler::handle_exception_null_value(
                 stack,
                 frames,
@@ -941,12 +886,8 @@ pub fn binary_greater_equal(
             Ordering::Greater | Ordering::Equal
         ))),
         Err(msg) => {
-            let error = ExceptionHandler::runtime_error_with_type(
-                &frames,
-                msg,
-                line,
-                ErrorType::TypeError,
-            );
+            let error =
+                ExceptionHandler::runtime_error_with_type(&frames, msg, line, ErrorType::TypeError);
             ExceptionHandler::handle_exception_null_value(
                 stack,
                 frames,
@@ -973,12 +914,8 @@ pub fn binary_less_equal(
     match value_partial_cmp(a, b) {
         Ok(ord) => Ok(Value::Bool(matches!(ord, Ordering::Less | Ordering::Equal))),
         Err(msg) => {
-            let error = ExceptionHandler::runtime_error_with_type(
-                &frames,
-                msg,
-                line,
-                ErrorType::TypeError,
-            );
+            let error =
+                ExceptionHandler::runtime_error_with_type(&frames, msg, line, ErrorType::TypeError);
             ExceptionHandler::handle_exception_null_value(
                 stack,
                 frames,
@@ -1109,7 +1046,12 @@ impl ColumnOperand<'_> {
     fn get(&self, i: usize) -> Cell<'_> {
         match self {
             ColumnOperand::Values(v) => Cell::Ref(&v[i]),
-            ColumnOperand::Strided { flat, stride, offset, .. } => Cell::Ref(&flat[i * stride + offset]),
+            ColumnOperand::Strided {
+                flat,
+                stride,
+                offset,
+                ..
+            } => Cell::Ref(&flat[i * stride + offset]),
             ColumnOperand::Slice(v) => Cell::Ref(&v[i]),
             ColumnOperand::F64(d, n, kind) => Cell::Owned(if is_null_at(*n, i) {
                 Value::Null
@@ -1148,7 +1090,9 @@ enum OperandBorrow<'a> {
 fn borrow_operand(v: &Value) -> OperandBorrow<'_> {
     match v {
         // Views are materialized through get_column (needs borrow_mut), so only owned tables are held.
-        Value::ColumnReference { table, .. } if !table.borrow().is_view() => OperandBorrow::Table(table.borrow()),
+        Value::ColumnReference { table, .. } if !table.borrow().is_view() => {
+            OperandBorrow::Table(table.borrow())
+        }
         Value::Array(arr) => OperandBorrow::Array(arr.borrow()),
         _ => OperandBorrow::None,
     }
@@ -1174,9 +1118,17 @@ fn column_operand<'a>(
                 }
             }
             match t.column_view(column_name) {
-                Some(crate::common::table::ColumnView::Owned { flat, num_cols, col_index, len }) => {
-                    Ok(ColumnOperand::Strided { flat, stride: num_cols, offset: col_index, len })
-                }
+                Some(crate::common::table::ColumnView::Owned {
+                    flat,
+                    num_cols,
+                    col_index,
+                    len,
+                }) => Ok(ColumnOperand::Strided {
+                    flat,
+                    stride: num_cols,
+                    offset: col_index,
+                    len,
+                }),
                 Some(_) => unreachable!("borrow_operand holds only owned tables"),
                 None => Err(format!("Column '{}' not found", column_name)),
             }
@@ -1263,9 +1215,8 @@ fn column_arith_values(
     // The result is itself a column (of a fresh one-column table) so expressions chain:
     // `t["a"] * t["b"] + 1`, and `t!["c"] = ...` accepts it like any other column.
     let column_name = match (a, b) {
-        (Value::ColumnReference { column_name, .. }, _) | (_, Value::ColumnReference { column_name, .. }) => {
-            column_name.clone()
-        }
+        (Value::ColumnReference { column_name, .. }, _)
+        | (_, Value::ColumnReference { column_name, .. }) => column_name.clone(),
         _ => "value".to_string(),
     };
     let table = crate::common::table::Table::from_typed_column(column_name.clone(), column);
@@ -1303,10 +1254,11 @@ fn num_of(v: &Value) -> Num {
 #[inline]
 fn f64_result(x: Num, y: Num) -> Option<(F64Kind, f64, f64)> {
     match (x, y) {
-        (Num::Float(p), Num::Float(q) | Num::Int(q) | Num::Number(q)) | (Num::Int(p) | Num::Number(p), Num::Float(q)) => {
-            Some((F64Kind::Float, p, q))
+        (Num::Float(p), Num::Float(q) | Num::Int(q) | Num::Number(q))
+        | (Num::Int(p) | Num::Number(p), Num::Float(q)) => Some((F64Kind::Float, p, q)),
+        (Num::Number(p), Num::Int(q) | Num::Number(q)) | (Num::Int(p), Num::Number(q)) => {
+            Some((F64Kind::Number, p, q))
         }
-        (Num::Number(p), Num::Int(q) | Num::Number(q)) | (Num::Int(p), Num::Number(q)) => Some((F64Kind::Number, p, q)),
         _ => None,
     }
 }
@@ -1331,7 +1283,12 @@ impl ColumnOperand<'_> {
         match self {
             ColumnOperand::Values(v) => num_of(&v[i]),
             ColumnOperand::Slice(v) => num_of(&v[i]),
-            ColumnOperand::Strided { flat, stride, offset, .. } => num_of(&flat[i * stride + offset]),
+            ColumnOperand::Strided {
+                flat,
+                stride,
+                offset,
+                ..
+            } => num_of(&flat[i * stride + offset]),
             ColumnOperand::F64(d, n, kind) => {
                 if is_null_at(*n, i) {
                     Num::Null
@@ -1372,7 +1329,11 @@ fn float_prefix<F: Fn(f64, f64) -> f64 + Copy>(
     // Null-free typed columns against a typed column or a numeric scalar: plain slice loops.
     match (left, right, ls, rs) {
         (ColumnOperand::F64(a, None, ka), ColumnOperand::F64(b, None, kb), ..) => {
-            let kind = if *ka == F64Kind::Float || *kb == F64Kind::Float { F64Kind::Float } else { F64Kind::Number };
+            let kind = if *ka == F64Kind::Float || *kb == F64Kind::Float {
+                F64Kind::Float
+            } else {
+                F64Kind::Number
+            };
             let data: Vec<f64> = a.iter().zip(b.iter()).map(|(&p, &q)| f(p, q)).collect();
             return (data, None, some(kind), len);
         }
@@ -1465,7 +1426,9 @@ fn column_elem(x: &Value, y: &Value, op: ColumnOp) -> Result<Value, (String, Err
         }
     };
     if matches!(x, Value::Float(_)) || matches!(y, Value::Float(_)) {
-        Ok(Value::Float(crate::common::numeric::FloatValue::classify_f64(r)))
+        Ok(Value::Float(
+            crate::common::numeric::FloatValue::classify_f64(r),
+        ))
     } else {
         Ok(Value::Number(r))
     }

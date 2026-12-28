@@ -18,7 +18,8 @@ fn set_method_key_may_be_integral(key_expr: &Expr) -> bool {
             ..
         } => n.fract() == 0.0,
         Expr::Literal {
-            value: Value::Int(_), ..
+            value: Value::Int(_),
+            ..
         } => true,
         Expr::Variable { .. } => true,
         _ => false,
@@ -62,8 +63,7 @@ fn try_emit_grid_module_opcode(
     match (method, args) {
         ("get_i32", [Arg::Positional(a0), Arg::Positional(a1)]) => {
             if let Some((bs, is)) = slot2(a0, a1) {
-                ctx.chunk
-                    .write_with_line(OpCode::GridGetI32(bs, is), line);
+                ctx.chunk.write_with_line(OpCode::GridGetI32(bs, is), line);
                 return true;
             }
         }
@@ -76,8 +76,7 @@ fn try_emit_grid_module_opcode(
         }
         ("get_u8", [Arg::Positional(a0), Arg::Positional(a1)]) => {
             if let Some((bs, is)) = slot2(a0, a1) {
-                ctx.chunk
-                    .write_with_line(OpCode::GridGetU8(bs, is), line);
+                ctx.chunk.write_with_line(OpCode::GridGetU8(bs, is), line);
                 return true;
             }
         }
@@ -95,10 +94,7 @@ fn try_emit_grid_module_opcode(
                 return true;
             }
         }
-        (
-            "heap_push",
-            [Arg::Positional(a0), Arg::Positional(a1), Arg::Positional(a2)],
-        ) => {
+        ("heap_push", [Arg::Positional(a0), Arg::Positional(a1), Arg::Positional(a2)]) => {
             if let Some((hs, ns, fs)) = slot3(a0, a1, a2) {
                 ctx.chunk
                     .write_with_line(OpCode::GridHeapPush(hs, ns, fs), line);
@@ -168,14 +164,13 @@ fn get_method_uses_db_receiver_path(args: &[Arg]) -> bool {
         Some(Arg::Positional(Expr::Literal {
             value: Value::String(_),
             ..
-        }))
-            | Some(Arg::Named {
-                value: Expr::Literal {
-                    value: Value::String(_),
-                    ..
-                },
+        })) | Some(Arg::Named {
+            value: Expr::Literal {
+                value: Value::String(_),
                 ..
-            })
+            },
+            ..
+        })
     )
 }
 
@@ -279,7 +274,7 @@ pub fn compile_method_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<
             expr::compile_expr(ctx, object)?;
             let temp_object_slot = ctx.scope.begin_method_object_temp();
             ctx.chunk
-                .write_with_line(OpCode::StoreLocal(temp_object_slot), *line);
+                .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), *line);
             let result = compile_db_receiver_method_with_arg_slots(
                 ctx,
                 method,
@@ -343,7 +338,7 @@ fn compile_suffixes_method(
     // Table is already on the stack; stack layout before Call: table, left_suffix, right_suffix, native_fn.
     let temp_object_slot = ctx.scope.begin_method_object_temp();
     ctx.chunk
-        .write_with_line(OpCode::StoreLocal(temp_object_slot), line);
+        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), line);
 
     let Some(&function_index) = ctx.scope.globals.get("table_suffixes") else {
         ctx.scope.release_method_object_temp();
@@ -382,7 +377,7 @@ fn compile_join_method(
 
     let temp_object_slot = ctx.scope.begin_method_object_temp();
     ctx.chunk
-        .write_with_line(OpCode::StoreLocal(temp_object_slot), line);
+        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), line);
 
     ctx.chunk
         .write_with_line(OpCode::LoadLocal(temp_object_slot), line);
@@ -417,9 +412,8 @@ fn pick_export_for_method<'r>(
         .iter()
         .find(|key| {
             let params = reg.get(key).unwrap_or(&[]);
-            args.iter().any(|a| {
-                matches!(a, Arg::Named { name, .. } if params.iter().any(|p| p == name))
-            })
+            args.iter()
+                .any(|a| matches!(a, Arg::Named { name, .. } if params.iter().any(|p| p == name)))
         })
         .or_else(|| exports.first())
         .map(|s| s.as_str())
@@ -465,14 +459,22 @@ fn compile_generic_method(
     // Сохраняем объект во временную переменную
     let temp_object_slot = ctx.scope.begin_method_object_temp();
     ctx.chunk
-        .write_with_line(OpCode::StoreLocal(temp_object_slot), line);
+        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), line);
 
     // Проверяем, является ли это методом объекта (например, axis.imshow)
     let is_axis_method = matches!(method, "imshow" | "set_title" | "axis");
     let is_string_method = matches!(
         method,
-        "lower" | "upper" | "isupper" | "islower" | "trim" | "join" | "contains" | "split"
-            | "replace" | "capitalize"
+        "lower"
+            | "upper"
+            | "isupper"
+            | "islower"
+            | "trim"
+            | "join"
+            | "contains"
+            | "split"
+            | "replace"
+            | "capitalize"
     );
 
     let result = if is_axis_method {
@@ -502,17 +504,41 @@ fn compile_generic_method(
             } else if is_string_method {
                 compile_string_method(ctx, method, args, temp_object_slot, line)
             } else {
-                compile_module_method(ctx, method, args, temp_object_slot, line, None, Some(object))
+                compile_module_method(
+                    ctx,
+                    method,
+                    args,
+                    temp_object_slot,
+                    line,
+                    None,
+                    Some(object),
+                )
             }
         } else if is_string_method {
             compile_string_method(ctx, method, args, temp_object_slot, line)
         } else {
-            compile_module_method(ctx, method, args, temp_object_slot, line, None, Some(object))
+            compile_module_method(
+                ctx,
+                method,
+                args,
+                temp_object_slot,
+                line,
+                None,
+                Some(object),
+            )
         }
     } else if is_string_method {
         compile_string_method(ctx, method, args, temp_object_slot, line)
     } else {
-        compile_module_method(ctx, method, args, temp_object_slot, line, None, Some(object))
+        compile_module_method(
+            ctx,
+            method,
+            args,
+            temp_object_slot,
+            line,
+            None,
+            Some(object),
+        )
     };
 
     ctx.scope.release_method_object_temp();
@@ -597,7 +623,8 @@ fn compile_string_method(
         if matches!(
             method,
             "lower" | "upper" | "isupper" | "islower" | "trim" | "capitalize"
-        ) && n != 0 {
+        ) && n != 0
+        {
             return Err(LangError::ParseError {
                 message: format!("string.{}() takes no arguments", method),
                 line,
@@ -613,7 +640,8 @@ fn compile_string_method(
         }
         if method == "replace" && n != 2 {
             return Err(LangError::ParseError {
-                message: "string.replace() takes exactly 2 arguments (find, replacement)".to_string(),
+                message: "string.replace() takes exactly 2 arguments (find, replacement)"
+                    .to_string(),
                 line,
                 file: None,
             });
@@ -684,7 +712,8 @@ fn compile_runtime_bound_method_call(
     ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
     let packed =
         crate::compiler::natives::pack_call_variadic_operand(n_pos, n_star, n_named, n_starstar);
-    ctx.chunk.write_with_line(OpCode::CallVariadic(packed), line);
+    ctx.chunk
+        .write_with_line(OpCode::CallVariadic(packed), line);
     Ok(())
 }
 
@@ -738,7 +767,13 @@ fn compile_module_method(
                 // `m.Point(x = 1)` too: the VM binds named arguments to the class's constructors.
                 // Signature unknown here (module function, class method, ...): bind named and
                 // spread arguments at runtime against the callee's parameter list.
-                return compile_runtime_bound_method_call(ctx, method, args, temp_object_slot, line);
+                return compile_runtime_bound_method_call(
+                    ctx,
+                    method,
+                    args,
+                    temp_object_slot,
+                    line,
+                );
             } else if error_msg.contains("not supported")
                 || error_msg.contains("Named arguments are not supported")
             {
@@ -782,9 +817,9 @@ fn compile_module_method(
 
     let use_intrinsic_prop_shortcut = args_to_compile.is_empty()
         && match builtin_methods::zero_arg_dispatch_for_method(method) {
-            Some(ZeroArgDispatch::PropertyViaGetArrayElement(
-                ReceiverFamily::PlainDictLike,
-            )) => method_receiver_ast.is_some_and(expr_is_definitely_plain_dict_literal),
+            Some(ZeroArgDispatch::PropertyViaGetArrayElement(ReceiverFamily::PlainDictLike)) => {
+                method_receiver_ast.is_some_and(expr_is_definitely_plain_dict_literal)
+            }
             Some(ZeroArgDispatch::PropertyViaGetArrayElement(ReceiverFamily::DateLike)) => true,
             None => false,
         };
@@ -809,19 +844,19 @@ fn compile_module_method(
     if matches!(method, "add" | "discard") && args_to_compile.len() == 1 {
         if let Some(Expr::Variable { name: recv, .. }) = method_receiver_ast {
             if !ctx.known_class_instance_vars.contains(recv) {
-            if let Arg::Positional(key_expr) = &args_to_compile[0] {
-                if set_method_key_may_be_integral(key_expr) {
-                    VariableResolver::resolve_and_load(ctx, recv, line)?;
-                    expr::compile_expr(ctx, key_expr)?;
-                    let op = if method == "add" {
-                        OpCode::SetAddIntegral
-                    } else {
-                        OpCode::SetDiscardIntegral
-                    };
-                    ctx.chunk.write_with_line(op, line);
-                    return Ok(());
+                if let Arg::Positional(key_expr) = &args_to_compile[0] {
+                    if set_method_key_may_be_integral(key_expr) {
+                        VariableResolver::resolve_and_load(ctx, recv, line)?;
+                        expr::compile_expr(ctx, key_expr)?;
+                        let op = if method == "add" {
+                            OpCode::SetAddIntegral
+                        } else {
+                            OpCode::SetDiscardIntegral
+                        };
+                        ctx.chunk.write_with_line(op, line);
+                        return Ok(());
+                    }
                 }
-            }
             }
         }
     }
@@ -859,8 +894,7 @@ fn compile_module_method(
             let null_idx = ctx.chunk.add_constant(Value::Null);
             ctx.chunk.write_with_line(OpCode::Constant(null_idx), line);
         }
-        ctx.chunk
-            .write_with_line(OpCode::ObjectGetIntegral, line);
+        ctx.chunk.write_with_line(OpCode::ObjectGetIntegral, line);
         return Ok(());
     }
 
@@ -870,7 +904,10 @@ fn compile_module_method(
 
     // heapq.heappop(heap_var) as expression — two stack values, no native Call.
     if method == "heappop" && args_to_compile.len() == 1 {
-        if let Arg::Positional(Expr::Variable { name: heap_name, .. }) = &args_to_compile[0] {
+        if let Arg::Positional(Expr::Variable {
+            name: heap_name, ..
+        }) = &args_to_compile[0]
+        {
             VariableResolver::resolve_and_load(ctx, heap_name, line)?;
             ctx.chunk.write_with_line(OpCode::HeappopFlat, line);
             return Ok(());
@@ -880,10 +917,9 @@ fn compile_module_method(
     // A* peephole: heapq.heappush(open_heap, (f, node)) — stack `[heap, f, node]` → flat push without Call.
     // Skip tuples with string elements (lexicographic tie-break tests use nested heap via native).
     if method == "heappush" && args_to_compile.len() == 2 {
-        if let (Arg::Positional(heap_expr), Arg::Positional(pair_expr)) = (
-            &args_to_compile[0],
-            &args_to_compile[1],
-        ) {
+        if let (Arg::Positional(heap_expr), Arg::Positional(pair_expr)) =
+            (&args_to_compile[0], &args_to_compile[1])
+        {
             let elements = match pair_expr {
                 Expr::TupleLiteral { elements, .. } => Some(elements.as_slice()),
                 Expr::ArrayLiteral { .. } => None,
@@ -892,8 +928,13 @@ fn compile_module_method(
             if let Some(elements) = elements {
                 let flat_ok = elements.len() == 2
                     && !elements.iter().any(|el| {
-                        matches!(el, Expr::Literal { value: Value::String(_), .. })
-                            || matches!(el, Expr::TupleLiteral { .. })
+                        matches!(
+                            el,
+                            Expr::Literal {
+                                value: Value::String(_),
+                                ..
+                            }
+                        ) || matches!(el, Expr::TupleLiteral { .. })
                             || matches!(el, Expr::ArrayLiteral { .. })
                     });
                 if flat_ok {

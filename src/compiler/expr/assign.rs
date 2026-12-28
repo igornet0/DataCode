@@ -1,3 +1,22 @@
+//! Compilation of assignments (`Assign`, `AssignOp`, `AssignArray`, `AssignArrayOp`,
+//! `UnpackAssign`, `AssignTableColumn`).
+//!
+//! An assignment target is an [`AssignTargetExpr`]: a root expression (variable, `this`, or a call
+//! result) followed by a chain of access steps (`.name` / `[...]`). Every assignment form compiles
+//! to the same building blocks:
+//!
+//! * [`emit_target_plan`] — evaluates every sub-expression of the target exactly once, emitting the
+//!   container loads and key pushes in target order and reporting the key-producing sub-expressions
+//!   as [`StoreKey`]s. Containers and keys are memoised in hidden local slots instead of being
+//!   copied, so reference semantics are preserved.
+//! * [`emit_store_to_key`] — stores the value on top of the stack (below it: `[key, container]`)
+//!   through `ObjectSetIntegral` (integral index fast path) or `SetArrayElement` (strings, objects,
+//!   module namespaces, negative indices, errors).
+//! * [`emit_load_from_key`] — loads the current element `[container, key] -> [value]`.
+//!
+//! The root variable of a plain `x = v` / `x += v` is resolved the same way as before (local slot,
+//! explicit global, new local inside a function, global at top level).
+
 use crate::bytecode::OpCode;
 use crate::common::error::LangError;
 use crate::common::value::Value;
@@ -8,248 +27,514 @@ use crate::compiler::expr::array::emit_slice_bound;
 use crate::compiler::stmt::for_stmt;
 use crate::compiler::variable::VariableResolver;
 use crate::lexer::TokenKind;
-/// Компиляция присваиваний (Assign, AssignOp, UnpackAssign)
-use crate::parser::ast::{Arg, AssignTarget, Expr, IndexExpr};
+use crate::parser::ast::{Arg, AssignStep, AssignTarget, AssignTargetExpr, Expr, IndexExpr};
 
-fn load_property_path_root(
+/// Slot key for a container that was already computed (the root of the target chain).
+#[derive(Clone, Copy)]
+struct ContainerRef {
+    slot: usize,
+}
+
+/// What a key sub-expression produced, in target order.
+enum StoreKey {
+    Slot(usize),
+    /// A fresh integer index: can take the `ObjectSetIntegral` fast path.
+    IntegralSlot(usize),
+    /// A slice (`a[i:j:k] = v`).
+    Slice {
+        start: usize,
+        stop: usize,
+        step: usize,
+    },
+}
+
+struct TargetPlan {
+    /// Slot holding the root value.
+    root_slot: usize,
+    /// Slots of the containers reached after each intermediate step (`steps.len() - 1` entries):
+    /// `containers[i]` is the container that `keys[i]` indexes and `keys[i + 1]` is looked up in.
+    containers: Vec<usize>,
+    /// Every step key in target order (`steps.len()` entries; the last one is the final key).
+    keys: Vec<StoreKey>,
+}
+
+impl TargetPlan {
+    /// Container of the last step: the container the value is read from / written to.
+    fn final_container(&self) -> ContainerRef {
+        match self.containers.last() {
+            Some(&slot) => ContainerRef { slot },
+            None => ContainerRef {
+                slot: self.root_slot,
+            },
+        }
+    }
+
+    fn final_key(&self) -> Option<&StoreKey> {
+        self.keys.last()
+    }
+}
+
+fn syntax_error(message: impl Into<String>, line: usize, ctx: &CompilationContext) -> LangError {
+    LangError::ParseError {
+        message: message.into(),
+        line,
+        file: ctx.source_name.map(|s| s.to_string()),
+    }
+}
+
+fn is_this_root(ctx: &CompilationContext, target: &AssignTargetExpr) -> bool {
+    target.is_bare_this()
+        || (ctx.in_constructor
+            && target.steps.is_empty()
+            && matches!(target.root.as_ref(), Expr::Variable { name, .. } if name == "this"))
+}
+
+/// Load the root value of a target chain. A variable root is resolved with the same rules as the
+/// legacy property path root: local slot, then global index, else a compile-time "Variable not
+/// found" error. `this` (in a method or constructor) loads its local slot.
+fn load_target_root(
     ctx: &mut CompilationContext,
-    root_name: &str,
+    target: &AssignTargetExpr,
     line: usize,
 ) -> Result<(), LangError> {
-    if root_name == "this" {
-        let slot = ctx.this_local_slot_with_fallback_for_member_access();
-        ctx.chunk.write_with_line(OpCode::LoadLocal(slot), line);
-    } else if let Some(local_index) = ctx.scope.resolve_local(root_name) {
+    match target.root.as_ref() {
+        Expr::This { .. } => {
+            let slot = ctx.this_local_slot_with_fallback_for_member_access();
+            ctx.chunk.write_with_line(OpCode::LoadLocal(slot), line);
+            Ok(())
+        }
+        Expr::Variable {
+            name,
+            line: var_line,
+        } if name == "this" && ctx.in_constructor => {
+            let slot = ctx.this_local_slot_with_fallback_for_member_access();
+            ctx.chunk
+                .write_with_line(OpCode::LoadLocal(slot), *var_line);
+            Ok(())
+        }
+        Expr::Variable {
+            name,
+            line: var_line,
+        } => {
+            if let Some(local_index) = ctx.scope.resolve_local(name) {
+                ctx.chunk
+                    .write_with_line(OpCode::LoadLocal(local_index), *var_line);
+            } else if let Some(&global_index) = ctx.scope.globals.get(name) {
+                ctx.chunk.global_names.insert(global_index, name.clone());
+                ctx.chunk
+                    .write_with_line(OpCode::LoadGlobal(global_index), *var_line);
+            } else {
+                return Err(LangError::ParseError {
+                    message: format!("Variable '{}' not found", name),
+                    line: *var_line,
+                    file: None,
+                });
+            }
+            Ok(())
+        }
+        // Call results and other value expressions: compile as a normal expression.
+        other => expr::compile_expr(ctx, other),
+    }
+}
+
+/// Evaluate the root and every access step of `target` exactly once.
+///
+/// Stack effect: none. The root, intermediate containers and keys are memoised in hidden local
+/// slots (values are moved into the slots, never copied). In target order the plan records:
+///
+/// * `plan.keys[i]` — the key of step `i` (constant string for `.member`, the evaluated index for
+///   `[expr]`, or slice bounds for `[a:b:c]`);
+/// * the intermediate containers that hold the intermediate keys — when a plan is used both to
+///   read (`GetArrayElement`) and to write (`SetArrayElement` / `ObjectSetIntegral`), the read has
+///   to happen in the same container the key was computed from. The container of the last step is
+///   `plan.final_container`.
+///
+/// `emit_store_to_key` / `emit_load_from_key` consume these slots in target order.
+fn emit_target_plan(
+    ctx: &mut CompilationContext,
+    target: &AssignTargetExpr,
+    line: usize,
+) -> Result<TargetPlan, LangError> {
+    if target.steps.is_empty() {
+        // Only reachable for a bare `this` / variable (e.g. direct VM embedding); ordinary
+        // assignments to a simple name never call the plan.
+        let root_slot = ctx.scope.declare_local(&format!("__assign_root_{line}"));
+        load_target_root(ctx, target, line)?;
         ctx.chunk
-            .write_with_line(OpCode::LoadLocal(local_index), line);
-    } else if let Some(&global_index) = ctx.scope.globals.get(root_name) {
-        ctx.chunk
-            .write_with_line(OpCode::LoadGlobal(global_index), line);
-    } else {
-        return Err(LangError::ParseError {
-            message: format!("Variable '{}' not found", root_name),
-            line,
-            file: None,
+            .write_with_line(OpCode::StoreLocal(root_slot), line);
+        return Ok(TargetPlan {
+            root_slot,
+            containers: Vec::new(),
+            keys: Vec::new(),
         });
+    }
+
+    let steps = &target.steps;
+    let root_is_string_like = matches!(
+        target.root.as_ref(),
+        Expr::Literal {
+            value: Value::String(_) | Value::ColumnReference { .. },
+            ..
+        }
+    );
+    if root_is_string_like {
+        return Err(syntax_error(
+            "Cannot assign to an element of a string: strings are immutable; create a new string instead",
+            line,
+            ctx,
+        ));
+    }
+
+    let root_slot = ctx.scope.declare_local(&format!("__assign_root_{line}"));
+    load_target_root(ctx, target, line)?;
+    ctx.chunk
+        .write_with_line(OpCode::StoreLocal(root_slot), line);
+    // Intermediate steps: evaluate the key once, load the child container it points to.
+    let mut containers = Vec::with_capacity(steps.len() - 1);
+    let mut keys = Vec::with_capacity(steps.len());
+    let mut current_slot = root_slot;
+    for (i, step) in steps[..steps.len() - 1].iter().enumerate() {
+        let key = eval_step_key(ctx, step, line)?;
+        if matches!(key, StoreKey::Slice { .. }) {
+            return Err(syntax_error(
+                "Slice cannot be used as an intermediate assignment target",
+                step.line(),
+                ctx,
+            ));
+        }
+        let child_slot = ctx
+            .scope
+            .declare_local(&format!("__assign_child_{line}_{i}"));
+        load_slot(ctx, current_slot, line);
+        emit_push_key(ctx, &key, line);
+        ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
+        ctx.chunk
+            .write_with_line(OpCode::StoreLocal(child_slot), line);
+        keys.push(key);
+        containers.push(child_slot);
+        current_slot = child_slot;
+    }
+
+    let Some(final_step) = steps.last() else {
+        return Err(syntax_error("Invalid assignment target", line, ctx));
+    };
+    keys.push(eval_step_key(ctx, final_step, line)?);
+
+    Ok(TargetPlan {
+        root_slot,
+        containers,
+        keys,
+    })
+}
+
+/// Push a step key onto the stack, consuming nothing.
+fn emit_push_key(ctx: &mut CompilationContext, key: &StoreKey, line: usize) {
+    match key {
+        StoreKey::Slot(slot) | StoreKey::IntegralSlot(slot) => load_slot(ctx, *slot, line),
+        StoreKey::Slice { start, stop, step } => {
+            load_slot(ctx, *start, line);
+            load_slot(ctx, *stop, line);
+            load_slot(ctx, *step, line);
+        }
+    }
+}
+
+/// Evaluate a step key into slots.
+fn eval_step_key(
+    ctx: &mut CompilationContext,
+    step: &AssignStep,
+    line: usize,
+) -> Result<StoreKey, LangError> {
+    match step {
+        AssignStep::Member {
+            name,
+            line: step_line,
+        } => {
+            let slot = ctx.scope.declare_local(&format!("__assign_key_{line}"));
+            let name_index = ctx.chunk.add_constant(Value::String(name.clone()));
+            ctx.chunk
+                .write_with_line(OpCode::Constant(name_index), *step_line);
+            ctx.chunk
+                .write_with_line(OpCode::StoreLocal(slot), *step_line);
+            Ok(StoreKey::Slot(slot))
+        }
+        AssignStep::Index {
+            index,
+            line: step_line,
+        } => match index {
+            IndexExpr::Scalar(e) => {
+                let slot = ctx.scope.declare_local(&format!("__assign_idx_{line}"));
+                expr::compile_expr(ctx, e)?;
+                ctx.chunk
+                    .write_with_line(OpCode::StoreLocal(slot), *step_line);
+                if expr_may_be_integral_key(e) {
+                    Ok(StoreKey::IntegralSlot(slot))
+                } else {
+                    Ok(StoreKey::Slot(slot))
+                }
+            }
+            IndexExpr::Slice {
+                start,
+                stop,
+                step,
+                line: slice_line,
+            } => {
+                let start_slot = ctx.scope.declare_local(&format!("__assign_slice_s{line}"));
+                let stop_slot = ctx.scope.declare_local(&format!("__assign_slice_e{line}"));
+                let step_slot = ctx.scope.declare_local(&format!("__assign_slice_k{line}"));
+                emit_slice_bound(ctx, start.as_deref(), *slice_line)?;
+                ctx.chunk
+                    .write_with_line(OpCode::StoreLocal(start_slot), *slice_line);
+                emit_slice_bound(ctx, stop.as_deref(), *slice_line)?;
+                ctx.chunk
+                    .write_with_line(OpCode::StoreLocal(stop_slot), *slice_line);
+                emit_slice_bound(ctx, step.as_deref(), *slice_line)?;
+                ctx.chunk
+                    .write_with_line(OpCode::StoreLocal(step_slot), *slice_line);
+                Ok(StoreKey::Slice {
+                    start: start_slot,
+                    stop: stop_slot,
+                    step: step_slot,
+                })
+            }
+        },
+    }
+}
+
+/// `key_expr` can use the integral-index store fast path when it is statically an integer-ish
+/// expression (`a[0]`, `a[i]`, `a[i + 1]`), matching the legacy `expr_may_be_integral` heuristic.
+fn expr_may_be_integral_key(e: &Expr) -> bool {
+    crate::compiler::expr::integral_peephole::expr_may_be_integral(e)
+}
+
+/// Emit instructions that load the slot's value on the stack.
+fn load_slot(ctx: &mut CompilationContext, slot: usize, line: usize) {
+    ctx.chunk.write_with_line(OpCode::LoadLocal(slot), line);
+}
+
+/// Store the value currently on top of the stack into `[key, container]` described by `key`,
+/// consuming `[value, key, container]`. Leaves nothing on the stack.
+fn emit_store_to_key(
+    ctx: &mut CompilationContext,
+    container: ContainerRef,
+    key: &StoreKey,
+    line: usize,
+) -> Result<(), LangError> {
+    match key {
+        StoreKey::IntegralSlot(slot) => {
+            load_slot(ctx, *slot, line);
+            load_container(ctx, container, line);
+            ctx.chunk.write_with_line(OpCode::ObjectSetIntegral, line);
+        }
+        StoreKey::Slot(slot) => {
+            load_slot(ctx, *slot, line);
+            load_container(ctx, container, line);
+            ctx.chunk.write_with_line(OpCode::SetArrayElement, line);
+        }
+        StoreKey::Slice { start, stop, step } => {
+            // Stack: [value]; SetArraySlice expects [value, start, stop, step, container].
+            load_slot(ctx, *start, line);
+            load_slot(ctx, *stop, line);
+            load_slot(ctx, *step, line);
+            load_container(ctx, container, line);
+            ctx.chunk.write_with_line(OpCode::SetArraySlice, line);
+        }
     }
     Ok(())
 }
 
-fn store_property_path_root(
+fn load_container(ctx: &mut CompilationContext, container: ContainerRef, line: usize) {
+    let ContainerRef { slot } = container;
+    load_slot(ctx, slot, line);
+}
+
+/// Push the final `[container, key]` pair onto the stack for a read (`GetArrayElement`).
+/// `GetArrayElement` pops the key first, so the container is loaded before the key.
+fn emit_push_container_and_key(
     ctx: &mut CompilationContext,
-    root_name: &str,
+    container: ContainerRef,
+    key: &StoreKey,
+    line: usize,
+) {
+    load_container(ctx, container, line);
+    emit_push_key(ctx, key, line);
+}
+
+/// Load the current value at a target's final key. Consumes `[container, key]`, produces
+/// `[value]`.
+fn emit_load_from_key(
+    ctx: &mut CompilationContext,
+    plan: &TargetPlan,
     line: usize,
 ) -> Result<(), LangError> {
-    if root_name == "this" {
+    let mut container = ContainerRef {
+        slot: plan.root_slot,
+    };
+    for (i, key) in plan.keys.iter().enumerate() {
+        if matches!(key, StoreKey::Slice { .. }) {
+            return Err(syntax_error(
+                "Cannot read an element via a slice assignment target",
+                line,
+                ctx,
+            ));
+        }
+        load_container(ctx, container, line);
+        emit_push_key(ctx, key, line);
+        ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
+        if i + 1 < plan.keys.len() {
+            container = ContainerRef {
+                slot: plan.containers[i],
+            };
+        }
+    }
+    Ok(())
+}
+
+/// Compile a compound operation `lhs <op> rhs` (lhs already on stack, rhs compiled next).
+fn emit_compound_op(
+    ctx: &mut CompilationContext,
+    op: &TokenKind,
+    line: usize,
+) -> Result<(), LangError> {
+    match op {
+        TokenKind::PlusEqual => ctx.chunk.write_with_line(OpCode::Add, line),
+        TokenKind::MinusEqual => ctx.chunk.write_with_line(OpCode::Sub, line),
+        TokenKind::StarEqual => ctx.chunk.write_with_line(OpCode::Mul, line),
+        TokenKind::StarStarEqual => ctx.chunk.write_with_line(OpCode::Pow, line),
+        TokenKind::SlashEqual => ctx.chunk.write_with_line(OpCode::Div, line),
+        TokenKind::SlashSlashEqual => ctx.chunk.write_with_line(OpCode::IntDiv, line),
+        TokenKind::PercentEqual => ctx.chunk.write_with_line(OpCode::Mod, line),
+        _ => {
+            return Err(LangError::ParseError {
+                message: format!("Unknown assignment operator: {:?}", op),
+                line,
+                file: None,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Resolve the root binding of a simple `name = value`.
+#[allow(clippy::too_many_arguments)]
+fn store_simple_binding(
+    ctx: &mut CompilationContext,
+    name: &str,
+    line: usize,
+    is_this: bool,
+    reload: bool,
+) {
+    if is_this {
         let slot = ctx.this_local_slot_with_fallback_for_member_access();
         ctx.chunk.write_with_line(OpCode::StoreLocal(slot), line);
-        ctx.chunk.write_with_line(OpCode::LoadLocal(slot), line);
-    } else if let Some(local_index) = ctx.scope.resolve_local(root_name) {
+        if reload {
+            ctx.chunk.write_with_line(OpCode::LoadLocal(slot), line);
+        }
+        return;
+    }
+    if let Some(local_index) = ctx.scope.resolve_local(name) {
         ctx.chunk
             .write_with_line(OpCode::StoreLocal(local_index), line);
-        ctx.chunk
-            .write_with_line(OpCode::LoadLocal(local_index), line);
-    } else if let Some(&global_index) = ctx.scope.globals.get(root_name) {
+        if reload {
+            ctx.chunk
+                .write_with_line(OpCode::LoadLocal(local_index), line);
+        }
+    } else if ctx.current_function.is_some()
+        && VariableResolver::try_store_explicit_global(ctx, name, line, reload)
+    {
+        // explicit `global` binding updated from inside a function
+    } else if ctx.current_function.is_some() {
+        let index = ctx.declare_local_for_binding(name);
+        ctx.chunk.write_with_line(OpCode::StoreLocal(index), line);
+        if reload {
+            ctx.chunk.write_with_line(OpCode::LoadLocal(index), line);
+        }
+    } else if let Some(&global_index) = ctx.scope.globals.get(name) {
         ctx.chunk
             .global_names
-            .insert(global_index, root_name.to_string());
+            .insert(global_index, name.to_string());
         ctx.chunk
             .write_with_line(OpCode::StoreGlobal(global_index), line);
+        if reload {
+            ctx.chunk
+                .write_with_line(OpCode::LoadGlobal(global_index), line);
+        }
+    } else {
+        let global_index = ctx.scope.globals.len();
+        ctx.scope.globals.insert(name.to_string(), global_index);
         ctx.chunk
-            .write_with_line(OpCode::LoadGlobal(global_index), line);
-    }
-    Ok(())
-}
-
-/// Traverse `root.intermediate...` and leave the container for the final field on the stack.
-/// Stack before: arbitrary prefix; stack after: `[..., container]`.
-fn emit_load_property_container(
-    ctx: &mut CompilationContext,
-    parts: &[&str],
-    line: usize,
-) -> Result<(), LangError> {
-    load_property_path_root(ctx, parts[0], line)?;
-    for intermediate in &parts[1..parts.len() - 1] {
-        let idx = ctx
-            .chunk
-            .add_constant(Value::String((*intermediate).to_string()));
-        ctx.chunk.write_with_line(OpCode::Constant(idx), line);
-        ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
-    }
-    Ok(())
-}
-
-/// Assign to `a.b.c = value` where `value` is already on the stack.
-fn emit_property_path_store(
-    ctx: &mut CompilationContext,
-    path: &str,
-    line: usize,
-) -> Result<(), LangError> {
-    let parts: Vec<&str> = path.split('.').collect();
-    if parts.len() < 2 {
-        return Err(LangError::ParseError {
-            message: format!("Invalid property path: {}", path),
-            line,
-            file: None,
-        });
-    }
-    for seg in &parts[1..] {
-        if seg.starts_with('@') {
-            return Err(LangError::ParseError {
-                message: format!(
-                    "Special methods cannot be accessed directly (got path `{}`)",
-                    path
-                ),
-                line,
-                file: ctx.source_name.map(|s| s.to_string()),
-            });
+            .global_names
+            .insert(global_index, name.to_string());
+        ctx.chunk
+            .write_with_line(OpCode::StoreGlobal(global_index), line);
+        if reload {
+            ctx.chunk
+                .write_with_line(OpCode::LoadGlobal(global_index), line);
         }
     }
-    let field_name = parts[parts.len() - 1];
-    let field_name_index = ctx
-        .chunk
-        .add_constant(Value::String(field_name.to_string()));
-    ctx.chunk
-        .write_with_line(OpCode::Constant(field_name_index), line);
-    emit_load_property_container(ctx, &parts, line)?;
-    ctx.chunk.write_with_line(OpCode::SetArrayElement, line);
-    if parts.len() == 2 {
-        store_property_path_root(ctx, parts[0], line)?;
-    }
-    Ok(())
+    ctx.record_bound_name(name);
 }
 
-/// Load the current value at a property path (for `+=`, etc.).
-fn emit_load_property_path_value(
-    ctx: &mut CompilationContext,
-    path: &str,
-    line: usize,
-) -> Result<(), LangError> {
-    let parts: Vec<&str> = path.split('.').collect();
-    if parts.len() < 2 {
-        return Err(LangError::ParseError {
-            message: format!("Invalid property path: {}", path),
-            line,
-            file: None,
-        });
+/// Best-effort variable tracking used by set/class fast paths (`x = set()`, `o = Foo()`).
+fn record_assign_value_knowledge(ctx: &mut CompilationContext, name: &str, value: &Expr) {
+    let is_set_call = matches!(
+        value,
+        Expr::Call { name: callee, args, .. } if callee == "set" && args.is_empty()
+    );
+    if is_set_call {
+        ctx.known_set_vars.insert(name.to_string());
+    } else {
+        ctx.known_set_vars.remove(name);
     }
-    for seg in &parts[1..] {
-        if seg.starts_with('@') {
-            return Err(LangError::ParseError {
-                message: format!(
-                    "Special methods cannot be accessed directly (got path `{}`)",
-                    path
-                ),
-                line,
-                file: ctx.source_name.map(|s| s.to_string()),
-            });
-        }
+    let is_ctor_like_call = matches!(
+        value,
+        Expr::Call { name: callee, .. }
+            if callee.chars().next().is_some_and(|ch| ch.is_uppercase())
+    );
+    if is_ctor_like_call {
+        ctx.known_class_instance_vars.insert(name.to_string());
+    } else {
+        ctx.known_class_instance_vars.remove(name);
     }
-    emit_load_property_container(ctx, &parts, line)?;
-    let field_name_index = ctx
-        .chunk
-        .add_constant(Value::String(parts[parts.len() - 1].to_string()));
-    ctx.chunk
-        .write_with_line(OpCode::Constant(field_name_index), line);
-    ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
-    Ok(())
+    if let Some(pairs) = for_stmt::try_const_tuple_of_pairs(value) {
+        ctx.known_const_pair_tuples.insert(name.to_string(), pairs);
+    } else {
+        ctx.known_const_pair_tuples.remove(name);
+    }
+    if ctx.current_function.is_none() {
+        defaults::update_compile_time_binding(ctx.compile_time_bindings, name, value);
+    }
 }
 
 pub fn compile_assign(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), LangError> {
     match expr {
-        Expr::Assign { name, value, line } => {
+        Expr::Assign {
+            name,
+            target,
+            value,
+            line,
+        } => {
             *ctx.current_line = *line;
-            // Best-effort tracking for `set()` locals to safely emit SetAddIntegral/SetDiscardIntegral.
-            // This avoids miscompiling class methods named `add`.
-            if !name.contains('.') {
-                let is_set_call = matches!(
-                    value.as_ref(),
-                    Expr::Call { name: callee, args, .. } if callee == "set" && args.is_empty()
-                );
-                if is_set_call {
-                    ctx.known_set_vars.insert(name.clone());
-                } else {
-                    ctx.known_set_vars.remove(name);
+            if target.steps.is_empty() {
+                let is_this = is_this_root(ctx, target);
+                if !is_this && !name.is_empty() && !name.contains('.') {
+                    record_assign_value_knowledge(ctx, name, value);
                 }
-                let is_ctor_like_call = matches!(
-                    value.as_ref(),
-                    Expr::Call { name: callee, .. }
-                        if callee.chars().next().is_some_and(|ch| ch.is_uppercase())
-                );
-                if is_ctor_like_call {
-                    ctx.known_class_instance_vars.insert(name.clone());
-                } else {
-                    ctx.known_class_instance_vars.remove(name);
-                }
-                if let Some(pairs) = for_stmt::try_const_tuple_of_pairs(value) {
-                    ctx.known_const_pair_tuples.insert(name.clone(), pairs);
-                } else {
-                    ctx.known_const_pair_tuples.remove(name);
-                }
-                if ctx.current_function.is_none() {
-                    defaults::update_compile_time_binding(ctx.compile_time_bindings, name, value);
-                }
-            }
-            // Компилируем значение
-            expr::compile_expr(ctx, value)?;
-            // Не клонируем автоматически - переменные должны разделять ссылки на массивы/таблицы/объекты
-            // Клонирование происходит только при явном вызове .clone()
-
-            // Присваивание к свойству: obj.field = value, node.prev.next = value, ...
-            if name.contains('.') {
-                emit_property_path_store(ctx, name, *line)?;
+                expr::compile_expr(ctx, value)?;
+                store_simple_binding(ctx, name, *line, is_this, true);
                 return Ok(());
             }
-
-            // Обычное присваивание переменной
-            // Используем VariableResolver для разрешения переменной
-            // Проверяем, является ли переменная локальной или глобальной
-            if let Some(local_index) = ctx.scope.resolve_local(name) {
-                // Локальная переменная найдена - обновляем
-                ctx.chunk
-                    .write_with_line(OpCode::StoreLocal(local_index), *line);
-                ctx.chunk
-                    .write_with_line(OpCode::LoadLocal(local_index), *line);
-                ctx.record_bound_name(name);
-            } else if ctx.current_function.is_some()
-                && VariableResolver::try_store_explicit_global(ctx, name, *line, true)
-            {
-                ctx.record_bound_name(name);
-            } else if ctx.current_function.is_some() {
-                // Внутри функции — локальная переменная затеняет глобал (в т.ч. одноимённую функцию)
-                let index = ctx.declare_local_for_binding(name);
-                ctx.chunk.write_with_line(OpCode::StoreLocal(index), *line);
-                ctx.chunk.write_with_line(OpCode::LoadLocal(index), *line);
-                ctx.record_bound_name(name);
-            } else if let Some(&global_index) = ctx.scope.globals.get(name) {
-                // На верхнем уровне — обновляем существующий глобал
-                ctx.chunk.global_names.insert(global_index, name.clone());
-                ctx.chunk
-                    .write_with_line(OpCode::StoreGlobal(global_index), *line);
-                ctx.chunk
-                    .write_with_line(OpCode::LoadGlobal(global_index), *line);
-                ctx.record_bound_name(name);
-            } else {
-                // Новая глобальная переменная на верхнем уровне
-                let global_index = ctx.scope.globals.len();
-                ctx.scope.globals.insert(name.clone(), global_index);
-                ctx.chunk.global_names.insert(global_index, name.clone());
-                ctx.chunk
-                    .write_with_line(OpCode::StoreGlobal(global_index), *line);
-                ctx.chunk
-                    .write_with_line(OpCode::LoadGlobal(global_index), *line);
-                ctx.record_bound_name(name);
-            }
-            Ok(())
+            compile_target_store(ctx, target, value, *line)
         }
         Expr::AssignOp {
             name,
+            target,
             op,
             value,
             line,
         } => {
             *ctx.current_line = *line;
-            compile_assign_op(ctx, name, op, value, *line)
+            compile_target_compound(ctx, target, name, op, value, *line)
         }
         Expr::AssignArray {
             array,
@@ -258,32 +543,23 @@ pub fn compile_assign(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), L
             line,
         } => {
             *ctx.current_line = *line;
-            expr::compile_expr(ctx, value)?;
-            match index {
-                IndexExpr::Scalar(e) => {
-                    expr::compile_expr(ctx, e)?;
-                    expr::compile_expr(ctx, array)?;
-                    if crate::compiler::expr::integral_peephole::expr_may_be_integral(e) {
-                        ctx.chunk
-                            .write_with_line(OpCode::ObjectSetIntegral, *line);
-                    } else {
-                        ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
-                    }
-                }
-                IndexExpr::Slice {
-                    start,
-                    stop,
-                    step,
-                    line: sl,
-                } => {
-                    emit_slice_bound(ctx, start.as_deref(), *sl)?;
-                    emit_slice_bound(ctx, stop.as_deref(), *sl)?;
-                    emit_slice_bound(ctx, step.as_deref(), *sl)?;
-                    expr::compile_expr(ctx, array)?;
-                    ctx.chunk.write_with_line(OpCode::SetArraySlice, *line);
-                }
-            }
-            Ok(())
+            let target = match index {
+                IndexExpr::Scalar(e) => AssignTargetExpr::new(
+                    (**array).clone(),
+                    vec![AssignStep::Index {
+                        index: IndexExpr::Scalar(e.clone()),
+                        line: *line,
+                    }],
+                ),
+                IndexExpr::Slice { .. } => AssignTargetExpr::new(
+                    (**array).clone(),
+                    vec![AssignStep::Index {
+                        index: index.clone(),
+                        line: *line,
+                    }],
+                ),
+            };
+            compile_target_store(ctx, &target, value, *line)
         }
         Expr::AssignArrayOp {
             array,
@@ -293,39 +569,28 @@ pub fn compile_assign(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), L
             line,
         } => {
             *ctx.current_line = *line;
-            let IndexExpr::Scalar(ie) = index else {
+            let IndexExpr::Scalar(e) = index else {
                 return Err(LangError::ParseError {
                     message: "Augmented assignment on array slice is not supported".to_string(),
                     line: *line,
                     file: None,
                 });
             };
-            expr::compile_expr(ctx, array)?;
-            expr::compile_expr(ctx, ie)?;
-            ctx.chunk.write_with_line(OpCode::GetArrayElement, *line);
-            expr::compile_expr(ctx, value)?;
-            match op {
-                TokenKind::PlusEqual => ctx.chunk.write_with_line(OpCode::Add, *line),
-                TokenKind::MinusEqual => ctx.chunk.write_with_line(OpCode::Sub, *line),
-                TokenKind::StarEqual => ctx.chunk.write_with_line(OpCode::Mul, *line),
-                TokenKind::StarStarEqual => ctx.chunk.write_with_line(OpCode::Pow, *line),
-                TokenKind::SlashEqual => ctx.chunk.write_with_line(OpCode::Div, *line),
-                TokenKind::SlashSlashEqual => ctx.chunk.write_with_line(OpCode::IntDiv, *line),
-                TokenKind::PercentEqual => ctx.chunk.write_with_line(OpCode::Mod, *line),
-                _ => {
-                    return Err(LangError::ParseError {
-                        message: format!("Unknown assignment operator: {:?}", op),
-                        line: *line,
-                        file: None,
-                    });
-                }
-            }
-            expr::compile_expr(ctx, ie)?;
-            expr::compile_expr(ctx, array)?;
-            ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
-            Ok(())
+            let target = AssignTargetExpr::new(
+                (**array).clone(),
+                vec![AssignStep::Index {
+                    index: IndexExpr::Scalar(e.clone()),
+                    line: *line,
+                }],
+            );
+            let display = target.display_name();
+            compile_target_compound(ctx, &target, &display, op, value, *line)
         }
-        Expr::UnpackAssign { targets, value, line } => {
+        Expr::UnpackAssign {
+            targets,
+            value,
+            line,
+        } => {
             *ctx.current_line = *line;
             compile_unpack_assign(ctx, targets, value, *line)
         }
@@ -346,77 +611,122 @@ pub fn compile_assign(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), L
     }
 }
 
-fn compile_assign_op(
+/// `target = value` for a property/index chain.
+///
+/// Evaluation order: the RHS is compiled first (legacy property-path order — e.g.
+/// `node.prev.next = make()` where `make()` creates `node`), then the target root and every
+/// access step are evaluated exactly once, containers and keys are held in hidden locals (no
+/// copies), and the final store reads the value back from its slot. The result of the assignment
+/// expression is the assigned value.
+fn compile_target_store(
     ctx: &mut CompilationContext,
+    target: &AssignTargetExpr,
+    value: &Expr,
+    line: usize,
+) -> Result<(), LangError> {
+    let value_slot = ctx.scope.declare_local(&format!("__assign_value_{line}"));
+    if target.steps.len() == 1 {
+        // Single step: evaluate the RHS, then the key and the container, so the stack at the store
+        // is the canonical `[value, key, container]` (the store specializations and their caches
+        // expect that shape). Evaluation order is unchanged: RHS first.
+        expr::compile_expr(ctx, value)?;
+        ctx.chunk
+            .write_with_line(OpCode::StoreLocal(value_slot), line);
+        let plan = emit_target_plan(ctx, target, line)?;
+        let Some(final_key) = plan.final_key() else {
+            return Err(syntax_error("Invalid assignment target", line, ctx));
+        };
+        load_slot(ctx, value_slot, line);
+        emit_store_to_key(ctx, plan.final_container(), final_key, line)?;
+        load_slot(ctx, value_slot, line);
+        return Ok(());
+    }
+    // Chain: the RHS is evaluated first (legacy order), then the whole target chain; the value
+    // is reloaded right before the final store.
+    expr::compile_expr(ctx, value)?;
+    ctx.chunk
+        .write_with_line(OpCode::StoreLocal(value_slot), line);
+    let plan = emit_target_plan(ctx, target, line)?;
+    let Some(final_key) = plan.final_key() else {
+        return Err(syntax_error("Invalid assignment target", line, ctx));
+    };
+    load_slot(ctx, value_slot, line);
+    emit_store_to_key(ctx, plan.final_container(), final_key, line)?;
+    load_slot(ctx, value_slot, line);
+    Ok(())
+}
+
+/// `target op= value` for variables and property/index chains.
+///
+/// A simple variable / `this` keeps the legacy variable-resolution semantics (`resolve_for_assign_op`
+/// + `store_after_operation`). For a chain, the target sub-expressions are evaluated exactly once:
+///
+/// the current value is read through `GetArrayElement`, the RHS is compiled, the operator is
+/// applied, and the result is stored back through the same key and container.
+fn compile_target_compound(
+    ctx: &mut CompilationContext,
+    target: &AssignTargetExpr,
     name: &str,
     op: &TokenKind,
     value: &Expr,
     line: usize,
 ) -> Result<(), LangError> {
-    // Оператор присваивания: a += b эквивалентно a = a + b
-    // Проверяем, является ли это присваиванием к свойству объекта
-    if name.contains('.') {
-        let parts: Vec<&str> = name.split('.').collect();
-        if parts.len() < 2 {
-            return Err(LangError::ParseError {
-                message: format!("Invalid property path: {}", name),
-                line,
-                file: None,
-            });
-        }
-
-        emit_load_property_path_value(ctx, name, line)?;
+    if target.steps.is_empty() {
+        let is_this = is_this_root(ctx, target);
+        let is_local = if is_this {
+            let slot = ctx.this_local_slot_with_fallback_for_member_access();
+            ctx.chunk.write_with_line(OpCode::LoadLocal(slot), line);
+            true
+        } else {
+            VariableResolver::resolve_for_assign_op(ctx, name, line)?
+        };
         expr::compile_expr(ctx, value)?;
-
-        match op {
-            TokenKind::PlusEqual => ctx.chunk.write_with_line(OpCode::Add, line),
-            TokenKind::MinusEqual => ctx.chunk.write_with_line(OpCode::Sub, line),
-            TokenKind::StarEqual => ctx.chunk.write_with_line(OpCode::Mul, line),
-            TokenKind::StarStarEqual => ctx.chunk.write_with_line(OpCode::Pow, line),
-            TokenKind::SlashEqual => ctx.chunk.write_with_line(OpCode::Div, line),
-            TokenKind::SlashSlashEqual => ctx.chunk.write_with_line(OpCode::IntDiv, line),
-            TokenKind::PercentEqual => ctx.chunk.write_with_line(OpCode::Mod, line),
-            _ => {
-                return Err(LangError::ParseError {
-                    message: format!("Unknown assignment operator: {:?}", op),
-                    line,
-                    file: None,
-                });
+        emit_compound_op(ctx, op, line)?;
+        if is_this {
+            let slot = ctx.this_local_slot_with_fallback_for_member_access();
+            ctx.chunk.write_with_line(OpCode::StoreLocal(slot), line);
+            ctx.chunk.write_with_line(OpCode::LoadLocal(slot), line);
+        } else {
+            VariableResolver::store_after_operation(ctx, name, is_local, line)?;
+            if is_local {
+                ctx.record_bound_name(name);
             }
         }
-
-        emit_property_path_store(ctx, name, line)?;
         return Ok(());
     }
 
-    // Обычное присваивание переменной
-    // Используем VariableResolver для разрешения переменной
-    let is_local = VariableResolver::resolve_for_assign_op(ctx, name, line)?;
-
-    // Компилируем правую часть
-    expr::compile_expr(ctx, value)?;
-
-    // Выполняем операцию
-    match op {
-        TokenKind::PlusEqual => ctx.chunk.write_with_line(OpCode::Add, line),
-        TokenKind::MinusEqual => ctx.chunk.write_with_line(OpCode::Sub, line),
-        TokenKind::StarEqual => ctx.chunk.write_with_line(OpCode::Mul, line),
-        TokenKind::StarStarEqual => ctx.chunk.write_with_line(OpCode::Pow, line),
-        TokenKind::SlashEqual => ctx.chunk.write_with_line(OpCode::Div, line),
-        TokenKind::SlashSlashEqual => ctx.chunk.write_with_line(OpCode::IntDiv, line),
-        TokenKind::PercentEqual => ctx.chunk.write_with_line(OpCode::Mod, line),
-        _ => {
+    let Some(last_step) = target.steps.last() else {
+        return Err(syntax_error("Invalid assignment target", line, ctx));
+    };
+    if let AssignStep::Index { index, .. } = last_step {
+        if matches!(index, IndexExpr::Slice { .. }) {
             return Err(LangError::ParseError {
-                message: format!("Unknown assignment operator: {:?}", op),
+                message: "Augmented assignment on array slice is not supported".to_string(),
                 line,
                 file: None,
             });
         }
     }
 
-    // Сохраняем результат обратно
-    VariableResolver::store_after_operation(ctx, name, is_local, line)?;
-
+    let plan = emit_target_plan(ctx, target, line)?;
+    let Some(final_key) = plan.final_key() else {
+        return Err(syntax_error("Invalid assignment target", line, ctx));
+    };
+    // Read the current value of the final step and compile the RHS before the operator runs.
+    emit_push_container_and_key(ctx, plan.final_container(), final_key, line);
+    ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
+    let current_slot = ctx.scope.declare_local(&format!("__assign_cur_{line}"));
+    ctx.chunk
+        .write_with_line(OpCode::StoreLocal(current_slot), line);
+    load_slot(ctx, current_slot, line);
+    expr::compile_expr(ctx, value)?;
+    emit_compound_op(ctx, op, line)?;
+    let result_slot = ctx.scope.declare_local(&format!("__assign_res_{line}"));
+    ctx.chunk
+        .write_with_line(OpCode::StoreLocal(result_slot), line);
+    load_slot(ctx, result_slot, line);
+    emit_store_to_key(ctx, plan.final_container(), final_key, line)?;
+    load_slot(ctx, result_slot, line);
     Ok(())
 }
 
@@ -442,10 +752,8 @@ fn try_compile_grid_heap_pop_unpack2(
     VariableResolver::resolve_and_load(ctx, heap_name, line)?;
     ctx.chunk
         .write_with_line(OpCode::StoreLocal(heap_slot), line);
-    ctx.chunk.write_with_line(
-        OpCode::GridHeapPopUnpack2(f_slot, n_slot, heap_slot),
-        line,
-    );
+    ctx.chunk
+        .write_with_line(OpCode::GridHeapPopUnpack2(f_slot, n_slot, heap_slot), line);
     if let Some(last_target) = targets.last() {
         compile_load_assign_target(ctx, last_target, line)?;
     }
@@ -479,6 +787,7 @@ fn try_compile_heapq_heappop_unpack2(
     Ok(true)
 }
 
+/// Store the value on top of the stack into an unpack target, consuming it.
 fn compile_store_assign_target(
     ctx: &mut CompilationContext,
     target: &AssignTarget,
@@ -487,38 +796,70 @@ fn compile_store_assign_target(
     // На стеке: [value]
     match target {
         AssignTarget::Name(name) => {
-            if let Some(local_index) = ctx.scope.resolve_local(name) {
-                ctx.chunk
-                    .write_with_line(OpCode::StoreLocal(local_index), line);
-            } else if ctx.current_function.is_some()
-                && VariableResolver::try_store_explicit_global(ctx, name, line, false)
-            {
-            } else if ctx.current_function.is_some() {
-                let var_index = ctx.declare_local_for_binding(name);
-                ctx.chunk
-                    .write_with_line(OpCode::StoreLocal(var_index), line);
-            } else if let Some(&global_index) = ctx.scope.globals.get(name) {
-                ctx.chunk.global_names.insert(global_index, name.clone());
-                ctx.chunk
-                    .write_with_line(OpCode::StoreGlobal(global_index), line);
-            } else {
-                let global_index = ctx.scope.globals.len();
-                ctx.scope.globals.insert(name.clone(), global_index);
-                ctx.chunk.global_names.insert(global_index, name.clone());
-                ctx.chunk
-                    .write_with_line(OpCode::StoreGlobal(global_index), line);
-            }
-            ctx.record_bound_name(name);
+            store_unpack_name(ctx, name, line);
         }
         AssignTarget::Index { array, index } => {
-            expr::compile_expr(ctx, index)?;
-            expr::compile_expr(ctx, array)?;
-            ctx.chunk.write_with_line(OpCode::SetArrayElement, line);
+            let target_path = AssignTargetExpr::new(
+                (**array).clone(),
+                vec![AssignStep::Index {
+                    index: IndexExpr::Scalar(index.clone()),
+                    line,
+                }],
+            );
+            store_unpack_path(ctx, &target_path, line)?;
+        }
+        AssignTarget::Path(path) => {
+            store_unpack_path(ctx, path, line)?;
         }
     }
     Ok(())
 }
 
+fn store_unpack_name(ctx: &mut CompilationContext, name: &str, line: usize) {
+    if let Some(local_index) = ctx.scope.resolve_local(name) {
+        ctx.chunk
+            .write_with_line(OpCode::StoreLocal(local_index), line);
+    } else if ctx.current_function.is_some()
+        && VariableResolver::try_store_explicit_global(ctx, name, line, false)
+    {
+    } else if ctx.current_function.is_some() {
+        let var_index = ctx.declare_local_for_binding(name);
+        ctx.chunk
+            .write_with_line(OpCode::StoreLocal(var_index), line);
+    } else if let Some(&global_index) = ctx.scope.globals.get(name) {
+        ctx.chunk
+            .global_names
+            .insert(global_index, name.to_string());
+        ctx.chunk
+            .write_with_line(OpCode::StoreGlobal(global_index), line);
+    } else {
+        let global_index = ctx.scope.globals.len();
+        ctx.scope.globals.insert(name.to_string(), global_index);
+        ctx.chunk
+            .global_names
+            .insert(global_index, name.to_string());
+        ctx.chunk
+            .write_with_line(OpCode::StoreGlobal(global_index), line);
+    }
+    ctx.record_bound_name(name);
+}
+
+/// Store the value on top of the stack into `target` (a property/index chain) without
+/// re-evaluating the RHS: a single target step only (unpack targets have no chains).
+fn store_unpack_path(
+    ctx: &mut CompilationContext,
+    target: &AssignTargetExpr,
+    line: usize,
+) -> Result<(), LangError> {
+    let plan = emit_target_plan(ctx, target, line)?;
+    let Some(final_key) = plan.final_key() else {
+        return Err(syntax_error("Invalid assignment target", line, ctx));
+    };
+    emit_store_to_key(ctx, plan.final_container(), final_key, line)?;
+    Ok(())
+}
+
+/// Load the current value of an unpack target (the assignment expression result).
 fn compile_load_assign_target(
     ctx: &mut CompilationContext,
     target: &AssignTarget,
@@ -531,6 +872,10 @@ fn compile_load_assign_target(
             expr::compile_expr(ctx, index)?;
             ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
             Ok(())
+        }
+        AssignTarget::Path(path) => {
+            let plan = emit_target_plan(ctx, path, line)?;
+            emit_load_from_key(ctx, &plan, line)
         }
     }
 }
@@ -558,10 +903,8 @@ fn compile_unpack_assign(
                             .scope
                             .resolve_local(r_name)
                             .unwrap_or_else(|| ctx.declare_local_for_binding(r_name));
-                        ctx.chunk.write_with_line(
-                            OpCode::DivmodUnpack2(q_slot, r_slot),
-                            line,
-                        );
+                        ctx.chunk
+                            .write_with_line(OpCode::DivmodUnpack2(q_slot, r_slot), line);
                         if let Some(last_target) = targets.last() {
                             compile_load_assign_target(ctx, last_target, line)?;
                         }
@@ -573,7 +916,10 @@ fn compile_unpack_assign(
         if let (AssignTarget::Name(_), AssignTarget::Name(_)) = (&targets[0], &targets[1]) {
             if let Expr::CallValue { callee, args, .. } = value {
                 if args.len() == 1 {
-                    if let Arg::Positional(Expr::Variable { name: heap_name, .. }) = &args[0] {
+                    if let Arg::Positional(Expr::Variable {
+                        name: heap_name, ..
+                    }) = &args[0]
+                    {
                         if let Expr::Property {
                             object,
                             name: method,
@@ -612,7 +958,9 @@ fn compile_unpack_assign(
                 if method == "heappop" && args.len() == 1 {
                     if let (
                         Expr::Variable { name: mod_name, .. },
-                        Arg::Positional(Expr::Variable { name: heap_name, .. }),
+                        Arg::Positional(Expr::Variable {
+                            name: heap_name, ..
+                        }),
                     ) = (object.as_ref(), &args[0])
                     {
                         if mod_name == "heapq"
@@ -625,7 +973,9 @@ fn compile_unpack_assign(
                 if method == "heap_pop" && args.len() == 1 {
                     if let (
                         Expr::Variable { name: mod_name, .. },
-                        Arg::Positional(Expr::Variable { name: heap_name, .. }),
+                        Arg::Positional(Expr::Variable {
+                            name: heap_name, ..
+                        }),
                     ) = (object.as_ref(), &args[0])
                     {
                         if mod_name == "grid"
@@ -640,6 +990,7 @@ fn compile_unpack_assign(
     }
 
     // `a, b = expr0, expr1` (TupleLiteral) — evaluate all RHS before any store (parallel assign).
+    // Applies to nested targets as well (`a.x, a.y = 1, 2`).
     if let Expr::TupleLiteral { elements, .. } = value {
         if elements.len() == targets.len() {
             let all_names = targets.iter().all(|t| matches!(t, AssignTarget::Name(_)));
@@ -650,13 +1001,11 @@ fn compile_unpack_assign(
                     let temp = ctx
                         .scope
                         .declare_local(&format!("__unpack_rhs_{}_{}", line, i));
-                    ctx.chunk
-                        .write_with_line(OpCode::StoreLocal(temp), line);
+                    ctx.chunk.write_with_line(OpCode::StoreLocal(temp), line);
                     rhs_temps.push(temp);
                 }
                 for (target, &temp) in targets.iter().zip(rhs_temps.iter()) {
-                    ctx.chunk
-                        .write_with_line(OpCode::LoadLocal(temp), line);
+                    ctx.chunk.write_with_line(OpCode::LoadLocal(temp), line);
                     compile_store_assign_target(ctx, target, line)?;
                 }
                 if let Some(last_target) = targets.last() {
@@ -698,7 +1047,10 @@ fn compile_assign_table_column(
     value: &Expr,
     line: usize,
 ) -> Result<(), LangError> {
-    let Expr::Variable { name: table_name, .. } = table else {
+    let Expr::Variable {
+        name: table_name, ..
+    } = table
+    else {
         return Err(LangError::ParseError {
             message: "table column assignment (`orders![\"col\"] = ...`) requires a simple table variable on the left"
                 .to_string(),
@@ -749,7 +1101,9 @@ fn compile_assign_table_column(
     } else {
         let global_index = ctx.scope.globals.len();
         ctx.scope.globals.insert(table_name.clone(), global_index);
-        ctx.chunk.global_names.insert(global_index, table_name.clone());
+        ctx.chunk
+            .global_names
+            .insert(global_index, table_name.clone());
         ctx.chunk
             .write_with_line(OpCode::StoreGlobal(global_index), line);
         ctx.chunk

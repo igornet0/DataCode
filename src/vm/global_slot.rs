@@ -55,7 +55,10 @@ pub fn mark_unassigned_globals<'a>(
             if idx >= globals.len() || !matches!(globals[idx], GlobalSlot::Heap(NULL_VALUE_ID)) {
                 continue;
             }
-            let Some(name) = global_names.get(&idx).or_else(|| chunk.global_names.get(&idx)) else {
+            let Some(name) = global_names
+                .get(&idx)
+                .or_else(|| chunk.global_names.get(&idx))
+            else {
                 continue;
             };
             if name.starts_with("__") || name.contains("::") || name == "argv" {

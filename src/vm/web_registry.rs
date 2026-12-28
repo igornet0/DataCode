@@ -66,6 +66,10 @@ pub struct RouterConfig {
     pub tags: Vec<String>,
     /// Shared settings inherited by nested routers/routes.
     pub dependencies: Vec<usize>,
+    /// Whether the router was attached to an application via `app.include_router(...)`.
+    pub mounted: bool,
+    /// Prefix supplied by `app.include_router(router, prefix=...)`.
+    pub mount_prefix: Option<String>,
 }
 
 /// Middleware registration (global / router / route scope).

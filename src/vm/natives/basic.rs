@@ -1,7 +1,10 @@
 // Basic native functions: print, len, range, type conversions, typeof, isinstance
 
 use crate::common::error::LangError;
-use crate::common::numeric::{coerce_to_float_value, coerce_to_int_value, float_is_int_surface, number_is_int_surface, FloatValue, IntValue};
+use crate::common::numeric::{
+    coerce_to_float_value, coerce_to_int_value, float_is_int_surface, number_is_int_surface,
+    FloatValue, IntValue,
+};
 use crate::common::value::{IterableInner, Value};
 use crate::vm::host::HostFunction;
 use crate::vm::iterable::{chunk_source_count, iterable_materialize_capacity_hint, iterable_next};
@@ -12,7 +15,7 @@ use std::rc::Rc;
 
 pub fn native_print(args: &[Value]) -> Value {
     use crate::common::debug;
-    use crate::websocket::output_capture::OutputCapture;
+    use crate::infra::websocket::output_capture::OutputCapture;
     if args.is_empty() {
         if OutputCapture::is_capturing() {
             OutputCapture::write_output("");
@@ -82,25 +85,17 @@ pub fn native_len(args: &[Value]) -> Value {
                         .unwrap_or(Value::Null)
                 })
             }
-            Value::ColumnsReference { table, .. } => {
-                Value::Number(table.borrow().len() as f64)
-            }
+            Value::ColumnsReference { table, .. } => Value::Number(table.borrow().len() as f64),
             Value::PluginOpaque { .. } => {
                 crate::vm::interpreter::object::plugin_opaque_len_via_plugin_call(arg)
                     .unwrap_or(Value::Null)
             }
             Value::Enumerate { data, .. } => Value::Number(data.borrow().len() as f64),
-            Value::ObjectFieldList { element_ids, .. } => {
-                Value::Number(element_ids.len() as f64)
-            }
+            Value::ObjectFieldList { element_ids, .. } => Value::Number(element_ids.len() as f64),
             Value::Iterable(rc) => match &*rc.borrow() {
-                IterableInner::Range {
-                    current,
-                    end,
-                    step,
-                } => Value::Number(
-                    crate::common::range_args::range_len(*current, *end, *step) as f64,
-                ),
+                IterableInner::Range { current, end, step } => {
+                    Value::Number(crate::common::range_args::range_len(*current, *end, *step) as f64)
+                }
                 IterableInner::Chunks {
                     source, chunk_size, ..
                 } => Value::Number(chunk_source_count(source, *chunk_size) as f64),
@@ -340,10 +335,7 @@ impl HostFunction for ArrayHostFunction {
             }
             if let Value::Set(set_rc) = &args[0] {
                 let vm_ptr = current_vm_ptr().ok_or_else(|| {
-                    LangError::runtime_error(
-                        "array(set): VM context not available".to_string(),
-                        0,
-                    )
+                    LangError::runtime_error("array(set): VM context not available".to_string(), 0)
                 })?;
                 unsafe {
                     let vm = &mut *vm_ptr;
@@ -689,9 +681,10 @@ pub fn native_typeof(args: &[Value]) -> Value {
                 "string"
             }
         }
-        Value::Array(_) | Value::ArrayView(_) | Value::ObjectFieldList { .. } | Value::ByteBuffer(_) => {
-            "array"
-        }
+        Value::Array(_)
+        | Value::ArrayView(_)
+        | Value::ObjectFieldList { .. }
+        | Value::ByteBuffer(_) => "array",
         Value::Iterable(_) => "iterable",
         Value::Tuple(_) => "tuple",
         Value::Path(_) => "path",
@@ -741,9 +734,11 @@ fn native_isinstance_impl(args: &[Value]) -> Value {
             let actual = crate::net::error::classes::error_class_name(value);
             return Value::Bool(match actual {
                 Some(class) => crate::net::error::classes::is_a(&class, &target),
-                None => matches!(value, Value::Object(_))
-                    && matches!(&args[1], Value::String(_))
-                    && target == "NetError",
+                None => {
+                    matches!(value, Value::Object(_))
+                        && matches!(&args[1], Value::String(_))
+                        && target == "NetError"
+                }
             });
         }
     }
@@ -878,9 +873,7 @@ fn native_isinstance_impl(args: &[Value]) -> Value {
         Value::Array(_) | Value::ArrayView(_) | Value::ByteBuffer(_) => {
             type_name_lower == "array" || type_name_lower == "list"
         }
-        Value::ObjectFieldList { .. } => {
-            type_name_lower == "array" || type_name_lower == "list"
-        }
+        Value::ObjectFieldList { .. } => type_name_lower == "array" || type_name_lower == "list",
         Value::Tuple(_) => type_name_lower == "tuple",
         Value::Table(_) => type_name_lower == "table",
         Value::Object(map_rc) => {
@@ -895,8 +888,9 @@ fn native_isinstance_impl(args: &[Value]) -> Value {
             } else if type_name_lower == "table" {
                 matches!(map.str_key_get("__extends_table"), Some(Value::Bool(true)))
             } else if !crate::vm::type_compat::is_language_primitive_type(type_name_str.as_str()) {
-                let class_chain = current_vm_ptr()
-                    .and_then(|vm_ptr| unsafe { (*vm_ptr).superclass_chain_for_instance_value(value) });
+                let class_chain = current_vm_ptr().and_then(|vm_ptr| unsafe {
+                    (*vm_ptr).superclass_chain_for_instance_value(value)
+                });
                 crate::vm::type_compat::value_matches_user_class_name(
                     value,
                     type_name_str.as_str(),
@@ -1082,7 +1076,10 @@ pub const ERROR_VALUE_KEY: &str = "__error_value";
 pub fn native_value_error_new(args: &[Value]) -> Value {
     let msg = args.get(0).map(|v| v.to_string()).unwrap_or_default();
     let mut obj = std::collections::HashMap::new();
-    obj.insert(ERROR_TYPE_KEY.to_string(), Value::String("ValueError".to_string()));
+    obj.insert(
+        ERROR_TYPE_KEY.to_string(),
+        Value::String("ValueError".to_string()),
+    );
     obj.insert(ERROR_MESSAGE_KEY.to_string(), Value::String(msg));
     Value::legacy_object(obj)
 }

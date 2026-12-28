@@ -252,7 +252,9 @@ pub fn update_chunk_indices_from_names(
                         debug_println!("[DEBUG update_chunk_indices] sentinel '{}' -> globals[{}], значение в слоте: {}", name, real_idx, slot_type);
                         if let Value::Object(obj_rc) = &v {
                             let obj = obj_rc.borrow();
-                            if let Some(Value::String(actual_name)) = obj.str_key_get("__class_name") {
+                            if let Some(Value::String(actual_name)) =
+                                obj.str_key_get("__class_name")
+                            {
                                 debug_println!(
                                     "[DEBUG update_chunk_indices] globals[{}].__class_name = '{}'",
                                     real_idx,

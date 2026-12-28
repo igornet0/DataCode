@@ -106,13 +106,13 @@ impl LabelManager {
 
             // Инструкции с параметрами
             OpCode::Constant(_) => 2, // 1 байт opcode + 1 байт индекс константы (usize может быть больше, но упрощаем)
-            OpCode::LoadLocal(_) | OpCode::StoreLocal(_) => 2, // 1 байт opcode + 1 байт индекс
+            OpCode::LoadLocal(_) | OpCode::StoreLocal(_) | OpCode::StoreLocalKeepView(_) => 2, // 1 байт opcode + 1 байт индекс
             OpCode::LoadGlobal(_) | OpCode::StoreGlobal(_) => 2, // 1 байт opcode + 1 байт индекс
-            OpCode::Call(_) => 2,     // 1 байт opcode + 1 байт количество аргументов
+            OpCode::Call(_) => 2, // 1 байт opcode + 1 байт количество аргументов
             OpCode::CallWithUnpack(_) => 2, // 1 байт opcode + 1 байт количество аргументов (1 для kwargs)
             OpCode::CallVariadic(_) => 2, // 1 байт opcode + packed u32 operand (stored as usize in chunk)
-            OpCode::MakeArray(_) => 2,      // 1 байт opcode + 1 байт размер
-            OpCode::MakeTuple(_) => 2,      // 1 байт opcode + 1 байт размер
+            OpCode::MakeArray(_) => 2,    // 1 байт opcode + 1 байт размер
+            OpCode::MakeTuple(_) => 2,    // 1 байт opcode + 1 байт размер
             OpCode::MakeArrayDynamic => 1, // 1 байт opcode (размер на стеке) 1 байт opcode + 1 байт количество элементов
             OpCode::BeginTry(_) => 2,      // 1 байт opcode + 1 байт индекс обработчика
             OpCode::Catch(Some(_)) => 2,   // 1 байт opcode + 1 байт тип ошибки
@@ -370,13 +370,15 @@ impl LabelManager {
             if jump_index >= chunk.code.len() {
                 continue;
             }
-            let dst_instruction_index = *self.labels.get(&end_label_id).ok_or_else(|| {
-                LangError::ParseError {
-                    message: format!("Label {} not found", end_label_id),
-                    line: current_line,
-                    file: None,
-                }
-            })?;
+            let dst_instruction_index =
+                *self
+                    .labels
+                    .get(&end_label_id)
+                    .ok_or_else(|| LangError::ParseError {
+                        message: format!("Label {} not found", end_label_id),
+                        line: current_line,
+                        file: None,
+                    })?;
             let offset = (dst_instruction_index as i64 - (jump_index as i64 + 1)) as i32;
             let final_opcode = if offset >= -128 && offset <= 127 {
                 OpCode::JumpIfLocalHeapArrayEmpty8(slot, offset as i8)

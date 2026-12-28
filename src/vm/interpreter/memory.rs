@@ -44,7 +44,12 @@ pub(crate) fn op_load_global(
     // arrays).
     if index < globals.len()
         && Some(index) != argv_slot_for_resolve
-        && frame.function.chunk.global_names.get(&index).map_or(true, |n| n != "argv")
+        && frame
+            .function
+            .chunk
+            .global_names
+            .get(&index)
+            .map_or(true, |n| n != "argv")
         && global_names.get(&index).map_or(true, |n| n != "argv")
     {
         match globals[index] {
@@ -67,8 +72,19 @@ pub(crate) fn op_load_global(
         }
     }
     op_load_global_slow(
-        index, line, stack, frames, globals, global_names, functions, exception_handlers,
-        loaded_modules, value_store, heavy_store, vm_ptr, argv_slot_for_resolve,
+        index,
+        line,
+        stack,
+        frames,
+        globals,
+        global_names,
+        functions,
+        exception_handlers,
+        loaded_modules,
+        value_store,
+        heavy_store,
+        vm_ptr,
+        argv_slot_for_resolve,
     )
 }
 
@@ -581,15 +597,12 @@ fn op_store_global_inner(
         if let Some(var_name) = var_name {
             table_rc.borrow_mut().set_name(var_name.clone());
         }
-        let already_bound = globals.iter().enumerate().any(|(i, slot)| {
-            i != index && matches!(slot, GlobalSlot::Heap(id) if *id == value_id)
-        });
+        let already_bound = globals
+            .iter()
+            .enumerate()
+            .any(|(i, slot)| i != index && matches!(slot, GlobalSlot::Heap(id) if *id == value_id));
         let store_id = if already_bound {
-            store_value(
-                Value::Table(Rc::clone(table_rc)),
-                value_store,
-                heavy_store,
-            )
+            store_value(Value::Table(Rc::clone(table_rc)), value_store, heavy_store)
         } else {
             value_id
         };
@@ -686,13 +699,14 @@ fn op_store_global_inner(
                                             if let Value::Object(ancestor_rc) = &anc_val {
                                                 let a = ancestor_rc.borrow();
                                                 let has_meta = a.str_key_contains("metadata");
-                                                let next = a.str_key_get("__superclass").and_then(|v| {
-                                                    if let Value::String(s) = v {
-                                                        Some(s.clone())
-                                                    } else {
-                                                        None
-                                                    }
-                                                });
+                                                let next =
+                                                    a.str_key_get("__superclass").and_then(|v| {
+                                                        if let Value::String(s) = v {
+                                                            Some(s.clone())
+                                                        } else {
+                                                            None
+                                                        }
+                                                    });
                                                 (has_meta, next)
                                             } else {
                                                 (false, None)

@@ -111,12 +111,10 @@ fn resolve_native_varkw_compile(
 
     let mut final_args = Vec::with_capacity(param_names.len() + 1);
     for slot in resolved {
-        final_args.push(Arg::Positional(
-            slot.unwrap_or(Expr::Literal {
-                value: Value::Null,
-                line,
-            }),
-        ));
+        final_args.push(Arg::Positional(slot.unwrap_or(Expr::Literal {
+            value: Value::Null,
+            line,
+        })));
     }
     final_args.push(Arg::Positional(kwargs_expr));
     Ok(final_args)
@@ -139,9 +137,12 @@ pub fn resolve_function_args(
     // Если это встроенная функция, проверяем, поддерживает ли она именованные аргументы
     if function_info.is_none() {
         // Проверяем, есть ли именованные аргументы
-        let has_named = args
-            .iter()
-            .any(|a| matches!(a, Arg::Named { .. } | Arg::UnpackObject(_) | Arg::UnpackArray(_)));
+        let has_named = args.iter().any(|a| {
+            matches!(
+                a,
+                Arg::Named { .. } | Arg::UnpackObject(_) | Arg::UnpackArray(_)
+            )
+        });
 
         if has_named {
             if natives::get_native_varkw_param(function_name).is_some() {

@@ -57,8 +57,7 @@ fn deep_copy_impl(value: &Value, ctx: &mut DeepCopyCtx<'_>) -> Result<Value, Str
                 return Ok(v.clone());
             }
             let shell = Rc::new(RefCell::new(Vec::new()));
-            ctx.seen
-                .insert(ptr, Value::Array(Rc::clone(&shell)));
+            ctx.seen.insert(ptr, Value::Array(Rc::clone(&shell)));
             let copied: Result<Vec<Value>, String> = arr
                 .borrow()
                 .iter()
@@ -74,8 +73,7 @@ fn deep_copy_impl(value: &Value, ctx: &mut DeepCopyCtx<'_>) -> Result<Value, Str
                 return Ok(v.clone());
             }
             let shell = Rc::new(RefCell::new(Vec::new()));
-            ctx.seen
-                .insert(ptr, Value::Tuple(Rc::clone(&shell)));
+            ctx.seen.insert(ptr, Value::Tuple(Rc::clone(&shell)));
             let copied: Result<Vec<Value>, String> = tuple
                 .borrow()
                 .iter()
@@ -121,10 +119,8 @@ fn deep_copy_impl(value: &Value, ctx: &mut DeepCopyCtx<'_>) -> Result<Value, Str
             ctx.seen.insert(ptr, Value::Table(Rc::clone(&shell)));
             match materialized.owned_parts() {
                 Some((flat, ref num_cols, headers)) => {
-                    let new_flat: Result<Vec<Value>, String> = flat
-                        .iter()
-                        .map(|v| deep_copy_impl(v, ctx))
-                        .collect();
+                    let new_flat: Result<Vec<Value>, String> =
+                        flat.iter().map(|v| deep_copy_impl(v, ctx)).collect();
                     shell.borrow_mut().data = TableData::Owned {
                         flat: new_flat?,
                         num_cols: *num_cols,

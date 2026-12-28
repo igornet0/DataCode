@@ -132,7 +132,8 @@ pub fn op_throw(
         None => {
             // Non-host throws: still bind the thrown string/code to the catch variable (the
             // `catch e` form binds the thrown value; uncaught errors format it for display).
-            LangError::runtime_error(error_value.to_string(), line).with_error_value(error_value.clone())
+            LangError::runtime_error(error_value.to_string(), line)
+                .with_error_value(error_value.clone())
         }
     };
 
@@ -183,12 +184,10 @@ fn thrown_error_object(value: &crate::common::value::Value) -> Option<(ErrorType
                 });
             match tag {
                 Some(t) => t,
-                None => obj
-                    .str_key_get("type")
-                    .and_then(|v| match v {
-                        crate::common::value::Value::String(s) => Some(s.clone()),
-                        _ => None,
-                    })?,
+                None => obj.str_key_get("type").and_then(|v| match v {
+                    crate::common::value::Value::String(s) => Some(s.clone()),
+                    _ => None,
+                })?,
             }
         }
     };

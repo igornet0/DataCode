@@ -294,9 +294,7 @@ pub fn register_builtin_natives(natives: &mut Vec<HostEntry>) {
     natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
         natives::native_duration,
     )))); // 90 - duration(...)
-    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
-        natives::native_set,
-    )))); // 89 - set(...)
+    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(natives::native_set)))); // 89 - set(...)
     natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
         natives::native_divmod,
     )))); // 90 - divmod(...)
@@ -306,9 +304,7 @@ pub fn register_builtin_natives(natives: &mut Vec<HostEntry>) {
     natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
         natives::native_copy,
     )))); // 92 - copy(...)
-    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
-        natives::native_ord,
-    )))); // 93 - ord(...)
+    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(natives::native_ord)))); // 93 - ord(...)
     natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
         natives::native_table_row_number,
     )))); // 94 - table_row_number(...)
@@ -472,6 +468,25 @@ pub fn register_builtin_natives(natives: &mut Vec<HostEntry>) {
     natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
         natives::native_columns_map,
     )))); // columns.map(fn)
+    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
+        natives::native_input,
+    )))); // 165 - input([prompt])
+
+    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
+        natives::native_array_clear,
+    )))); // 166 - array.clear()
+
+    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
+        natives::native_array_index,
+    )))); // 167 - array.index(value)
+
+    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
+        natives::native_array_insert,
+    )))); // 168 - array.insert(index, value)
+
+    natives.push(HostEntry::Builtin(Arc::new(FnWrapper(
+        natives::native_array_remove,
+    )))); // 169 - array.remove(value)
 }
 
 #[cfg(test)]
@@ -482,11 +497,11 @@ mod tests {
     fn builtin_register_len_matches_native_indices_constants() {
         let mut natives = Vec::new();
         register_builtin_natives(&mut natives);
-        let expected = crate::vm::native_indices::builtin::COLUMNS_MAP + 1;
+        let expected = crate::vm::native_indices::builtin::ARRAY_REMOVE + 1;
         assert_eq!(
             natives.len(),
             expected,
-            "builtin native count must match native_indices::builtin (last index COLUMNS_MAP)"
+            "builtin native count must match native_indices::builtin (last index ARRAY_REMOVE)"
         );
     }
 }

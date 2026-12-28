@@ -44,6 +44,98 @@ pop([])      # null
 
 ---
 
+### `clear(array)`
+
+Removes every element and keeps the same array object when possible.
+
+**Arguments:**
+- `array` (array) — array to modify
+
+**Returns:** `array` — the same array (now empty)
+
+On an `ArrayView`, `clear` returns a new empty array and leaves the source collection unchanged.
+
+**Examples:**
+```datacode
+arr = [1, 2, 3]
+arr.clear()
+print(arr)      # []
+print(len(arr)) # 0
+
+```
+
+---
+
+### `index(array, value, start=0, stop=MAX)`
+
+Returns the index of the first matching element. Comparison uses the same equality as `in`, `remove`, and `count`.
+
+**Arguments:**
+- `array` (array) — array or array view
+- `value` (any) — value to find
+- `start` (int, optional) — search start; negative counts from the end
+- `stop` (int, optional) — search end (exclusive); negative counts from the end
+
+**Returns:** `number` — index of the first match
+
+If the value is missing, raises `ValueError`.
+
+**Examples:**
+```datacode
+arr = [10, 20, 30, 20, 40]
+print(arr.index(20))       # 1
+print(arr.index(20, 2))    # 3
+print(arr.index(20, 0, 2)) # 1
+
+```
+
+---
+
+### `insert(array, index, value)`
+
+Inserts an element before the given index. Negative indices count from the end. Indices outside the array are clamped to the nearest end.
+
+**Arguments:**
+- `array` (array) — array to modify
+- `index` (int) — insertion position
+- `value` (any) — element to insert
+
+**Returns:** `array` — the same array
+
+On an `ArrayView`, `insert` returns a new array built from the window and leaves the source collection unchanged.
+
+**Examples:**
+```datacode
+arr = [10, 20, 30]
+arr.insert(1, 99)
+print(arr)  # [10, 99, 20, 30]
+
+```
+
+---
+
+### `remove(array, value)`
+
+Removes the first matching element. Comparison uses the same equality as `index`.
+
+**Arguments:**
+- `array` (array) — array to modify
+- `value` (any) — value to remove
+
+**Returns:** `array` — the same array
+
+If the value is missing, raises `ValueError`. On an `ArrayView`, `remove` returns a new array built from the window and leaves the source collection unchanged.
+
+**Examples:**
+```datacode
+arr = [10, 20, 30, 20]
+arr.remove(20)
+print(arr)  # [10, 30, 20]
+
+```
+
+---
+
 ### `unique(array)`
 
 Returns a new array with unique elements (preserves order of first occurrence).
@@ -139,20 +231,25 @@ average([1.5, 2.5, 3.0])  # 2.3333333333333335
 
 ---
 
-### `count(array)`
+### `count(array)` / `count(array, value)`
 
-Returns the number of elements in an array.
+With one argument, returns the number of elements. With a second argument, returns how many elements match `value`. The method form `arr.count()` / `arr.count(value)` uses the same implementation.
 
 **Arguments:**
-- `array` (array) — array
+- `array` (array) — array, array view, or table column
+- `value` (any, optional) — value to count
 
-**Returns:** `number` — element count, or `0` if argument is not an array
+**Returns:** `number` — length, or match count; `0` if the argument is not an array
 
 **Examples:**
 ```datacode
 count([1, 2, 3])      # 3
 count([])             # 0
 count(["a", "b"])     # 2
+
+arr = [10, 20, 20, 30, 20]
+print(count(arr, 20)) # 3
+print(arr.count(20))  # 3
 
 ```
 

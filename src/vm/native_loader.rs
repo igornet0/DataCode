@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::abi::{
-    AbiExport, AbiModuleDescriptor, AbiModuleDescriptorV4, AbiNativeParamMeta,
+    AbiExport, AbiModuleDescriptor, AbiModuleDescriptorV4, AbiModuleMetadata, AbiNativeParamMeta,
     AbiOpaqueTypeDescriptor, AbiPluginHooksDescriptor, AbiValue, DatacodeError,
     DatacodeModuleEntryFn, DatacodeModuleFn, DatacodeModuleLegacy, NativeAbiFn, VmContext,
     DATACODE_MODULE_ENTRY_SYMBOL, DATACODE_MODULE_SYMBOL,
@@ -51,12 +51,24 @@ pub struct ResolvedOpaqueType {
     pub type_name: String,
 }
 
+/// Optional metadata from an ABI 1.17+ module descriptor.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedModuleMetadata {
+    pub description: Option<String>,
+    pub version: Option<String>,
+    pub category: Option<String>,
+}
+
 /// Optional export-name overrides + param metadata from ABI 1.5+ root descriptor.
 #[derive(Default)]
 pub struct AbiModuleLoadSidecar {
     pub export_param_meta: std::collections::HashMap<String, ResolvedNativeParamMeta>,
     pub plugin_hooks: Option<PluginHookNames>,
     pub opaque_types: Vec<ResolvedOpaqueType>,
+    /// Declared module name from the root descriptor (`desc.name`), if non-null.
+    pub declared_name: Option<String>,
+    /// ABI 1.17+ human-readable metadata (`description`, `version`, `category`).
+    pub metadata: ResolvedModuleMetadata,
 }
 
 fn parse_opaque_types(
@@ -79,8 +91,15 @@ fn parse_opaque_types(
                 0,
             ));
         }
-        let type_name = unsafe { CStr::from_ptr(desc.type_name).to_string_lossy().into_owned() };
-        if out.iter().any(|t: &ResolvedOpaqueType| t.tag == desc.type_tag) {
+        let type_name = unsafe {
+            CStr::from_ptr(desc.type_name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        if out
+            .iter()
+            .any(|t: &ResolvedOpaqueType| t.tag == desc.type_tag)
+        {
             return Err(LangError::runtime_error(
                 format!(
                     "Native module '{}' declares opaque type tag {} more than once",
@@ -95,6 +114,53 @@ fn parse_opaque_types(
         });
     }
     Ok(out)
+}
+
+/// Resolved [`AbiModuleMetadata`] (ABI 1.17+ root descriptor metadata).
+fn parse_module_metadata(meta: &AbiModuleMetadata) -> ResolvedModuleMetadata {
+    fn opt(p: *const std::ffi::c_char) -> Option<String> {
+        if p.is_null() {
+            None
+        } else {
+            let s = unsafe { CStr::from_ptr(p).to_string_lossy().into_owned() };
+            (!s.is_empty()).then_some(s)
+        }
+    }
+    ResolvedModuleMetadata {
+        description: opt(meta.description),
+        version: opt(meta.version),
+        category: opt(meta.category),
+    }
+}
+
+/// Normalize a metadata string field: reject interior NULs and trim
+/// surrounding whitespace; empty strings become `None` so the registry can
+/// fall back to defaults. This prevents malformed plugin metadata from
+/// producing confusing CLI output.
+fn normalize_metadata_field(field: &'static str, value: Option<String>) -> Option<String> {
+    let value = value?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains('\0') {
+        eprintln!(
+            "Warning: ignoring ABI module metadata field '{}' containing a NUL byte",
+            field.replace('\0', "")
+        );
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Sanitize ABI-supplied metadata: invalid fields fall back to defaults, so a
+/// broken descriptor never aborts module loading.
+fn sanitize_module_metadata(raw: ResolvedModuleMetadata) -> ResolvedModuleMetadata {
+    ResolvedModuleMetadata {
+        description: normalize_metadata_field("description", raw.description),
+        version: normalize_metadata_field("version", raw.version),
+        category: normalize_metadata_field("category", raw.category),
+    }
 }
 
 /// Resolved [`AbiPluginHooksDescriptor`] (UTF-8 export names for VM wiring).
@@ -153,7 +219,11 @@ fn parse_plugin_hooks(
         opaque_binop: opt(ph.opaque_binop),
         // The field only exists in structs built for ABI 1.14+. Reading it from
         // an older module would run past its allocation.
-        cleanup: if abi_minor >= 14 { opt(ph.cleanup) } else { None },
+        cleanup: if abi_minor >= 14 {
+            opt(ph.cleanup)
+        } else {
+            None
+        },
     })
 }
 
@@ -236,9 +306,8 @@ pub fn call_abi_native(
         resolve_write_path: abi_resolve_write_path,
         to_json: abi_to_json,
     };
-    let previous_bridge = ACTIVE_ABI_BRIDGE.with(|cell| {
-        cell.replace(&bridge as *const AbiBridgeContext)
-    });
+    let previous_bridge =
+        ACTIVE_ABI_BRIDGE.with(|cell| cell.replace(&bridge as *const AbiBridgeContext));
     let result_abi = abi_fn(&mut ctx as *mut VmContext, args_ptr, argc);
     ACTIVE_ABI_BRIDGE.with(|cell| cell.set(previous_bridge));
     match bridge.abi_to_value(result_abi) {
@@ -306,6 +375,10 @@ fn collect_from_root_descriptor(
     }
 
     let mut sidecar = AbiModuleLoadSidecar::default();
+    if !desc.name.is_null() {
+        sidecar.declared_name =
+            Some(unsafe { CStr::from_ptr(desc.name).to_string_lossy().into_owned() });
+    }
     if desc.abi_version.minor >= 5 {
         let ext = unsafe { &*(desc_ptr as *const AbiModuleDescriptor) };
         if !ext.plugin_hooks.is_null() {
@@ -314,6 +387,10 @@ fn collect_from_root_descriptor(
         }
         sidecar.opaque_types =
             parse_opaque_types(ext.opaque_types, ext.opaque_types_len, module_name)?;
+        if desc.abi_version.minor >= 17 && !ext.metadata.is_null() {
+            let meta = unsafe { &*ext.metadata };
+            sidecar.metadata = sanitize_module_metadata(parse_module_metadata(meta));
+        }
     }
 
     let mut out_native: Vec<(String, NativeAbiFn)> = Vec::new();
@@ -563,7 +640,9 @@ extern "C" fn abi_resolve_write_path(path: *const std::ffi::c_char) -> *const st
     if path.is_null() {
         return std::ptr::null();
     }
-    let raw = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+    let raw = unsafe { CStr::from_ptr(path) }
+        .to_string_lossy()
+        .into_owned();
     match crate::file_io::resolve_write_path(Path::new(&raw)) {
         Ok(resolved) => {
             let Ok(c) = std::ffi::CString::new(resolved.to_string_lossy().as_bytes()) else {

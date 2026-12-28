@@ -79,11 +79,25 @@ pub(crate) fn execute_instruction(
     #[cfg(feature = "threaded_dispatch")]
     {
         match instruction {
-            OpCode::LoadLocal(index) | OpCode::LoadLocalPair(index, _) => {
+            OpCode::LoadLocal(index) => {
                 return stack_ops::op_load_local(index, current_ip, stack, frames)
+            }
+            OpCode::LoadLocalPair(a, b) => {
+                stack_ops::op_load_local(a, current_ip, stack, frames)?;
+                return stack_ops::op_load_local(b, current_ip, stack, frames);
             }
             OpCode::StoreLocal(index) => {
                 return stack_ops::op_store_local(
+                    index,
+                    stack,
+                    frames,
+                    exception_handlers,
+                    value_store,
+                    heavy_store,
+                )
+            }
+            OpCode::StoreLocalKeepView(index) => {
+                return stack_ops::op_store_local_keep_view(
                     index,
                     stack,
                     frames,
@@ -466,7 +480,8 @@ pub(crate) fn execute_instruction(
             let val_type = match &return_value {
                 Value::Object(obj_rc) => {
                     let map = obj_rc.borrow();
-                    let keys: Vec<String> = map.str_key_pairs().into_iter().map(|(k, _)| k).collect();
+                    let keys: Vec<String> =
+                        map.str_key_pairs().into_iter().map(|(k, _)| k).collect();
                     format!("Object с ключами: {:?}", keys)
                 }
                 _ => format!("{:?}", return_value),
@@ -754,11 +769,25 @@ pub(crate) fn execute_instruction(
             )
         }
         // The pair's second load is the next instruction, so the general path runs one load.
-        OpCode::LoadLocal(index) | OpCode::LoadLocalPair(index, _) => {
+        OpCode::LoadLocal(index) => {
             return stack_ops::op_load_local(index, current_ip, stack, frames)
+        }
+        OpCode::LoadLocalPair(a, b) => {
+            stack_ops::op_load_local(a, current_ip, stack, frames)?;
+            return stack_ops::op_load_local(b, current_ip, stack, frames);
         }
         OpCode::StoreLocal(index) => {
             return stack_ops::op_store_local(
+                index,
+                stack,
+                frames,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
+        }
+        OpCode::StoreLocalKeepView(index) => {
+            return stack_ops::op_store_local_keep_view(
                 index,
                 stack,
                 frames,
@@ -1133,17 +1162,32 @@ pub(crate) fn execute_instruction(
             )
         }
         OpCode::JumpIfLocalHeapArrayEmpty8(slot, offset) => {
-            return control_flow::op_jump_if_local_heap_array_empty8(slot, offset, frames, value_store)
+            return control_flow::op_jump_if_local_heap_array_empty8(
+                slot,
+                offset,
+                frames,
+                value_store,
+            )
         }
         OpCode::JumpIfLocalHeapArrayEmpty16(slot, offset) => {
-            return control_flow::op_jump_if_local_heap_array_empty16(slot, offset, frames, value_store)
+            return control_flow::op_jump_if_local_heap_array_empty16(
+                slot,
+                offset,
+                frames,
+                value_store,
+            )
         }
         OpCode::JumpIfLocalHeapArrayEmpty32(slot, offset) => {
-            return control_flow::op_jump_if_local_heap_array_empty32(slot, offset, frames, value_store)
+            return control_flow::op_jump_if_local_heap_array_empty32(
+                slot,
+                offset,
+                frames,
+                value_store,
+            )
         }
-        OpCode::JumpLabel(_) | OpCode::JumpIfFalseLabel(_) | OpCode::JumpIfLocalHeapArrayEmptyLabel(_, _) => {
-            return control_flow::op_jump_label(line)
-        }
+        OpCode::JumpLabel(_)
+        | OpCode::JumpIfFalseLabel(_)
+        | OpCode::JumpIfLocalHeapArrayEmptyLabel(_, _) => return control_flow::op_jump_label(line),
 
         OpCode::ForRange(var_slot, start_const, end_const, step_const, end_offset) => {
             return control_flow::op_for_range(
@@ -1367,10 +1411,9 @@ pub(crate) fn execute_instruction(
                                 &crate::common::value_store::ValueCell::Object(omap.clone()),
                             ) {
                                 let mut omap = omap;
-                                omap.remap_stored_ids(|id| {
-                                    value_store.promote_from_call_arena(id)
-                                });
-                                value_store.allocate(crate::common::value_store::ValueCell::Object(omap))
+                                omap.remap_stored_ids(|id| value_store.promote_from_call_arena(id));
+                                value_store
+                                    .allocate(crate::common::value_store::ValueCell::Object(omap))
                             } else {
                                 value_store.leave_ephemeral(return_value_id)
                             }

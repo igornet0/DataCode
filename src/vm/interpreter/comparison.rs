@@ -3,9 +3,7 @@
 
 use crate::common::{
     error::LangError,
-    numeric::{
-        numeric_eq_int_float, tagged_integral_canonical_if_whole, FloatValue, IntValue,
-    },
+    numeric::{numeric_eq_int_float, tagged_integral_canonical_if_whole, FloatValue, IntValue},
     value::Value,
     value_store::{ValueCell, ValueStore},
     TaggedValue,
@@ -13,9 +11,7 @@ use crate::common::{
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
-use crate::vm::memory::{
-    load_value, store_value, tagged_to_value_id,
-};
+use crate::vm::memory::{load_value, store_value, tagged_to_value_id};
 use crate::vm::operations;
 use crate::vm::set_ops::sets_equal;
 use crate::vm::stack;
@@ -61,9 +57,7 @@ fn try_special_compare(
     if !crate::vm::special_methods::is_class_instance(a) {
         return Ok(None);
     }
-    if let Some(result) =
-        crate::vm::special_methods::try_dispatch_binary_compare(a, method, b)?
-    {
+    if let Some(result) = crate::vm::special_methods::try_dispatch_binary_compare(a, method, b)? {
         crate::vm::memory::push_result(stack, result, value_store, heavy_store);
         return Ok(Some(VMStatus::Continue));
     }
@@ -409,8 +403,7 @@ pub fn op_in(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    let container_tv =
-        stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
+    let container_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let value_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
 
     if let Some(found) = try_hashed_membership(container_tv, value_tv, value_store, heavy_store) {
@@ -431,10 +424,7 @@ pub fn op_in(
             "@contains",
             std::slice::from_ref(&member),
         ) {
-            stack::push_id(
-                stack,
-                store_value(result, value_store, heavy_store),
-            );
+            stack::push_id(stack, store_value(result, value_store, heavy_store));
             return Ok(VMStatus::Continue);
         }
     }
@@ -511,7 +501,12 @@ fn try_hashed_membership(
     match store.get(container_id)? {
         ValueCell::Set(set) => {
             let member = load_value(member_id, store, heavy_store);
-            Some(crate::vm::set_ops::set_contains_value(set, &member, store, heavy_store))
+            Some(crate::vm::set_ops::set_contains_value(
+                set,
+                &member,
+                store,
+                heavy_store,
+            ))
         }
         ValueCell::Object(map) if is_plain_dict => Some(
             crate::vm::memory::object_map_lookup_value(map, member_id, store, heavy_store)
@@ -641,9 +636,7 @@ pub fn op_f_score_stale_check(
         .and_then(|key| integral_dict_lookup_tagged(dict_tv, key, value_store, heavy_store));
     let stale = match stored {
         None => true,
-        Some(stored_tv) => {
-            !tagged_numeric_eq(current_f, stored_tv, value_store, heavy_store)
-        }
+        Some(stored_tv) => !tagged_numeric_eq(current_f, stored_tv, value_store, heavy_store),
     };
     stack::push(stack, TaggedValue::from_bool(stale));
     Ok(VMStatus::Continue)
@@ -679,13 +672,8 @@ pub fn op_dict_index_integral_add_imm(
 ) -> Result<VMStatus, LangError> {
     let key_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let container_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
-    let base = integral_subscript_lookup_tagged(
-        container_tv,
-        key_tv,
-        value_store,
-        heavy_store,
-    )
-    .unwrap_or(TaggedValue::null());
+    let base = integral_subscript_lookup_tagged(container_tv, key_tv, value_store, heavy_store)
+        .unwrap_or(TaggedValue::null());
     stack::push(
         stack,
         tagged_add_i64(base, i64::from(addend), value_store, heavy_store),
@@ -780,11 +768,7 @@ fn integral_dict_lookup_tagged(
 }
 
 #[inline]
-fn tagged_f64(
-    tv: TaggedValue,
-    store: &ValueStore,
-    heap: &HeavyStore,
-) -> Option<f64> {
+fn tagged_f64(tv: TaggedValue, store: &ValueStore, heap: &HeavyStore) -> Option<f64> {
     if tv.is_number() {
         return Some(tv.get_f64());
     }
@@ -817,12 +801,8 @@ fn tagged_numeric_lt(
     store: &ValueStore,
     heap: &HeavyStore,
 ) -> bool {
-    match (
-        tagged_f64(a, store, heap),
-        tagged_f64(b, store, heap),
-    ) {
+    match (tagged_f64(a, store, heap), tagged_f64(b, store, heap)) {
         (Some(x), Some(y)) => x < y,
         _ => false,
     }
 }
-

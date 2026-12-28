@@ -101,7 +101,13 @@ fn eval_pred_node(
             let container = values.get(vi).unwrap_or(&Value::Null);
             match row_cell(table, row_idx, column) {
                 Some(cell) => match value_in_container(&cell, container, 0) {
-                    Ok(found) => if negate { !found } else { found },
+                    Ok(found) => {
+                        if negate {
+                            !found
+                        } else {
+                            found
+                        }
+                    }
                     Err(_) => false,
                 },
                 None => false,
@@ -199,7 +205,11 @@ fn compile_pred<'a>(headers: &[String], node: &Value, values: &'a [Value]) -> Co
         "and" | "or" if arr.len() >= 3 => {
             let a = Box::new(compile_pred(headers, &arr[1], values));
             let b = Box::new(compile_pred(headers, &arr[2], values));
-            if kind == "and" { Compiled::And(a, b) } else { Compiled::Or(a, b) }
+            if kind == "and" {
+                Compiled::And(a, b)
+            } else {
+                Compiled::Or(a, b)
+            }
         }
         _ => Compiled::False,
     }
@@ -209,13 +219,16 @@ fn eval_compiled(node: &Compiled, row: &[Value]) -> bool {
     match node {
         Compiled::False => false,
         Compiled::Cmp(c, op, v) => row.get(*c).is_some_and(|cell| cell_matches(cell, op, v)),
-        Compiled::Member(c, container, negate) => row.get(*c).is_some_and(|cell| {
-            match value_in_container(cell, container, 0) {
-                Ok(found) => found != *negate,
-                Err(_) => false,
-            }
-        }),
-        Compiled::Str(c, op, p) => row.get(*c).is_some_and(|cell| match_cell_string(cell, op, p)),
+        Compiled::Member(c, container, negate) => {
+            row.get(*c)
+                .is_some_and(|cell| match value_in_container(cell, container, 0) {
+                    Ok(found) => found != *negate,
+                    Err(_) => false,
+                })
+        }
+        Compiled::Str(c, op, p) => row
+            .get(*c)
+            .is_some_and(|cell| match_cell_string(cell, op, p)),
         Compiled::And(a, b) => eval_compiled(a, row) && eval_compiled(b, row),
         Compiled::Or(a, b) => eval_compiled(a, row) || eval_compiled(b, row),
     }
@@ -267,15 +280,33 @@ fn cmp_column_mask(col: &TypedColumn, op: &str, v: &Value, out: &mut [bool]) {
     let nulls = |n: &Option<Rc<[bool]>>, i: usize| n.as_ref().is_some_and(|m| m[i]);
     match (col, numeric_sort_key(v)) {
         // null < число (value_partial_cmp), поэтому null-ячейка даёт Ordering::Less.
-        (TypedColumn::F64 { data, nulls: nm, .. }, Some(kv)) => {
+        (
+            TypedColumn::F64 {
+                data, nulls: nm, ..
+            },
+            Some(kv),
+        ) => {
             for (i, o) in out.iter_mut().enumerate() {
-                let ord = if nulls(nm, i) { Ordering::Less } else { key_cmp(f64_key(data[i]), kv) };
+                let ord = if nulls(nm, i) {
+                    Ordering::Less
+                } else {
+                    key_cmp(f64_key(data[i]), kv)
+                };
                 *o = ord_matches(op, ord);
             }
         }
-        (TypedColumn::I64 { data, nulls: nm, .. }, Some(kv)) => {
+        (
+            TypedColumn::I64 {
+                data, nulls: nm, ..
+            },
+            Some(kv),
+        ) => {
             for (i, o) in out.iter_mut().enumerate() {
-                let ord = if nulls(nm, i) { Ordering::Less } else { key_cmp((1, data[i] as f64), kv) };
+                let ord = if nulls(nm, i) {
+                    Ordering::Less
+                } else {
+                    key_cmp((1, data[i] as f64), kv)
+                };
                 *o = ord_matches(op, ord);
             }
         }
@@ -322,9 +353,16 @@ fn eval_typed_mask(node: &Compiled, cols: &[&TypedColumn], n: usize) -> Vec<bool
             None => vec![false; n],
         },
         Compiled::Str(c, op, p) => match cols.get(*c) {
-            Some(TypedColumn::Mixed(cells)) => cells.iter().map(|cell| match_cell_string(cell, op, p)).collect(),
-            Some(TypedColumn::Dict { codes, dict, .. }) => dict_mask(codes, dict, |cell| match_cell_string(cell, op, p)),
-            Some(col) => (0..n).map(|i| match_cell_string(&col.cell(i), op, p)).collect(),
+            Some(TypedColumn::Mixed(cells)) => cells
+                .iter()
+                .map(|cell| match_cell_string(cell, op, p))
+                .collect(),
+            Some(TypedColumn::Dict { codes, dict, .. }) => {
+                dict_mask(codes, dict, |cell| match_cell_string(cell, op, p))
+            }
+            Some(col) => (0..n)
+                .map(|i| match_cell_string(&col.cell(i), op, p))
+                .collect(),
             None => vec![false; n],
         },
         Compiled::And(a, b) => {
@@ -345,11 +383,7 @@ fn eval_typed_mask(node: &Compiled, cols: &[&TypedColumn], n: usize) -> Vec<bool
 }
 
 /// Filter `table` by compound predicate `pred` (array tree) with leaf values in `values`.
-pub fn table_filter_pred_impl(
-    table: &Rc<RefCell<Table>>,
-    pred: &Value,
-    values: &[Value],
-) -> Value {
+pub fn table_filter_pred_impl(table: &Rc<RefCell<Table>>, pred: &Value, values: &[Value]) -> Value {
     let table_ref = table.borrow();
     let headers = table_ref.headers().clone();
     let n_rows = table_ref.len();
@@ -361,14 +395,20 @@ pub fn table_filter_pred_impl(
         if let Some(cols) = table_ref.typed_columns() {
             let compiled = compile_pred(&headers, pred, values);
             let mask = eval_typed_mask(&compiled, &cols, n_rows);
-            let matching_indices: Vec<usize> =
-                mask.iter().enumerate().filter_map(|(i, &k)| k.then_some(i)).collect();
+            let matching_indices: Vec<usize> = mask
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &k)| k.then_some(i))
+                .collect();
             if !matching_indices.is_empty() {
                 if let Some(t) = table_ref.gather_rows_owned(&matching_indices) {
                     return Value::Table(Rc::new(RefCell::new(t)));
                 }
             }
-            return Value::Table(Rc::new(RefCell::new(Table::from_data(Vec::new(), Some(headers)))));
+            return Value::Table(Rc::new(RefCell::new(Table::from_data(
+                Vec::new(),
+                Some(headers),
+            ))));
         }
         if let Some((flat, nc, _)) = table_ref.owned_parts() {
             // Колонки разрешаются один раз; ячейки читаются из плоского буфера без клонов.
@@ -385,7 +425,10 @@ pub fn table_filter_pred_impl(
                     return Value::Table(Rc::new(RefCell::new(t)));
                 }
             }
-            return Value::Table(Rc::new(RefCell::new(Table::from_data(Vec::new(), Some(headers)))));
+            return Value::Table(Rc::new(RefCell::new(Table::from_data(
+                Vec::new(),
+                Some(headers),
+            ))));
         }
     }
 

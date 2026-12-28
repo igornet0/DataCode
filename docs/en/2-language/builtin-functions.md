@@ -1,6 +1,6 @@
 # DataCode Built-in Functions
 
-> Full reference: **[functions/README.md](./functions/README.md)** (118 global functions per [`globals.rs`](../../src/vm/globals.rs))
+> Full reference: **[functions/README.md](./functions/README.md)** (122 global functions per [`globals.rs`](../../src/vm/globals.rs))
 
 ## Contents
 

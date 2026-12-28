@@ -1,11 +1,11 @@
 // Conversion between Value and ValueId for Stage 1 ValueStore migration.
 // Used at native-call boundaries: materialize Value from ValueId for natives, store Value result back as ValueId.
 
+use crate::common::integral_map::IntegralSlot;
 use crate::common::numeric::{
     f64_trunc_to_i64_clamped, integer_cell_as_i64_if_whole, integer_value_as_i64_if_whole,
     FloatValue, IntValue,
 };
-use crate::common::integral_map::IntegralSlot;
 use crate::common::object_map::{ObjectEntry, ObjectMap};
 use crate::common::value::{ArrayViewData, ArrayViewSource, ObjectKind, Value};
 use crate::common::value_store::{ValueCell, ValueId, ValueStore, CALL_ARENA_BASE, NULL_VALUE_ID};
@@ -142,10 +142,7 @@ pub fn value_id_is_truthy(id: ValueId, store: &ValueStore, heap: &HeavyStore) ->
         ValueCell::Set(smap) => !smap.is_empty(),
         ValueCell::Object(omap) => !omap.is_empty(),
         ValueCell::Tuple(ids) => !ids.is_empty(),
-        ValueCell::Heavy(idx) => heap
-            .get(*idx)
-            .map(|v| v.is_truthy())
-            .unwrap_or(false),
+        ValueCell::Heavy(idx) => heap.get(*idx).map(|v| v.is_truthy()).unwrap_or(false),
         _ => load_value(id, store, heap).is_truthy(),
     }
 }
@@ -182,11 +179,7 @@ pub fn value_id_is_truthy_mut(id: ValueId, store: &mut ValueStore, heap: &HeavyS
 
 /// Overwrite an existing numeric store cell from a stack [`TaggedValue`] (no new [`ValueId`]).
 #[inline]
-pub fn try_write_cell_from_tagged(
-    id: ValueId,
-    tv: TaggedValue,
-    store: &mut ValueStore,
-) -> bool {
+pub fn try_write_cell_from_tagged(id: ValueId, tv: TaggedValue, store: &mut ValueStore) -> bool {
     if id == NULL_VALUE_ID || store.is_interned_scalar(id) {
         return false;
     }
@@ -228,9 +221,7 @@ pub fn canonical_integral_from_key_id(key_id: ValueId, store: &ValueStore) -> Op
     if key_id == NULL_VALUE_ID {
         return None;
     }
-    store
-        .get(key_id)
-        .and_then(integer_cell_as_i64_if_whole)
+    store.get(key_id).and_then(integer_cell_as_i64_if_whole)
 }
 
 /// Same as [`canonical_integral_from_key_id`] via [`ValueStore::get_mut`] (no profile `get` tick).
@@ -671,7 +662,18 @@ pub fn update_cell_if_mutable(
                 .iter()
                 .map(|x| value_to_slot_inner(x, store, heap, main_store))
                 .collect();
-            if let Some(ValueCell::Array(s)) = store.get_mut(id) {
+            let replace_view = match store.get(id) {
+                Some(ValueCell::ArrayView { .. }) => true,
+                Some(ValueCell::Heavy(h)) => {
+                    matches!(heap.get(*h), Some(Value::ArrayView(_)))
+                }
+                _ => false,
+            };
+            if replace_view {
+                if let Some(cell) = store.get_mut(id) {
+                    *cell = ValueCell::Array(slots);
+                }
+            } else if let Some(ValueCell::Array(s)) = store.get_mut(id) {
                 *s = slots;
             }
         }
@@ -710,7 +712,8 @@ pub fn update_cell_if_mutable(
                         let mut omap = ObjectMap::with_capacity(map_ref.len());
                         for (ks, val) in map_ref.into_iter() {
                             let key_material = Value::String(ks.clone());
-                            let kid = store_value_inner(key_material.clone(), store, heap, main_store);
+                            let kid =
+                                store_value_inner(key_material.clone(), store, heap, main_store);
                             let vid = store_value_inner(val, store, heap, main_store);
                             object_map_upsert(&mut omap, store, heap, &key_material, kid, vid);
                         }
@@ -854,9 +857,7 @@ fn load_value_inner(
         }
         ValueCell::Duration { secs, nanos } => {
             use chrono::Duration as ChronoDuration;
-            Value::Duration(
-                ChronoDuration::new(*secs, *nanos).unwrap_or_else(ChronoDuration::zero),
-            )
+            Value::Duration(ChronoDuration::new(*secs, *nanos).unwrap_or_else(ChronoDuration::zero))
         }
         ValueCell::Heavy(idx) => heap.get(*idx).cloned().unwrap_or(Value::Null),
         ValueCell::ColumnReference {
@@ -1071,9 +1072,13 @@ pub fn tagged_to_value_id(tv: TaggedValue, store: &mut ValueStore) -> ValueId {
         }
         store.intern_whole_i64(tv.get_i32() as i64)
     } else if tv.is_int_pos_inf() {
-        store.allocate_ephemeral(ValueCell::Int(crate::common::numeric::IntValue::PosInfinity))
+        store.allocate_ephemeral(ValueCell::Int(
+            crate::common::numeric::IntValue::PosInfinity,
+        ))
     } else if tv.is_int_neg_inf() {
-        store.allocate_ephemeral(ValueCell::Int(crate::common::numeric::IntValue::NegInfinity))
+        store.allocate_ephemeral(ValueCell::Int(
+            crate::common::numeric::IntValue::NegInfinity,
+        ))
     } else if tv.is_heap() {
         // NOTE: do NOT promote here — most reads/temps inside a user call should stay ephemeral.
         // Escape/promotion is handled at write barriers (StoreGlobal / object field set / etc.)
@@ -1096,9 +1101,13 @@ pub fn tagged_to_value_id_arena(tv: TaggedValue, store: &mut ValueStore) -> Valu
             tv.get_i32() as i64,
         )))
     } else if tv.is_int_pos_inf() {
-        store.allocate_arena(ValueCell::Int(crate::common::numeric::IntValue::PosInfinity))
+        store.allocate_arena(ValueCell::Int(
+            crate::common::numeric::IntValue::PosInfinity,
+        ))
     } else if tv.is_int_neg_inf() {
-        store.allocate_arena(ValueCell::Int(crate::common::numeric::IntValue::NegInfinity))
+        store.allocate_arena(ValueCell::Int(
+            crate::common::numeric::IntValue::NegInfinity,
+        ))
     } else if tv.is_heap() {
         // Globals/arena slots must never reference ephemeral ids.
         store.promote_from_call_arena(tv.get_heap_id())

@@ -51,7 +51,7 @@ fn main() {
                 println!("datacode-server - HTTP server for DataCode");
                 println!();
                 println!("Usage: datacode-server [app.dc] [--host HOST] [--port PORT]");
-                println!("  app.dc        Optional app file with @route handlers (from datacode_server import route)");
+                println!("  app.dc        Optional app file with net.api App/Router handlers");
                 println!("  --host HOST   Bind address (default: 127.0.0.1)");
                 println!("  --port PORT   Port (default: 8080)");
                 println!("  --help        Show this help");

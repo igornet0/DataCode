@@ -96,13 +96,7 @@ pub fn execute_run(
     let mut function = function;
     function.chunk = chunk_to_run;
     let frame = vm.with_stores_mut(|store, heap| {
-        CallFrame::new(
-            function,
-            CALL_FRAME_FUNCTION_INDEX_MAIN,
-            0,
-            store,
-            heap,
-        )
+        CallFrame::new(function, CALL_FRAME_FUNCTION_INDEX_MAIN, 0, store, heap)
     });
     vm.push_frame(frame);
 

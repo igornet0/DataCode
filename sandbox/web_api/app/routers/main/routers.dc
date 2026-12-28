@@ -1,25 +1,36 @@
+# Example DataCode HTTP app built with the modern `net.api` framework.
+# Run: datacode-server app.dc   or  datacode --http app.dc
+from net import api
 
-from datacode_server import route
+app = api.App(title = "DataCode Web API", version = "1.0.0")
 
-@route("GET", "/")
-fn index(req) {
-    # req has: method, path, headers, query, body
-    return "Hello"
+# App-level routes: the handler returns a plain string or object.
+@app.get("/")
+fn index() {
+    return "Hello from DataCode"
 }
 
-@route("GET", "/health")
-fn health(req) {
-    return {"status": 200, "body": "OK"}
+@app.get("/health")
+fn health() {
+    return {"status": "ok"}
 }
 
-@route("GET", "/api/hello")
-fn api_hello(req) {
-    return {"status": 200, "body": "Hello API"}
+@app.get("/api/hello")
+fn api_hello() {
+    return {"message": "Hello API"}
 }
 
-@route("GET", "/users/{id}")
-fn get_user(req) {
-    # req.params has path params, req.query has query string
-    id = req.params.id
-    return {"status": 200, "body": "User " + id}
+# Router groups routes under its own prefix; include_router adds an extra prefix.
+router = api.Router(prefix = "/users", tags = "users")
+
+@router.get("/{id}")
+fn get_user(id) {
+    return {"id": id, "name": "User " + id}
 }
+
+@router.post("/{id}")
+fn update_user(id) {
+    return {"id": id, "updated": true}
+}
+
+app.include_router(router, prefix = "/api")

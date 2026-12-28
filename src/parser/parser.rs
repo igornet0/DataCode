@@ -5,9 +5,9 @@ use crate::common::numeric::FloatValue;
 use crate::common::value::{ObjectKind, Value};
 use crate::lexer::{Token, TokenKind};
 use crate::parser::ast::{
-    Arg, AssignTarget, BinaryOpKind, ClassVariable, Expr, IfBranch, ImportItem, ImportStmt,
-    IndexExpr, InterpolatedSegment, ListComprehensionClause, ObjectLiteralKey, ObjectPair, Param,
-    ParamKind, Stmt, TypePart, UnpackPattern,
+    Arg, AssignStep, AssignTarget, AssignTargetExpr, BinaryOpKind, ClassVariable, Expr, IfBranch,
+    ImportItem, ImportStmt, IndexExpr, InterpolatedSegment, ListComprehensionClause,
+    ObjectLiteralKey, ObjectPair, Param, ParamKind, Stmt, TypePart, UnpackPattern,
 };
 use crate::vm::operator_registry::{
     binding_power, token_kind_to_symbol, OperatorRegistry, SharedOperatorRegistry,
@@ -69,8 +69,8 @@ fn compute_paren_context(tokens: &[Token]) -> Vec<Option<bool>> {
 struct ParsedDecorators {
     is_cached: bool,
     /// Generic decorator expressions, in source order (top-to-bottom). `@cache` is
-    /// metadata-only and NOT added here; `@route(...)`/`@ws_route(...)` are ordinary
-    /// generic decorator calls.
+    /// metadata-only and NOT added here; `@ws_route(...)` is an ordinary
+    /// generic decorator call.
     decorators: Vec<Expr>,
 }
 
@@ -391,8 +391,8 @@ impl Parser {
                 is_cached = true;
             } else {
                 // Generic decorator: arbitrary identifier-based postfix expression.
-                // `route(...)` and `ws_route(...)` are parsed like any other decorator here; they
-                // are ordinary functions imported from `datacode_server` / `websocket`.
+                // `ws_route(...)` is parsed like any other decorator here; it is an ordinary
+                // function imported from `websocket`.
                 decorators.push(self.parse_decorator_expr()?);
             }
             if !self.match_token(TokenKind::At) {
@@ -428,7 +428,10 @@ impl Parser {
             }
             if self.match_token(TokenKind::Dot) {
                 let name = self
-                    .consume(TokenKind::Identifier, "Expect property name after '.' in decorator")?
+                    .consume(
+                        TokenKind::Identifier,
+                        "Expect property name after '.' in decorator",
+                    )?
                     .lexeme
                     .clone();
                 let prop_line = self.previous().line;
@@ -521,7 +524,6 @@ impl Parser {
             return_type,
             body,
             is_cached,
-            route: None,
             ws_route: None,
             decorators,
             line: fn_line,
@@ -559,7 +561,6 @@ impl Parser {
             return_type,
             body,
             is_cached,
-            route: None,
             ws_route: None,
             decorators,
             line: fn_line,
@@ -664,7 +665,8 @@ impl Parser {
                         .clone();
                     if has_var_pos || has_var_kw {
                         return Err(LangError::ParseError {
-                            message: "Regular parameters cannot follow *args or **kwargs".to_string(),
+                            message: "Regular parameters cannot follow *args or **kwargs"
+                                .to_string(),
                             line: param_line,
                             file: self.source_name.clone(),
                         });
@@ -678,7 +680,9 @@ impl Parser {
                     None
                 };
 
-                let default_value = if kind == ParamKind::Regular && self.match_token(TokenKind::Equal) {
+                let default_value = if kind == ParamKind::Regular
+                    && self.match_token(TokenKind::Equal)
+                {
                     has_default = true;
                     Some(self.expression()?)
                 } else {
@@ -1068,8 +1072,10 @@ impl Parser {
         self.consume(TokenKind::Fn, "Expect 'fn'")?;
         let method_line = self.previous().line;
         let (name, is_special) = if self.match_token(TokenKind::At) {
-            let id = self
-                .consume(TokenKind::Identifier, "Expect special method name after '@'")?;
+            let id = self.consume(
+                TokenKind::Identifier,
+                "Expect special method name after '@'",
+            )?;
             let base = id.lexeme.as_str();
             if !crate::compiler::special_methods::is_reserved_special_base(base) {
                 return Err(LangError::ParseError {
@@ -1080,8 +1086,7 @@ impl Parser {
             }
             (format!("@{base}"), true)
         } else {
-            let id = self
-                .consume(TokenKind::Identifier, "Expect method name")?;
+            let id = self.consume(TokenKind::Identifier, "Expect method name")?;
             (id.lexeme.clone(), false)
         };
         self.consume(TokenKind::LParen, "Expect '(' after method name")?;
@@ -1147,9 +1152,7 @@ impl Parser {
 
         // `if <condition>: <statement>` or Python indented block after `:`
         if self.match_token(TokenKind::Colon) {
-            if self.is_at_end()
-                || self.check(TokenKind::RBrace)
-                || self.check(TokenKind::Semicolon)
+            if self.is_at_end() || self.check(TokenKind::RBrace) || self.check(TokenKind::Semicolon)
             {
                 return Err(LangError::ParseError {
                     message: "Expect statement after ':' in if".to_string(),
@@ -1208,9 +1211,7 @@ impl Parser {
 
         // `while <condition>: <statement>` or Python indented block after `:`
         if self.match_token(TokenKind::Colon) {
-            if self.is_at_end()
-                || self.check(TokenKind::RBrace)
-                || self.check(TokenKind::Semicolon)
+            if self.is_at_end() || self.check(TokenKind::RBrace) || self.check(TokenKind::Semicolon)
             {
                 return Err(LangError::ParseError {
                     message: "Expect statement after ':' in while".to_string(),
@@ -1251,9 +1252,7 @@ impl Parser {
 
         // Single-line for: `for <target> in <iterable>: <statement>`
         if self.match_token(TokenKind::Colon) {
-            if self.is_at_end()
-                || self.check(TokenKind::RBrace)
-                || self.check(TokenKind::Semicolon)
+            if self.is_at_end() || self.check(TokenKind::RBrace) || self.check(TokenKind::Semicolon)
             {
                 return Err(LangError::ParseError {
                     message: "Expect statement after ':' in for".to_string(),
@@ -1299,53 +1298,149 @@ impl Parser {
         }
     }
 
-    /// Левая часть распаковки: имя или `arr[i]` (без среза).
-    fn expr_to_assign_target(&self, expr: &Expr) -> Result<AssignTarget, LangError> {
+    /// Левая часть распаковки: имя или `arr[i]`/`obj.field`/произвольная цепочка доступа.
+    fn expr_to_assign_target(&self, expr: Expr) -> Result<AssignTarget, LangError> {
         match expr {
-            Expr::Variable { name, .. } => Ok(AssignTarget::Name(name.clone())),
+            Expr::Variable { name, .. } => Ok(AssignTarget::Name(name)),
             Expr::ArrayIndex { array, index, line } => {
                 let IndexExpr::Scalar(index_expr) = index else {
                     return Err(LangError::ParseError {
                         message: "Slice targets are not supported in unpack assignment".to_string(),
-                        line: *line,
+                        line,
                         file: self.source_name.clone(),
                     });
                 };
                 Ok(AssignTarget::Index {
-                    array: array.clone(),
-                    index: index_expr.clone(),
+                    array,
+                    index: index_expr,
                 })
             }
-            _ => Err(LangError::ParseError {
+            other @ (Expr::Property { .. }
+            | Expr::This { .. }
+            | Expr::Call { .. }
+            | Expr::CallValue { .. }
+            | Expr::MethodCall { .. }) => {
+                let line = other.line();
+                match self.expr_to_assign_target_expr(other) {
+                    Ok(path) => Ok(AssignTarget::from_path(path)),
+                    Err(_) => Err(LangError::ParseError {
+                        message: "Invalid unpack assignment target".to_string(),
+                        line,
+                        file: self.source_name.clone(),
+                    }),
+                }
+            }
+            other => Err(LangError::ParseError {
                 message: "Invalid unpack assignment target".to_string(),
-                line: expr.line(),
+                line: other.line(),
                 file: self.source_name.clone(),
             }),
         }
     }
 
+    /// Build the assignment target path (`root` + access steps) from a postfix expression.
+    /// Accepts chains over a variable, `this`, or a call result (`tasks[0].done`,
+    /// `users[0].profile["age"]`, `matrix[0][1]`, `get().items[0]`, `a.b.c`, `this.field`, ...).
+    /// Literals, operators, lambdas, etc. are rejected as invalid targets.
+    fn expr_to_assign_target_expr(&self, expr: Expr) -> Result<AssignTargetExpr, LangError> {
+        let bad = |line: usize| LangError::ParseError {
+            message: "Invalid assignment target".to_string(),
+            line,
+            file: self.source_name.clone(),
+        };
+        // Разворачиваем цепочку от внешнего доступа к корню: `tasks[0].done` → external-first
+        // list `[Member("done"), Index(0)]`, затем переворачиваем в порядок применения.
+        fn collect(expr: Expr, external_first: &mut Vec<AssignStep>) -> Expr {
+            match expr {
+                Expr::Property {
+                    object, name, line, ..
+                } => {
+                    external_first.push(AssignStep::Member { name, line });
+                    collect(*object, external_first)
+                }
+                Expr::ArrayIndex {
+                    array, index, line, ..
+                } => {
+                    external_first.push(AssignStep::Index { index, line });
+                    collect(*array, external_first)
+                }
+                other => other,
+            }
+        }
+        let line = expr.line();
+        let mut steps = Vec::new();
+        let root = collect(expr, &mut steps);
+        steps.reverse();
+        match &root {
+            Expr::Variable { .. } => {}
+            // Call results are valid only as the root of an access chain (`get().items[0] = v`).
+            Expr::Call { .. } | Expr::CallValue { .. } | Expr::MethodCall { .. }
+                if !steps.is_empty() => {}
+            // `this` can only be the bare root of a member chain (`this.field = v`).
+            Expr::This { .. } if !steps.is_empty() => {}
+            _ => return Err(bad(line)),
+        }
+        if steps.is_empty() {
+            return Ok(AssignTargetExpr::new(root, steps));
+        }
+        // `table.idx` is a transparent alias for the table itself (see `compile_property`),
+        // so `t.idx[0].a = v` drops the `.idx` step. A trailing `.idx` cannot be written to:
+        // it is not a real field of the table.
+        let mut normalized = Vec::with_capacity(steps.len());
+        for (i, step) in steps.iter().enumerate() {
+            if matches!(step, AssignStep::Member { name, .. } if name == "idx") {
+                // `.idx` is a transparent alias only for a table root (`t.idx...`); for any other
+                // root (`this.idx`, call results, ...) it is a regular property access.
+                if matches!(root, Expr::Variable { ref name, .. } if name != "this") {
+                    if i + 1 == steps.len() {
+                        return Err(bad(step.line()));
+                    }
+                    continue;
+                }
+            }
+            normalized.push(step.clone());
+        }
+        Ok(AssignTargetExpr::new(root, normalized))
+    }
+
     /// После первого выражения: `target, target, ... = rhs` (не внутри `(...)`).
+    /// The first expression was already consumed: if the following tokens do not form an
+    /// unpack assignment, `first_expr` is returned back to the caller.
     fn try_parse_unpack_assign_after_first(
         &mut self,
-        first_expr: &Expr,
-    ) -> Result<Option<Expr>, LangError> {
+        first_expr: Expr,
+    ) -> Result<Result<Expr, Expr>, LangError> {
         if self.is_inside_parentheses_at(self.current) || !self.check(TokenKind::Comma) {
-            return Ok(None);
+            return Ok(Err(first_expr));
         }
-        let first_target = match self.expr_to_assign_target(first_expr) {
-            Ok(t) => t,
-            Err(_) => return Ok(None),
-        };
         let saved_position = self.current;
+        let first_ok = matches!(
+            first_expr,
+            Expr::Variable { .. }
+                | Expr::ArrayIndex { .. }
+                | Expr::Property { .. }
+                | Expr::Call { .. }
+                | Expr::CallValue { .. }
+                | Expr::MethodCall { .. }
+        );
+        if !first_ok {
+            return Ok(Err(first_expr));
+        }
+        // Look ahead: each comma-separated element must be a valid target and a final `=` must follow.
+        let first_target = match self.expr_to_assign_target(first_expr.clone()) {
+            Ok(t) => t,
+            Err(_) => return Ok(Err(first_expr)),
+        };
+        let line = first_expr.line();
         self.advance(); // consume comma
         let mut targets = vec![first_target];
         loop {
             let next_expr = self.conditional()?;
-            match self.expr_to_assign_target(&next_expr) {
+            match self.expr_to_assign_target(next_expr) {
                 Ok(t) => targets.push(t),
                 Err(_) => {
                     self.current = saved_position;
-                    return Ok(None);
+                    return Ok(Err(first_expr));
                 }
             }
             if !self.match_token(TokenKind::Comma) {
@@ -1354,12 +1449,11 @@ impl Parser {
         }
         if !self.check(TokenKind::Equal) {
             self.current = saved_position;
-            return Ok(None);
+            return Ok(Err(first_expr));
         }
-        let line = first_expr.line();
         self.consume(TokenKind::Equal, "Expect '=' after unpack target list")?;
         let value = self.parse_unpack_rhs()?;
-        Ok(Some(Expr::UnpackAssign {
+        Ok(Ok(Expr::UnpackAssign {
             targets,
             value: Box::new(value),
             line,
@@ -1889,7 +1983,8 @@ impl Parser {
                     let expr_source = raw[pos + 2..end_byte].trim();
                     let (expr_content, include_name, format_spec) =
                         Self::split_interpolation_suffix(expr_source);
-                    let expr = self.parse_expression_from_source(&mut lexer, &expr_content, line)?;
+                    let expr =
+                        self.parse_expression_from_source(&mut lexer, &expr_content, line)?;
                     segments.push(InterpolatedSegment::Expr {
                         expr: Box::new(expr),
                         include_name,
@@ -1974,32 +2069,6 @@ impl Parser {
         false
     }
 
-    /// Build dotted path for property assignment targets (`a.b.c = ...`).
-    fn property_assignment_path(
-        &self,
-        object: &Expr,
-        field: &str,
-        line: usize,
-    ) -> Result<String, LangError> {
-        match object {
-            Expr::Variable { name, .. } => Ok(format!("{}.{}", name, field)),
-            Expr::This { .. } => Ok(format!("this.{}", field)),
-            Expr::Property {
-                object: inner,
-                name: prop,
-                ..
-            } => {
-                let prefix = self.property_assignment_path(inner, prop, line)?;
-                Ok(format!("{}.{}", prefix, field))
-            }
-            _ => Err(LangError::ParseError {
-                message: "Invalid assignment target".to_string(),
-                line,
-                file: self.source_name.clone(),
-            }),
-        }
-    }
-
     fn assignment(&mut self) -> Result<Expr, LangError> {
         // Проверяем, не является ли это распаковкой кортежа БЕЗ let: x, y = ... / x, y, z = ...
         // Это нужно проверить ДО вызова pratt_parse(), чтобы избежать ошибки при парсинге запятой
@@ -2007,7 +2076,10 @@ impl Parser {
             let token0 = self.peek();
             if token0.kind == TokenKind::Identifier {
                 let saved_position = self.current;
-                if self.scan_unpack_assign_equal_index(saved_position).is_some() {
+                if self
+                    .scan_unpack_assign_equal_index(saved_position)
+                    .is_some()
+                {
                     if !self.is_inside_parentheses_at(saved_position) {
                         let line = token0.line;
                         let mut targets = Vec::new();
@@ -2050,55 +2122,39 @@ impl Parser {
         {
             let op_line = self.previous().line;
             let op_kind = self.previous().kind.clone();
-            if let Expr::Variable { name, .. } = expr {
+            // `this` / `this.field` or a simple variable: `target` may stay the root only for a variable.
+            // `this` / `this.field` or a simple variable: `target` may stay the root only for a variable.
+            if let Expr::This { line } = &expr {
+                let target = AssignTargetExpr::new(Expr::This { line: *line }, Vec::new());
                 let value = self.assignment()?;
                 return Ok(Expr::AssignOp {
-                    name,
+                    name: "this".to_string(),
+                    target,
                     op: op_kind,
                     value: Box::new(value),
                     line: op_line,
                 });
-            } else if let Expr::Property { object, name, .. } = expr {
-                // Присваивание к свойству объекта: obj.field += value
+            }
+            if let Expr::Variable { name, line } = &expr {
+                let target = AssignTargetExpr::new(
+                    Expr::Variable {
+                        name: name.clone(),
+                        line: *line,
+                    },
+                    Vec::new(),
+                );
                 let value = self.assignment()?;
-                let property_path = match &*object {
-                    Expr::Variable { name: var_name, .. } => format!("{}.{}", var_name, name),
-                    Expr::This { .. } => format!("this.{}", name),
-                    Expr::Property {
-                        object,
-                        name: prop_name,
-                        ..
-                    } => {
-                        // Рекурсивно строим путь к свойству
-                        let base = match &**object {
-                            Expr::Variable { name, .. } => name.clone(),
-                            Expr::This { .. } => "this".to_string(),
-                            _ => {
-                                return Err(LangError::ParseError {
-                                    message: "Invalid assignment target".to_string(),
-                                    line: op_line,
-                                    file: self.source_name.clone(),
-                                })
-                            }
-                        };
-                        format!("{}.{}.{}", base, prop_name, name)
-                    }
-                    _ => {
-                        return Err(LangError::ParseError {
-                            message: "Invalid assignment target".to_string(),
-                            line: op_line,
-                            file: self.source_name.clone(),
-                        })
-                    }
-                };
                 return Ok(Expr::AssignOp {
-                    name: property_path,
+                    name: name.clone(),
+                    target,
                     op: op_kind,
                     value: Box::new(value),
                     line: op_line,
                 });
-            } else if let Expr::ArrayIndex { array, index, .. } = expr {
-                if matches!(&index, IndexExpr::Slice { .. }) {
+            }
+            // Срез как цель `+=`/`-=`/... не поддерживается (как и раньше).
+            if let Expr::ArrayIndex { index, .. } = &expr {
+                if let IndexExpr::Slice { .. } = index {
                     return Err(LangError::ParseError {
                         message: "Augmented assignment is not supported for array slices"
                             .to_string(),
@@ -2106,37 +2162,37 @@ impl Parser {
                         file: self.source_name.clone(),
                     });
                 }
-                let value = self.assignment()?;
-                return Ok(Expr::AssignArrayOp {
-                    array,
-                    index,
-                    op: op_kind,
-                    value: Box::new(value),
-                    line: op_line,
-                });
             }
-            return Err(LangError::ParseError {
-                message: "Invalid assignment target".to_string(),
+            let target = self.expr_to_assign_target_expr(expr)?;
+            let name = target.display_name();
+            let value = self.assignment()?;
+            return Ok(Expr::AssignOp {
+                name,
+                target,
+                op: op_kind,
+                value: Box::new(value),
                 line: op_line,
-                file: self.source_name.clone(),
             });
         }
 
         // Распаковка: `a, b = ...` или `a[i], a[j] = ...`
-        if let Some(unpack) = self.try_parse_unpack_assign_after_first(&expr)? {
-            return Ok(unpack);
-        }
+        let expr = match self.try_parse_unpack_assign_after_first(expr)? {
+            Ok(unpack) => return Ok(unpack),
+            Err(first) => first,
+        };
 
         // Обычное присваивание (=)
         if self.match_token(TokenKind::Equal) {
             let equal_line = self.previous().line;
-            if let Expr::Variable { name, .. } = expr {
+            if let Expr::Variable { name, .. } = &expr {
                 // Обычное присваивание одной переменной
+                let line = expr.line();
                 let value = self.assignment()?;
                 return Ok(Expr::Assign {
-                    name,
+                    name: name.clone(),
+                    target: AssignTargetExpr::new(expr, Vec::new()),
                     value: Box::new(value),
-                    line: equal_line,
+                    line: if equal_line == 0 { line } else { equal_line },
                 });
             } else if let Expr::Property {
                 object,
@@ -2157,15 +2213,6 @@ impl Parser {
                         line: equal_line,
                     });
                 }
-                // Присваивание к свойству: obj.field = value, node.prev.next = value, ...
-                let value = self.assignment()?;
-                let property_path =
-                    self.property_assignment_path(object, name, equal_line)?;
-                return Ok(Expr::Assign {
-                    name: property_path,
-                    value: Box::new(value),
-                    line: equal_line,
-                });
             } else if let Expr::ArrayIndex { array, index, .. } = &expr {
                 if let Expr::TableColumnWrite { inner, .. } = array.as_ref() {
                     let IndexExpr::Scalar(column) = index else {
@@ -2184,18 +2231,26 @@ impl Parser {
                         line: equal_line,
                     });
                 }
-                let value = self.assignment()?;
-                return Ok(Expr::AssignArray {
-                    array: array.clone(),
-                    index: index.clone(),
-                    value: Box::new(value),
-                    line: equal_line,
-                });
             }
-            return Err(LangError::ParseError {
-                message: "Invalid assignment target".to_string(),
+            // Любая цепочка доступа: obj.field = v, node.prev.next = v, tasks[0].done = v,
+            // users[0].profile["age"] = v, matrix[0][1] = v, get().items[0] = v, ...
+            let target = match self.expr_to_assign_target_expr(expr) {
+                Ok(t) => t,
+                Err(_) => {
+                    return Err(LangError::ParseError {
+                        message: "Invalid assignment target".to_string(),
+                        line: equal_line,
+                        file: self.source_name.clone(),
+                    })
+                }
+            };
+            let name = target.display_name();
+            let value = self.assignment()?;
+            return Ok(Expr::Assign {
+                name,
+                target,
+                value: Box::new(value),
                 line: equal_line,
-                file: self.source_name.clone(),
             });
         }
 
@@ -2215,10 +2270,7 @@ impl Parser {
 
     /// Python `x is y` / `x is not y` → `x == y` / `!(x == y)`.
     fn parse_python_is(&mut self, lhs: Expr) -> Result<Expr, LangError> {
-        let info = self
-            .operator_registry
-            .get("==")
-            .expect("peek_python_is");
+        let info = self.operator_registry.get("==").expect("peek_python_is");
         let (_, r_bp) = binding_power(info);
         let op_line = self.peek().line;
         self.advance(); // is
@@ -2320,11 +2372,7 @@ impl Parser {
     }
 
     /// Python `a < b < c` → `(a < b) and (b < c)`.
-    fn fold_chained_comparisons(
-        parts: Vec<Expr>,
-        ops: Vec<BinaryOpKind>,
-        line: usize,
-    ) -> Expr {
+    fn fold_chained_comparisons(parts: Vec<Expr>, ops: Vec<BinaryOpKind>, line: usize) -> Expr {
         let mut acc = Expr::Binary {
             left: Box::new(parts[0].clone()),
             op: ops[0].clone(),
@@ -2371,10 +2419,7 @@ impl Parser {
             self.advance();
             let line = self.previous().line;
             let condition = self.conditional()?;
-            self.consume(
-                TokenKind::Else,
-                "Expect 'else' in conditional expression",
-            )?;
+            self.consume(TokenKind::Else, "Expect 'else' in conditional expression")?;
             let else_branch = self.conditional()?;
             expr = Expr::If {
                 condition: Box::new(condition),
@@ -2390,10 +2435,16 @@ impl Parser {
     fn parse_if_expression(&mut self) -> Result<Expr, LangError> {
         let line = self.previous().line;
         let condition = self.conditional()?;
-        self.consume(TokenKind::LBrace, "Expect '{' after condition in if expression")?;
+        self.consume(
+            TokenKind::LBrace,
+            "Expect '{' after condition in if expression",
+        )?;
         let then_branch = self.block()?;
         self.consume(TokenKind::Else, "Expect 'else' in if expression")?;
-        self.consume(TokenKind::LBrace, "Expect '{' after 'else' in if expression")?;
+        self.consume(
+            TokenKind::LBrace,
+            "Expect '{' after 'else' in if expression",
+        )?;
         let else_branch = self.block()?;
         Ok(Expr::If {
             condition: Box::new(condition),
@@ -2622,13 +2673,15 @@ impl Parser {
             if self.match_token(TokenKind::Dot) {
                 let name = if self.match_token(TokenKind::At) {
                     let ident = self
-                        .consume(TokenKind::Identifier, "Expect special method name after '@'")?
+                        .consume(
+                            TokenKind::Identifier,
+                            "Expect special method name after '@'",
+                        )?
                         .lexeme
                         .clone();
                     format!("@{ident}")
                 } else {
-                    self
-                        .consume(TokenKind::Identifier, "Expect property name after '.'")?
+                    self.consume(TokenKind::Identifier, "Expect property name after '.'")?
                         .lexeme
                         .clone()
                 };
@@ -2912,7 +2965,9 @@ impl Parser {
 
         // Распознаём table["col" op value] и составные and/or как TableFilter
         if let IndexExpr::Scalar(inner) = &index {
-            if let Some(predicate) = crate::parser::table_filter::try_extract_table_filter_pred(inner) {
+            if let Some(predicate) =
+                crate::parser::table_filter::try_extract_table_filter_pred(inner)
+            {
                 return Ok(Expr::TableFilter {
                     table: Box::new(array),
                     predicate,
@@ -3027,10 +3082,7 @@ impl Parser {
             } else {
                 Value::Number(value)
             };
-            return Ok(Expr::Literal {
-                value: lit,
-                line,
-            });
+            return Ok(Expr::Literal { value: lit, line });
         }
         if self.match_token(TokenKind::String) {
             let line = self.previous().line;
@@ -3296,10 +3348,7 @@ impl Parser {
         Ok(Expr::ArrayLiteral { elements, line })
     }
 
-    fn object_pair_from_exprs(
-        key_expr: Expr,
-        value_expr: Expr,
-    ) -> Result<ObjectPair, LangError> {
+    fn object_pair_from_exprs(key_expr: Expr, value_expr: Expr) -> Result<ObjectPair, LangError> {
         use crate::common::value::Value;
         match key_expr {
             Expr::Variable { .. } => Ok(ObjectPair::KeyValueExpr(
@@ -3309,11 +3358,17 @@ impl Parser {
             Expr::Literal {
                 value: Value::Number(n),
                 ..
-            } => Ok(ObjectPair::KeyValue(ObjectLiteralKey::Number(n), value_expr)),
+            } => Ok(ObjectPair::KeyValue(
+                ObjectLiteralKey::Number(n),
+                value_expr,
+            )),
             Expr::Literal {
                 value: Value::String(s),
                 ..
-            } => Ok(ObjectPair::KeyValue(ObjectLiteralKey::String(s), value_expr)),
+            } => Ok(ObjectPair::KeyValue(
+                ObjectLiteralKey::String(s),
+                value_expr,
+            )),
             other => Ok(ObjectPair::KeyValueExpr(
                 Box::new(other),
                 Box::new(value_expr),
@@ -3427,10 +3482,7 @@ impl Parser {
                         } else {
                             None
                         };
-                        self.consume(
-                            TokenKind::RBrace,
-                            "Expect '}' after dict comprehension",
-                        )?;
+                        self.consume(TokenKind::RBrace, "Expect '}' after dict comprehension")?;
                         return Ok(Expr::DictComprehension {
                             key_expr: Box::new(key_expr),
                             value_expr: Box::new(value_expr),

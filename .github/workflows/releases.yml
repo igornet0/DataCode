@@ -70,31 +70,16 @@ jobs:
             os_key: linux
             arch_key: amd64
             use_cross: false
-            build_dmg: false
           - runner: ubuntu-latest
             target: aarch64-unknown-linux-gnu
             os_key: linux
             arch_key: arm64
             use_cross: true
-            build_dmg: false
-          - runner: macos-latest
-            target: x86_64-apple-darwin
-            os_key: macos
-            arch_key: amd64
-            use_cross: false
-            build_dmg: true
-          - runner: macos-latest
-            target: aarch64-apple-darwin
-            os_key: macos
-            arch_key: arm64
-            use_cross: false
-            build_dmg: true
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
             os_key: windows
             arch_key: amd64
             use_cross: false
-            build_dmg: false
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -143,20 +128,6 @@ jobs:
             dist)"
           echo "archive=${ARCHIVE}" >> "${GITHUB_OUTPUT}"
 
-      - name: Build macOS DMG
-        if: matrix.build_dmg
-        id: dmg
-        shell: bash
-        run: |
-          set -euo pipefail
-          chmod +x scripts/release/macos-dmg.sh
-          DMG="$(./scripts/release/macos-dmg.sh \
-            "${{ needs.prepare.outputs.version }}" \
-            "${{ matrix.arch_key }}" \
-            "${{ steps.pack.outputs.archive }}" \
-            dist)"
-          echo "dmg=${DMG}" >> "${GITHUB_OUTPUT}"
-
       - name: Upload bundle artifact
         uses: actions/upload-artifact@v4
         with:
@@ -164,8 +135,60 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # One macOS runner builds both arches (avoids queuing two jobs on macos-latest).
+  build-macos:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          submodules: false
+          fetch-depth: 0
+
+      - name: Init submodules
+        run: chmod +x scripts/init-submodules.sh && ./scripts/init-submodules.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cargo build (Apple Silicon)
+        run: |
+          cargo build --release --target aarch64-apple-darwin \
+            --bin datacode --bin dpm --bin datacode-server
+
+      - name: Cargo build (Intel macOS)
+        run: |
+          cargo build --release --target x86_64-apple-darwin \
+            --bin datacode --bin dpm --bin datacode-server
+
+      - name: Package macOS bundles
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/package-bundle.sh scripts/release/macos-dmg.sh
+          VERSION="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist
+          for spec in "aarch64-apple-darwin:arm64" "x86_64-apple-darwin:amd64"; do
+            TARGET="${spec%%:*}"
+            ARCH="${spec##*:}"
+            BIN_DIR="target/${TARGET}/release"
+            ARCHIVE="$(./scripts/release/package-bundle.sh "$VERSION" macos "$ARCH" "$BIN_DIR" dist)"
+            ./scripts/release/macos-dmg.sh "$VERSION" "$ARCH" "$ARCHIVE" dist
+          done
+          ls -la dist/
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-macos
+          path: dist/
+          if-no-files-found: error
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, build-macos]
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:

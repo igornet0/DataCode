@@ -10,57 +10,76 @@ const ASSET_PREFIX: &str = "data-code-";
 const BINS: &[&str] = &["datacode", "dpm", "datacode-server"];
 
 /// Запуск `datacode --update-version`.
+/// Запуск `datacode --update-version`.
 pub fn run() -> Result<(), String> {
     let api_url = github_releases_latest_url()?;
     eprintln!("Проверка обновлений: {api_url}");
+
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
         .map_err(|e| format!("CARGO_PKG_VERSION: {e}"))?;
+
     let body = github_get(&api_url)?;
-    let v: serde_json::Value =
-        serde_json::from_str(&body).map_err(|e| format!("Ожидаем JSON от GitHub: {e}"))?;
-    let tag = v
+
+    let release: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("Ожидаем JSON от GitHub: {e}"))?;
+
+    let tag = release
         .get("tag_name")
         .and_then(|t| t.as_str())
         .ok_or("В ответе GitHub нет tag_name")?;
-    let rel_ver = tag
-        .strip_prefix('v')
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| tag.to_string());
-    let tag_ver = semver::Version::parse(&rel_ver).map_err(|e| format!("Версия релиза: {e}"))?;
+
+    let rel_ver = tag.strip_prefix('v').unwrap_or(tag);
+
+    let tag_ver = semver::Version::parse(rel_ver)
+        .map_err(|e| format!("Версия релиза: {e}"))?;
 
     if tag_ver <= current {
-        println!("Уже установлена актуальная или более новая версия: {current} (релиз: {rel_ver})");
+        println!(
+            "Уже установлена актуальная или более новая версия: {current} (релиз: {rel_ver})"
+        );
         return Ok(());
     }
+
     println!("Доступно обновление: {current} -> {rel_ver}");
+
     let (os_key, arch_key) = runtime_artifact_keys()?;
+
     let ext = if cfg!(target_os = "windows") {
         "zip"
     } else {
         "tar.gz"
     };
-    let want_name = artifact_name(&rel_ver, os_key, arch_key, ext);
-    let url = find_asset_url(&v, &want_name).ok_or_else(|| {
+
+    let want_name = artifact_name(rel_ver, os_key, arch_key, ext);
+
+    let url = find_asset_url(&release, &want_name).ok_or_else(|| {
         format!(
             "В релизе v{rel_ver} нет ассета «{want_name}». \
-             Соберите релиз через GitHub Actions (workflow Release) или скачайте архив вручную: \
-             {}/releases",
+             Соберите релиз через GitHub Actions (workflow Release) \
+             или скачайте архив вручную: {}/releases",
             env!("CARGO_PKG_REPOSITORY")
         )
     })?;
 
     let install_dir = install_dir_from_current_exe()?;
+
     eprintln!("Каталог установки: {}", install_dir.display());
+
     let temp = std::env::temp_dir().join(format!("dc-up-{}", now_ms()));
+
     fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
+
     let arch_path = temp.join(format!("download.{ext}"));
+
     download_to_file(&url, &arch_path)?;
 
     let extracted = temp.join("out");
+
     fs::create_dir_all(&extracted).map_err(|e| e.to_string())?;
+
     if ext == "zip" {
-        let b = fs::read(&arch_path).map_err(|e| e.to_string())?;
-        extract_zip_bytes(&b, &extracted)?;
+        let bytes = fs::read(&arch_path).map_err(|e| e.to_string())?;
+        extract_zip_bytes(&bytes, &extracted)?;
     } else {
         extract_tgz(&arch_path, &extracted)?;
     }
@@ -69,45 +88,85 @@ pub fn run() -> Result<(), String> {
 
     let this_exe = std::env::current_exe().map_err(|e| e.to_string())?;
 
+    let updating_self = same_path(
+        &this_exe,
+        &install_dir.join(exe_name("datacode")),
+    )?;
+
     for &base in BINS {
         let from = bin_in.join(exe_name(base));
+
         if !from.is_file() {
             return Err(format!("В архиве нет: {}", from.display()));
         }
-        let to = install_dir.join(exe_name(base));
-        if cfg!(target_os = "windows") {
-            if same_path(&this_exe, &to)? {
-                let staging = install_dir.join(format!("{base}.new.exe"));
-                fs::copy(&from, &staging).map_err(|e| e.to_string())?;
-                win_schedule_replace(&staging, &to)?;
-                eprintln!(
-                    "{} обновлён после перезапуска процесса датакод.",
-                    to.display()
-                );
-            } else {
-                try_copy(&from, &to)?;
-            }
-        } else {
-            try_copy(&from, &to)?;
-        }
-    }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for &base in BINS {
-            let p = install_dir.join(base);
-            if p.is_file() {
-                let mut m = fs::metadata(&p).map_err(|e| e.to_string())?.permissions();
-                m.set_mode(0o755);
-                fs::set_permissions(&p, m).map_err(|e| e.to_string())?;
-            }
-        }
+        let to = install_dir.join(exe_name(base));
+
+        install_binary_for_update(
+            &from,
+            &to,
+            &this_exe,
+            base,
+        )?;
     }
 
     let _ = fs::remove_dir_all(&temp);
-    println!("Готово. DataCode {rel_ver} (перезапустите оболочку, если путь в кэше).");
+
+    if updating_self {
+        println!(
+            "Готово. DataCode {rel_ver}. Новая версия установлена в {}. \
+             Запустите `datacode` снова.",
+            install_dir.display()
+        );
+    } else {
+        println!("Готово. DataCode {rel_ver}.");
+    }
+
     Ok(())
+}
+
+#[cfg(unix)]
+fn install_binary_for_update(
+    from: &Path,
+    to: &Path,
+    _this_exe: &Path,
+    _base: &str,
+) -> Result<(), String> {
+    install_binary_unix(from, to)
+}
+
+#[cfg(windows)]
+fn install_binary_for_update(
+    from: &Path,
+    to: &Path,
+    this_exe: &Path,
+    base: &str,
+) -> Result<(), String> {
+    if same_path(this_exe, to)? {
+        let staging = to
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(format!("{base}.new.exe"));
+
+        fs::copy(from, &staging).map_err(|e| {
+            format!(
+                "Копирование {} -> {}: {e}",
+                from.display(),
+                staging.display()
+            )
+        })?;
+
+        win_schedule_replace(&staging, to)?;
+
+        eprintln!(
+            "{} обновлён после перезапуска процесса.",
+            to.display()
+        );
+
+        Ok(())
+    } else {
+        install_binary_windows(from, to)
+    }
 }
 
 fn github_releases_latest_url() -> Result<String, String> {
@@ -255,10 +314,46 @@ fn exe_name(base: &str) -> String {
     }
 }
 
-fn try_copy(from: &Path, to: &Path) -> Result<(), String> {
+fn staging_path_for(to: &Path) -> PathBuf {
+    let parent = to.parent().unwrap_or_else(|| Path::new("."));
+    let name = to.file_name().unwrap_or_default();
+    parent.join(format!("{}.datacode-update.new", name.to_string_lossy()))
+}
+
+/// Linux/macOS: нельзя перезаписывать запущенный exe (`Text file busy`).
+/// Пишем во временный файл в том же каталоге и делаем `rename` — так можно обновить даже себя под `sudo`.
+#[cfg(unix)]
+fn install_binary_unix(from: &Path, to: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let staging = staging_path_for(to);
+    let _ = fs::remove_file(&staging);
+    fs::copy(from, &staging).map_err(|e| {
+        format!(
+            "копирование {} -> {}: {e}",
+            from.display(),
+            staging.display()
+        )
+    })?;
+    let mut perms = fs::metadata(&staging).map_err(|e| e.to_string())?.permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&staging, perms).map_err(|e| e.to_string())?;
+    fs::rename(&staging, to).map_err(|e| {
+        let _ = fs::remove_file(&staging);
+        format!(
+            "замена {}: {e} (нужны права на запись каталога; для /usr/local/bin используйте: sudo datacode --update-version)",
+            to.display()
+        )
+    })?;
+    eprintln!("Обновлено: {}", to.display());
+    Ok(())
+}
+
+#[cfg(windows)]
+fn install_binary_windows(from: &Path, to: &Path) -> Result<(), String> {
     fs::copy(from, to).map_err(|e| {
         format!(
-            "копирование {} -> {}: {e} (нужны права на запись; для /usr/local/bin — sudo)",
+            "копирование {} -> {}: {e}",
             from.display(),
             to.display()
         )
@@ -333,6 +428,15 @@ mod tests {
         fs::write(bin.join("datacode"), b"").unwrap();
         let got = resolve_bin_dir(root).unwrap();
         assert_eq!(got, root.join("data-code-9.9.9").join("bin"));
+    }
+
+    #[test]
+    fn staging_path_is_beside_destination() {
+        let to = Path::new("/usr/local/bin/datacode");
+        assert_eq!(
+            staging_path_for(to),
+            PathBuf::from("/usr/local/bin/datacode.datacode-update.new")
+        );
     }
 
     #[test]

@@ -10,13 +10,7 @@ const ENV_IN_PROJECT: &str = "DPM_IN_PROJECT";
 /// Linux/macOS: ~/.config/datacode/dpm.toml
 /// Windows: %APPDATA%\datacode\dpm.toml
 pub fn config_file_path() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    let base = dirs::config_dir();
-
-    #[cfg(not(target_os = "windows"))]
-    let base = dirs::config_dir();
-
-    base.map(|p| p.join(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME))
+    dirs::config_dir().map(|p| p.join(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME))
 }
 
 /// User config (virtualenvs section).

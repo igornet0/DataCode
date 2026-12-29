@@ -32,10 +32,12 @@ include = [
     "scripts/**",
     "src/**",
     "tests/**",
-    "tmp-dc/**",
     "web_helper/**",
 ]
-exclude = []
+exclude = [
+    "sandbox/**",
+    "tmp-dc/**",
+]
 
 [branches.dev]
 policy = "managed"
@@ -1907,4 +1909,11 @@ include = [
     "src/**",
     "tests/**",
 ]
-exclude = []
+exclude = [
+    "crates/datacode_sdk",
+    "crates/datacode_sdk/**",
+    "datacode_sdk",
+    "datacode_sdk/**",
+    "sandbox/**",
+    "tmp-dc/**",
+]

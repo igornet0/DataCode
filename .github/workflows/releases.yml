@@ -1,0 +1,189 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: datacode-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push'
+      )
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      sha: ${{ steps.meta.outputs.sha }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+      - id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "([^"]+)".*/\1/')"
+          TAG="v${VERSION}"
+          SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          if git rev-parse "${TAG}" >/dev/null 2>&1; then
+            SHOULD=false
+            echo "Tag ${TAG} already exists — skipping release."
+          else
+            SHOULD=true
+            echo "Will release ${TAG} at ${SHA}"
+          fi
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "sha=${SHA}"
+            echo "should_release=${SHOULD}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            os_key: linux
+            arch_key: amd64
+            use_cross: false
+            build_dmg: false
+          - runner: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            os_key: linux
+            arch_key: arm64
+            use_cross: true
+            build_dmg: false
+          - runner: macos-latest
+            target: x86_64-apple-darwin
+            os_key: macos
+            arch_key: amd64
+            use_cross: false
+            build_dmg: true
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            os_key: macos
+            arch_key: arm64
+            use_cross: false
+            build_dmg: true
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            os_key: windows
+            arch_key: amd64
+            use_cross: false
+            build_dmg: false
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          submodules: false
+          fetch-depth: 0
+
+      - name: Init submodules
+        shell: bash
+        run: chmod +x scripts/init-submodules.sh && ./scripts/init-submodules.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cross
+        if: matrix.use_cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Cargo build
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLAGS=(--release --target "${{ matrix.target }}" --bin datacode --bin dpm --bin datacode-server)
+          if [[ "${{ matrix.use_cross }}" == "true" ]]; then
+            cross build "${FLAGS[@]}"
+          else
+            cargo build "${FLAGS[@]}"
+          fi
+
+      - name: Package archive
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/package-bundle.sh
+          BIN_DIR="target/${{ matrix.target }}/release"
+          ARCHIVE="$(./scripts/release/package-bundle.sh \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ matrix.os_key }}" \
+            "${{ matrix.arch_key }}" \
+            "${BIN_DIR}" \
+            dist)"
+          echo "archive=${ARCHIVE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build macOS DMG
+        if: matrix.build_dmg
+        id: dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/macos-dmg.sh
+          DMG="$(./scripts/release/macos-dmg.sh \
+            "${{ needs.prepare.outputs.version }}" \
+            "${{ matrix.arch_key }}" \
+            "${{ steps.pack.outputs.archive }}" \
+            dist)"
+          echo "dmg=${DMG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.os_key }}-${{ matrix.arch_key }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: bundle-*
+          merge-multiple: true
+
+      - name: List release files
+        run: find artifacts -type f -print
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ needs.prepare.outputs.sha }}
+          name: DataCode ${{ needs.prepare.outputs.version }}
+          generate_release_notes: true
+          files: artifacts/**/*
+          fail_on_unmatched_files: true

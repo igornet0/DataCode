@@ -1,11 +1,19 @@
 name: Release
 
+# Вызывается из CI после успешных тестов (workflow_call) или вручную (workflow_dispatch).
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main, master]
+  workflow_call:
+    inputs:
+      sha:
+        description: Commit to build and tag for release
+        required: true
+        type: string
   workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit SHA (пусто = текущий HEAD выбранной ветки)
+        required: false
+        type: string
 
 concurrency:
   group: datacode-release
@@ -16,15 +24,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  RELEASE_SHA: ${{ inputs.sha || github.sha }}
 
 jobs:
   prepare:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push'
-      )
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -34,16 +37,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.RELEASE_SHA }}
           fetch-depth: 0
           fetch-tags: true
       - id: meta
         shell: bash
+        env:
+          INPUT_SHA: ${{ env.RELEASE_SHA }}
         run: |
           set -euo pipefail
           VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "([^"]+)".*/\1/')"
           TAG="v${VERSION}"
-          SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          SHA="${INPUT_SHA}"
           if git rev-parse "${TAG}" >/dev/null 2>&1; then
             SHOULD=false
             echo "Tag ${TAG} already exists — skipping release."
@@ -135,7 +140,6 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # One macOS runner builds both arches (avoids queuing two jobs on macos-latest).
   build-macos:
     needs: prepare
     if: needs.prepare.outputs.should_release == 'true'

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master, debug]
+    branches: [main, master]
   pull_request:
 
 jobs:
@@ -17,13 +17,3 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p data-code --no-run
       - run: cargo test -p data-code
-
-  # Сборка бандлов и GitHub Release — только после успешных тестов на main/master.
-  release:
-    needs: data-code
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    uses: ./.github/workflows/releases.yml
-    permissions:
-      contents: write
-    with:
-      sha: ${{ github.sha }}

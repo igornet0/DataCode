@@ -1,9 +1,8 @@
 [workspace]
-members = [
-    "crates/datacode_abi",
-]
+members = []
 
 exclude = [
+    "crates/datacode_sdk",
     "tests/test_lib/math_native",
     "tests/test_lib/ml_native",
 ]
@@ -52,7 +51,7 @@ name = "datacode-server"
 path = "src/datacode_server_main.rs"
 
 [dependencies]
-datacode_abi = { path = "crates/datacode_abi" }
+datacode_abi = { path = "crates/datacode_sdk/crates/datacode_abi" }
 
 # Async runtime for WebSocket server
 tokio = { version = "1", features = ["full"] }
@@ -85,7 +84,6 @@ tungstenite = "0.21"
 base64 = "0.22"
 crc32fast = "1.4"
 flate2 = "1.0"
-tar = "0.4"
 arrow = { version = "54", default-features = false, features = ["ipc"] }
 
 # HTTP server (datacode-server)

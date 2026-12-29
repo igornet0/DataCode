@@ -2,12 +2,16 @@
 
 use crate::common::value::Value;
 use crate::common::value_ord::value_partial_cmp;
-use crate::websocket::set_native_error;
+use crate::infra::runtime_state::set_native_error;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-fn arg_array<'a>(args: &'a [Value], fn_name: &str, arg_idx: usize) -> Option<&'a Rc<RefCell<Vec<Value>>>> {
+fn arg_array<'a>(
+    args: &'a [Value],
+    fn_name: &str,
+    arg_idx: usize,
+) -> Option<&'a Rc<RefCell<Vec<Value>>>> {
     match args.first() {
         Some(Value::Array(a)) => Some(a),
         _ => {

@@ -133,6 +133,51 @@ plot.show(title="Мой график")
 
 ```
 
+## Сохранение графиков в PNG
+
+### `plot.save(path) -> string`
+### `plot.save(figure, path) -> string`
+### `plot.save(path, figure) -> string`
+
+Сохраняет текущий график или фигуру в PNG-файл. Окно не создаётся, `DISPLAY`/`WAYLAND_DISPLAY` не требуются — функция работает и в обычном, и в headless-режиме.
+
+**Параметры:**
+- `path` (строка): путь к PNG-файлу; относительный путь считается от текущей директории выполнения программы, абсолютный используется как есть
+- `figure` (Figure, опционально): фигура из `plot.subplots(...)`. Если не указана, сохраняется текущий график (`line`, `bar`, `pie` или `heatmap`)
+
+**Возвращает:**
+- `string`: путь к сохранённому файлу
+- при ошибке — ошибка DataCode (без panic)
+
+**Размер изображения:**
+- обычные графики: 800×600 (те же размеры, что использует `plot.show()`)
+- фигура: `figsize × 100` (например, `figsize=(8, 4)` → 800×400)
+
+**Примеры:**
+```datacode
+# Сохранить текущий линейный график
+plot.xlabel("Время")
+plot.ylabel("Значение")
+plot.line([1, 2, 3, 4], [1, 4, 9, 16], true, color="blue")
+plot.save("my_plot.png")
+
+# Сохранить фигуру с subplots
+fig = plot.subplots(1, 2, (8, 4))
+fig.axes[0][0].set_title("Слева")
+fig.axes[0][1].set_title("Справа")
+plot.tight_layout(fig)
+plot.save(fig, "subplots.png")
+
+# Порядок аргументов не важен
+plot.save("subplots.png", fig)
+```
+
+**Ошибки:**
+- `Cannot save plot: no plot data available.` — график ещё не построен
+- `Cannot save plot: failed to write file '...': ...` — не удалось записать файл (нет директории, нет прав и т.п.)
+
+`plot.save()` не очищает состояние графика, поэтому один и тот же график можно сохранить несколько раз.
+
 ## Работа с subplots
 
 ### `plot.subplots(rows, cols, figsize=(width, height)) -> Figure`
@@ -387,6 +432,41 @@ plot.show()
 
 ```
 
+## Headless-режим (без графического сервера)
+
+DataCode можно запускать на сервере без X11/Wayland — например, на Debian без графической среды. В этом режиме не создаётся `winit::EventLoop`, окна и GUI-потоки, но скрипты, вычисления и сохранение графиков работают.
+
+**Выбор режима:**
+- `datacode script.dc` — автоопределение: на Linux без `DISPLAY`/`WAYLAND_DISPLAY` включается headless
+- `datacode script.dc --headless` — принудительный headless (то же, что `--no-gui`)
+- `datacode script.dc --gui` — принудительный GUI
+- `datacode --headless` — REPL без GUI
+
+**Что работает в headless:**
+- обычные скрипты и математика;
+- `plot.line`, `plot.bar`, `plot.pie`, `plot.heatmap`, `plot.subplots`;
+- `plot.save("chart.png")` и `plot.save(fig, "figure.png")`.
+
+**Что недоступно в headless:**
+- `plot.show()` и `plot.wait()` возвращают понятную ошибку DataCode:
+  ```
+  plot.show() is unavailable in headless mode. Use plot.save("my_plot.png") to export the graph.
+  ```
+- `plot.window()` и `plot.draw()` также сообщают, что GUI недоступен.
+
+Пример headless-запуска:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY datacode chart.dc
+```
+
+```datacode
+import plot
+
+plot.line([1, 2, 3], [3, 1, 2])
+plot.save("chart.png")   # PNG без окна и без DISPLAY
+```
+
 ## Типы данных
 
 ### Image
@@ -422,15 +502,17 @@ plot.show()
 
 1. **Пути к файлам**: Используйте правильные пути к файлам изображений. Относительные пути указываются относительно текущей директории выполнения программы.
 
-2. **Блокирующие функции**: Функции `plot.show()` и `plot.wait()` блокируют выполнение программы до закрытия окна пользователем.
+2. **Блокирующие функции**: Функции `plot.show()` и `plot.wait()` блокируют выполнение программы до закрытия окна пользователем. В headless-режиме они возвращают ошибку — для экспорта используйте `plot.save()`.
 
 3. **Проверка результатов**: Всегда проверяйте результат загрузки изображения и создания окна на `null`, чтобы обработать возможные ошибки.
 
 4. **Центрирование**: Изображение автоматически центрируется в окне, если оно меньше размера окна.
 
-5. **Последовательность операций**: При построении графиков сначала настройте оси (`plot.xlabel()`, `plot.ylabel()`), затем постройте график (`plot.bar()`, `plot.line()` и т.д.), и в конце вызовите `plot.show()` для отображения.
+5. **Последовательность операций**: При построении графиков сначала настройте оси (`plot.xlabel()`, `plot.ylabel()`), затем постройте график (`plot.bar()`, `plot.line()` и т.д.), и в конце вызовите `plot.show()` для отображения или `plot.save()` для сохранения в PNG.
 
 6. **Множественные графики**: Можно построить несколько графиков на одной оси, вызвав функции построения несколько раз перед `plot.show()`.
+
+7. **Экспорт без GUI**: `plot.save()` не создаёт окно и не требует `DISPLAY`/`WAYLAND_DISPLAY`; его можно использовать и на сервере, и на рабочей станции. Сохранение не очищает текущее состояние графика.
 
 ## Примеры использования
 
@@ -534,6 +616,33 @@ data = [
 plot.heatmap(data)
 plot.show(title="Тепловая карта")
 
+```
+
+### Экспорт графиков в PNG (в том числе headless)
+
+```datacode
+import plot
+
+# 1. График сохраняется без открытия окна
+plot.xlabel("Время")
+plot.ylabel("Значение")
+plot.line([1, 2, 3, 4, 5], [2, 4, 1, 6, 3], true, color="blue")
+plot.save("line_chart.png")
+
+# 2. Фигура с subplots
+fig = plot.subplots(1, 2, (8, 4))
+fig.axes[0][0].set_title("Слева")
+fig.axes[0][1].set_title("Справа")
+plot.tight_layout(fig)
+plot.save(fig, "subplots.png")
+
+print("Готово: line_chart.png, subplots.png")
+```
+
+Запуск на сервере без графической среды:
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY datacode save_charts.dc
 ```
 
 ## См. также

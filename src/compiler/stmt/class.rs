@@ -1,7 +1,6 @@
 use crate::bytecode::{Function, OpCode};
 use crate::common::error::LangError;
 use crate::common::value::Value;
-use crate::database_engine::sqenum;
 use crate::compiler::context::CompilationContext;
 use crate::compiler::expr;
 use crate::compiler::expr::call;
@@ -10,6 +9,7 @@ use crate::compiler::special_methods::{
     validate_init_matches_constructor, validate_special_method_signature,
 };
 use crate::compiler::stmt;
+use crate::database_engine::sqenum;
 /// Компиляция class statements
 use crate::debug_println;
 use crate::parser::ast::{Arg, ClassField, Expr, Method, Param, Stmt, TypePart};
@@ -26,6 +26,38 @@ pub const CONSTRUCTING_CLASS_GLOBAL_NAME: &str = "__constructing_class__";
 
 /// Build `default_values` for a class method: leading `None` for `this` (and `@class` if present),
 /// then compile-time constants for user parameters that have defaults.
+/// `*args` / `**kwargs` positions of a method or constructor function: user parameter positions
+/// shifted by the implicit leading parameters (`this`, `@class`).
+fn set_variadic_indices(function: &mut Function, user_params: &[&Param], offset: usize) {
+    use crate::parser::ast::ParamKind;
+    function.variadic_pos_index = user_params
+        .iter()
+        .position(|p| p.kind == ParamKind::VariadicPositional)
+        .map(|i| i + offset);
+    function.variadic_kw_index = user_params
+        .iter()
+        .position(|p| p.kind == ParamKind::VariadicKeyword)
+        .map(|i| i + offset);
+}
+
+/// Constructor function name. A constructor with `*args` / `**kwargs` is `Class::new_v<k>` (k regular
+/// parameters): it serves calls with no exact `new_<n>` overload.
+fn constructor_function_name(class_name: &str, params: &[Param]) -> String {
+    use crate::parser::ast::ParamKind;
+    if params.iter().any(|p| p.kind != ParamKind::Regular) {
+        let fixed = params
+            .iter()
+            .filter(|p| p.kind == ParamKind::Regular)
+            .count();
+        return format!("{}::new_v{}", class_name, fixed);
+    }
+    let arity = params.len();
+    match param_types_suffix(params) {
+        Some(suffix) if !suffix.is_empty() => format!("{}::new_{}_{}", class_name, arity, suffix),
+        _ => format!("{}::new_{}", class_name, arity),
+    }
+}
+
 fn method_default_values(
     user_params: &[&Param],
     has_at_class: bool,
@@ -65,10 +97,8 @@ fn emit_special_init_call(
     if init_function_index.is_none() {
         return;
     }
-    ctx.chunk.write_with_line(
-        OpCode::InvokeSpecialInit(this_slot, param_count),
-        line,
-    );
+    ctx.chunk
+        .write_with_line(OpCode::InvokeSpecialInit(this_slot, param_count), line);
 }
 
 fn emit_constructor_return(
@@ -114,9 +144,9 @@ fn param_types_suffix(params: &[Param]) -> Option<String> {
     let parts: Vec<String> = params
         .iter()
         .map(|p| {
-            p.type_annotation.as_ref().and_then(|tys| {
-                tys.first().map(|t| t.format_display())
-            })
+            p.type_annotation
+                .as_ref()
+                .and_then(|tys| tys.first().map(|t| t.format_display()))
         })
         .collect::<Option<Vec<_>>>()?;
     if parts.is_empty() {
@@ -173,12 +203,16 @@ fn emit_sqenum_add_member_call(
     member_name: &str,
     literal: &Value,
 ) -> Result<(), LangError> {
-    let sqenum_slot = *ctx.scope.globals.get("SQLEnum").ok_or_else(|| LangError::ParseError {
-        message: "SQLEnum enum classes require: from database_engine import SQLEnum"
-            .to_string(),
-        line,
-        file: ctx.source_name.map(|s| s.to_string()),
-    })?;
+    let sqenum_slot = *ctx
+        .scope
+        .globals
+        .get("SQLEnum")
+        .ok_or_else(|| LangError::ParseError {
+            message: "SQLEnum enum classes require: from database_engine import SQLEnum"
+                .to_string(),
+            line,
+            file: ctx.source_name.map(|s| s.to_string()),
+        })?;
     ctx.chunk
         .write_with_line(OpCode::LoadGlobal(class_global_index), line);
     let name_c = ctx
@@ -204,12 +238,16 @@ fn emit_sqenum_finalize_call(
     line: usize,
     class_global_index: usize,
 ) -> Result<(), LangError> {
-    let sqenum_slot = *ctx.scope.globals.get("SQLEnum").ok_or_else(|| LangError::ParseError {
-        message: "SQLEnum enum classes require: from database_engine import SQLEnum"
-            .to_string(),
-        line,
-        file: ctx.source_name.map(|s| s.to_string()),
-    })?;
+    let sqenum_slot = *ctx
+        .scope
+        .globals
+        .get("SQLEnum")
+        .ok_or_else(|| LangError::ParseError {
+            message: "SQLEnum enum classes require: from database_engine import SQLEnum"
+                .to_string(),
+            line,
+            file: ctx.source_name.map(|s| s.to_string()),
+        })?;
     ctx.chunk
         .write_with_line(OpCode::LoadGlobal(class_global_index), line);
     ctx.chunk
@@ -874,6 +912,11 @@ pub fn compile_class(
                 ctx.compile_time_bindings,
                 ctx.source_name,
             )?;
+            set_variadic_indices(
+                &mut method_function,
+                &user_params,
+                1 + usize::from(has_at_class),
+            );
 
             // Сохраняем функцию (forward declaration)
             let function_index = ctx.functions.len();
@@ -1096,7 +1139,11 @@ pub fn compile_class(
 
                 emit_instance_class_reference(ctx, *line, this_slot, class_global_index);
 
-                for (_, method) in methods.iter().filter(|m| !m.is_special_method()).enumerate() {
+                for (_, method) in methods
+                    .iter()
+                    .filter(|m| !m.is_special_method())
+                    .enumerate()
+                {
                     if let Some(&method_function_index) = method_indices.get(&method.name) {
                         let method_function_const = ctx
                             .chunk
@@ -1129,7 +1176,8 @@ pub fn compile_class(
                 ctx.scope.end_scope();
                 ctx.current_function = saved_function;
                 ctx.scope.local_count = saved_local_count;
-                ctx.scope.restore_method_object_temps(saved_method_object_temps);
+                ctx.scope
+                    .restore_method_object_temps(saved_method_object_temps);
 
                 ctx.chunk
                     .global_names
@@ -1482,8 +1530,10 @@ pub fn compile_class(
                                     let mc_key_const = ctx
                                         .chunk
                                         .add_constant(Value::String("model_config".to_string()));
-                                    ctx.chunk
-                                        .write_with_line(OpCode::LoadGlobal(factory_global_index), *line);
+                                    ctx.chunk.write_with_line(
+                                        OpCode::LoadGlobal(factory_global_index),
+                                        *line,
+                                    );
                                     ctx.chunk
                                         .write_with_line(OpCode::Constant(mc_key_const), *line);
                                     ctx.chunk.write_with_line(OpCode::GetArrayElement, *line);
@@ -1560,7 +1610,11 @@ pub fn compile_class(
                     ctx.chunk
                         .global_names
                         .insert(class_global_index, name.clone());
-                    for (_, method) in methods.iter().filter(|m| !m.is_special_method()).enumerate() {
+                    for (_, method) in methods
+                        .iter()
+                        .filter(|m| !m.is_special_method())
+                        .enumerate()
+                    {
                         if let Some(&method_function_index) = method_indices.get(&method.name) {
                             let method_function_const = ctx
                                 .chunk
@@ -1838,7 +1892,11 @@ pub fn compile_class(
             }
 
             // Привязать методы к экземпляру
-            for (_, method) in methods.iter().filter(|m| !m.is_special_method()).enumerate() {
+            for (_, method) in methods
+                .iter()
+                .filter(|m| !m.is_special_method())
+                .enumerate()
+            {
                 if let Some(&method_function_index) = method_indices.get(&method.name) {
                     let method_function_const = ctx
                         .chunk
@@ -1870,7 +1928,8 @@ pub fn compile_class(
             ctx.scope.end_scope();
             ctx.current_function = saved_function;
             ctx.scope.local_count = saved_local_count;
-            ctx.scope.restore_method_object_temps(saved_method_object_temps);
+            ctx.scope
+                .restore_method_object_temps(saved_method_object_temps);
 
             ctx.chunk
                 .global_names
@@ -1888,11 +1947,7 @@ pub fn compile_class(
 
         // Build constructor names: use type suffix when all params have types, to support overloading by type
         for constructor in constructors_to_compile {
-            let arity = constructor.params.len();
-            let constructor_name = match param_types_suffix(&constructor.params) {
-                Some(suffix) if !suffix.is_empty() => format!("{}::new_{}_{}", name, arity, suffix),
-                _ => format!("{}::new_{}", name, arity),
-            };
+            let constructor_name = constructor_function_name(name, &constructor.params);
 
             // Создаем функцию для конструктора
             let mut constructor_function =
@@ -1923,6 +1978,8 @@ pub fn compile_class(
                 }
             }
             constructor_function.default_values = default_values;
+            let ctor_params: Vec<&Param> = constructor.params.iter().collect();
+            set_variadic_indices(&mut constructor_function, &ctor_params, 0);
 
             // Сохраняем функцию
             let function_index = ctx.functions.len();
@@ -2167,7 +2224,9 @@ pub fn compile_class(
                         match arg {
                             Arg::Positional(arg_expr) => expr::compile_expr(ctx, arg_expr)?,
                             Arg::Named { value, .. } => expr::compile_expr(ctx, value)?,
-                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => expr::compile_expr(ctx, expr)?,
+                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                expr::compile_expr(ctx, expr)?
+                            }
                         }
                     }
                     ctx.chunk
@@ -2307,36 +2366,61 @@ pub fn compile_class(
             }
 
             if !same_class_delegated {
-            // Инициализируем поля значениями по умолчанию
-            // Сначала private поля
-            for field in private_fields.iter() {
-                if let Some(ref default_expr) = field.default_value {
-                    // Вычисляем значение по умолчанию во время компиляции
-                    match crate::compiler::constant_fold::evaluate_constant_expr(default_expr) {
-                        Ok(Some(constant_value)) => {
-                            // Загружаем значение по умолчанию
-                            let const_index = ctx.chunk.add_constant(constant_value);
-                            ctx.chunk
-                                .write_with_line(OpCode::Constant(const_index), *line);
-                            // Загружаем имя поля
-                            let field_name_index =
-                                ctx.chunk.add_constant(Value::String(field.name.clone()));
-                            ctx.chunk
-                                .write_with_line(OpCode::Constant(field_name_index), *line);
-                            // Загружаем this
-                            ctx.chunk
-                                .write_with_line(OpCode::LoadLocal(this_slot), *line);
-                            // Устанавливаем поле: SetArrayElement ожидает [value, field_name, object] на стеке
-                            ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
-                            // SetArrayElement возвращает обновленный объект, сохраняем его обратно в this
-                            ctx.chunk
-                                .write_with_line(OpCode::StoreLocal(this_slot), *line);
+                // Инициализируем поля значениями по умолчанию
+                // Сначала private поля
+                for field in private_fields.iter() {
+                    if let Some(ref default_expr) = field.default_value {
+                        // Вычисляем значение по умолчанию во время компиляции
+                        match crate::compiler::constant_fold::evaluate_constant_expr(default_expr) {
+                            Ok(Some(constant_value)) => {
+                                // Загружаем значение по умолчанию
+                                let const_index = ctx.chunk.add_constant(constant_value);
+                                ctx.chunk
+                                    .write_with_line(OpCode::Constant(const_index), *line);
+                                // Загружаем имя поля
+                                let field_name_index =
+                                    ctx.chunk.add_constant(Value::String(field.name.clone()));
+                                ctx.chunk
+                                    .write_with_line(OpCode::Constant(field_name_index), *line);
+                                // Загружаем this
+                                ctx.chunk
+                                    .write_with_line(OpCode::LoadLocal(this_slot), *line);
+                                // Устанавливаем поле: SetArrayElement ожидает [value, field_name, object] на стеке
+                                ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
+                                // SetArrayElement возвращает обновленный объект, сохраняем его обратно в this
+                                ctx.chunk
+                                    .write_with_line(OpCode::StoreLocal(this_slot), *line);
+                            }
+                            Ok(None) => {
+                                // Field(default=<literal>) — извлекаем константу и инициализируем поле
+                                if let Some(constant_value) =
+                                    extract_field_default_value(&field.default_value)
+                                {
+                                    let const_index = ctx.chunk.add_constant(constant_value);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::Constant(const_index), *line);
+                                    let field_name_index =
+                                        ctx.chunk.add_constant(Value::String(field.name.clone()));
+                                    ctx.chunk
+                                        .write_with_line(OpCode::Constant(field_name_index), *line);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::LoadLocal(this_slot), *line);
+                                    ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::StoreLocal(this_slot), *line);
+                                }
+                            }
+                            Err(e) => {
+                                return Err(e);
+                            }
                         }
-                        Ok(None) => {
-                            // Field(default=<literal>) — извлекаем константу и инициализируем поле
-                            if let Some(constant_value) =
-                                extract_field_default_value(&field.default_value)
-                            {
+                    }
+                }
+                // Затем protected поля
+                for field in protected_fields.iter() {
+                    if let Some(ref default_expr) = field.default_value {
+                        match crate::compiler::constant_fold::evaluate_constant_expr(default_expr) {
+                            Ok(Some(constant_value)) => {
                                 let const_index = ctx.chunk.add_constant(constant_value);
                                 ctx.chunk
                                     .write_with_line(OpCode::Constant(const_index), *line);
@@ -2350,102 +2434,77 @@ pub fn compile_class(
                                 ctx.chunk
                                     .write_with_line(OpCode::StoreLocal(this_slot), *line);
                             }
-                        }
-                        Err(e) => {
-                            return Err(e);
+                            Ok(None) => {
+                                if let Some(constant_value) =
+                                    extract_field_default_value(&field.default_value)
+                                {
+                                    let const_index = ctx.chunk.add_constant(constant_value);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::Constant(const_index), *line);
+                                    let field_name_index =
+                                        ctx.chunk.add_constant(Value::String(field.name.clone()));
+                                    ctx.chunk
+                                        .write_with_line(OpCode::Constant(field_name_index), *line);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::LoadLocal(this_slot), *line);
+                                    ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::StoreLocal(this_slot), *line);
+                                }
+                            }
+                            Err(e) => return Err(e),
                         }
                     }
                 }
-            }
-            // Затем protected поля
-            for field in protected_fields.iter() {
-                if let Some(ref default_expr) = field.default_value {
-                    match crate::compiler::constant_fold::evaluate_constant_expr(default_expr) {
-                        Ok(Some(constant_value)) => {
-                            let const_index = ctx.chunk.add_constant(constant_value);
-                            ctx.chunk
-                                .write_with_line(OpCode::Constant(const_index), *line);
-                            let field_name_index =
-                                ctx.chunk.add_constant(Value::String(field.name.clone()));
-                            ctx.chunk
-                                .write_with_line(OpCode::Constant(field_name_index), *line);
-                            ctx.chunk
-                                .write_with_line(OpCode::LoadLocal(this_slot), *line);
-                            ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
-                            ctx.chunk
-                                .write_with_line(OpCode::StoreLocal(this_slot), *line);
-                        }
-                        Ok(None) => {
-                            if let Some(constant_value) =
-                                extract_field_default_value(&field.default_value)
-                            {
+                // Затем public поля
+                for field in public_fields.iter() {
+                    if let Some(ref default_expr) = field.default_value {
+                        // Вычисляем значение по умолчанию во время компиляции
+                        match crate::compiler::constant_fold::evaluate_constant_expr(default_expr) {
+                            Ok(Some(constant_value)) => {
+                                // Загружаем значение по умолчанию
                                 let const_index = ctx.chunk.add_constant(constant_value);
                                 ctx.chunk
                                     .write_with_line(OpCode::Constant(const_index), *line);
+                                // Загружаем имя поля
                                 let field_name_index =
                                     ctx.chunk.add_constant(Value::String(field.name.clone()));
                                 ctx.chunk
                                     .write_with_line(OpCode::Constant(field_name_index), *line);
+                                // Загружаем this
                                 ctx.chunk
                                     .write_with_line(OpCode::LoadLocal(this_slot), *line);
+                                // Устанавливаем поле: SetArrayElement ожидает [value, field_name, object] на стеке
                                 ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
+                                // SetArrayElement возвращает обновленный объект, сохраняем его обратно в this
                                 ctx.chunk
                                     .write_with_line(OpCode::StoreLocal(this_slot), *line);
                             }
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
-            // Затем public поля
-            for field in public_fields.iter() {
-                if let Some(ref default_expr) = field.default_value {
-                    // Вычисляем значение по умолчанию во время компиляции
-                    match crate::compiler::constant_fold::evaluate_constant_expr(default_expr) {
-                        Ok(Some(constant_value)) => {
-                            // Загружаем значение по умолчанию
-                            let const_index = ctx.chunk.add_constant(constant_value);
-                            ctx.chunk
-                                .write_with_line(OpCode::Constant(const_index), *line);
-                            // Загружаем имя поля
-                            let field_name_index =
-                                ctx.chunk.add_constant(Value::String(field.name.clone()));
-                            ctx.chunk
-                                .write_with_line(OpCode::Constant(field_name_index), *line);
-                            // Загружаем this
-                            ctx.chunk
-                                .write_with_line(OpCode::LoadLocal(this_slot), *line);
-                            // Устанавливаем поле: SetArrayElement ожидает [value, field_name, object] на стеке
-                            ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
-                            // SetArrayElement возвращает обновленный объект, сохраняем его обратно в this
-                            ctx.chunk
-                                .write_with_line(OpCode::StoreLocal(this_slot), *line);
-                        }
-                        Ok(None) => {
-                            // Field(default=<literal>) — извлекаем константу и инициализируем поле
-                            if let Some(constant_value) =
-                                extract_field_default_value(&field.default_value)
-                            {
-                                let const_index = ctx.chunk.add_constant(constant_value);
-                                ctx.chunk
-                                    .write_with_line(OpCode::Constant(const_index), *line);
-                                let field_name_index =
-                                    ctx.chunk.add_constant(Value::String(field.name.clone()));
-                                ctx.chunk
-                                    .write_with_line(OpCode::Constant(field_name_index), *line);
-                                ctx.chunk
-                                    .write_with_line(OpCode::LoadLocal(this_slot), *line);
-                                ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
-                                ctx.chunk
-                                    .write_with_line(OpCode::StoreLocal(this_slot), *line);
+                            Ok(None) => {
+                                // Field(default=<literal>) — извлекаем константу и инициализируем поле
+                                if let Some(constant_value) =
+                                    extract_field_default_value(&field.default_value)
+                                {
+                                    let const_index = ctx.chunk.add_constant(constant_value);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::Constant(const_index), *line);
+                                    let field_name_index =
+                                        ctx.chunk.add_constant(Value::String(field.name.clone()));
+                                    ctx.chunk
+                                        .write_with_line(OpCode::Constant(field_name_index), *line);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::LoadLocal(this_slot), *line);
+                                    ctx.chunk.write_with_line(OpCode::SetArrayElement, *line);
+                                    ctx.chunk
+                                        .write_with_line(OpCode::StoreLocal(this_slot), *line);
+                                }
+                            }
+                            Err(e) => {
+                                return Err(e);
                             }
                         }
-                        Err(e) => {
-                            return Err(e);
-                        }
                     }
                 }
-            }
             } // !same_class_delegated
 
             // Set context for class compilation (used by super.method() resolution)
@@ -2507,8 +2566,12 @@ pub fn compile_class(
                 methods.len(),
                 constructor_name
             );
-            for (idx, method) in methods.iter().filter(|m| !m.is_special_method()).enumerate() {
-                if method_indices.get(&method.name).is_some() {
+            for (idx, method) in methods
+                .iter()
+                .filter(|m| !m.is_special_method())
+                .enumerate()
+            {
+                if method_indices.contains_key(&method.name) {
                     debug_println!(
                         "[DEBUG compile_class] Метод #{}: '{}' на this",
                         idx,
@@ -2575,7 +2638,8 @@ pub fn compile_class(
             ctx.scope.end_scope();
             ctx.current_function = saved_function;
             ctx.scope.local_count = saved_local_count;
-            ctx.scope.restore_method_object_temps(saved_method_object_temps);
+            ctx.scope
+                .restore_method_object_temps(saved_method_object_temps);
 
             // Сохраняем конструктор в глобальную переменную (аналогично обычным функциям)
             let constructor_global_index = *ctx.scope.globals.get(&constructor_name).unwrap();
@@ -2668,7 +2732,8 @@ pub fn compile_class(
             ctx.scope.end_scope();
             ctx.current_function = saved_function;
             ctx.scope.local_count = saved_local_count;
-            ctx.scope.restore_method_object_temps(saved_method_object_temps);
+            ctx.scope
+                .restore_method_object_temps(saved_method_object_temps);
 
             if method.is_special_method() {
                 let global_name = ctx.functions[function_index].name.clone();
@@ -2677,8 +2742,7 @@ pub fn compile_class(
                         .global_names
                         .insert(global_index, global_name.clone());
                     let fn_const = ctx.chunk.add_constant(Value::Function(function_index));
-                    ctx.chunk
-                        .write_with_line(OpCode::Constant(fn_const), *line);
+                    ctx.chunk.write_with_line(OpCode::Constant(fn_const), *line);
                     ctx.chunk
                         .write_with_line(OpCode::StoreGlobal(global_index), *line);
                 }
@@ -2692,8 +2756,21 @@ pub fn compile_class(
         // Конструкторы (new_0, new_1, ...) в объекте класса, чтобы Call(arity) в рантайме разрешался по ключу "new_{arity}".
         // Добавляем в class_metadata до создания константы; при мерже модуля Value::Function заменятся на ModuleFunction.
         let ctor_prefix_meta = format!("{}::new_", name);
-        for (global_name, _) in ctx.scope.globals.iter() {
+        for global_name in ctx.scope.globals.keys() {
             if let Some(suffix) = global_name.strip_prefix(&ctor_prefix_meta) {
+                // `new_v<k>`: constructor with *args / **kwargs, key kept as is.
+                if let Some(fixed) = suffix.strip_prefix('v') {
+                    if !fixed.is_empty() && fixed.chars().all(|c| c.is_ascii_digit()) {
+                        if let Some(fn_idx) =
+                            ctx.function_names.iter().position(|n| n == global_name)
+                        {
+                            class_metadata
+                                .entry(format!("new_{}", suffix))
+                                .or_insert_with(|| Value::Function(fn_idx));
+                        }
+                    }
+                    continue;
+                }
                 let digit_len = suffix.chars().take_while(|c| c.is_ascii_digit()).count();
                 if digit_len == 0 {
                     continue;
@@ -2769,13 +2846,7 @@ pub fn compile_class(
         {
             if extends_sqenum {
                 if let Some(lit) = sqenum_class_variable_literal(&var.value) {
-                    emit_sqenum_add_member_call(
-                        ctx,
-                        *line,
-                        class_global_index,
-                        &var.name,
-                        &lit,
-                    )?;
+                    emit_sqenum_add_member_call(ctx, *line, class_global_index, &var.name, &lit)?;
                 } else {
                     return Err(LangError::ParseError {
                         message: format!(

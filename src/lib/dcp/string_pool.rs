@@ -17,8 +17,9 @@ impl StringPool {
     }
 
     pub fn resolve(&self, string_id: usize) -> Result<String, DcpError> {
-        self.strings.get(string_id).cloned().ok_or_else(|| {
-            DcpError::InvalidSection(format!("invalid string id {string_id}"))
-        })
+        self.strings
+            .get(string_id)
+            .cloned()
+            .ok_or_else(|| DcpError::InvalidSection(format!("invalid string id {string_id}")))
     }
 }

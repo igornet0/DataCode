@@ -23,6 +23,18 @@ print(user["name"])
 
 ```
 
+Field and key assignment updates the original object. Nested chains are allowed:
+
+```dc
+user.age = 21
+user["name"] = "Ann Lee"
+user.profile = {"city": "Kazan"}
+data = {"user": {"age": 20}}
+data["user"]["age"] = 23
+```
+
+A missing key is created on assignment. Reading a missing key is still a `KeyError`.
+
 ---
 
 ## Literal `{ … }` (keys)

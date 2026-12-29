@@ -1,0 +1,62 @@
+{
+  "DELETE /health": {
+    "allow": "GET",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: GET)"
+  },
+  "DELETE /users": {
+    "allow": "GET,POST",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: GET,POST)"
+  },
+  "GET /head": {
+    "allow": "HEAD",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: HEAD)"
+  },
+  "GET /options": {
+    "allow": "OPTIONS",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: OPTIONS)"
+  },
+  "HEAD /": {
+    "allow": "GET",
+    "content_type": "text/plain",
+    "empty": true,
+    "status": 405
+  },
+  "OPTIONS /": {
+    "allow": "GET",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: GET)"
+  },
+  "PATCH /health": {
+    "allow": "GET",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: GET)"
+  },
+  "POST /health": {
+    "allow": "GET",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: GET)"
+  },
+  "POST /users/1": {
+    "allow": "GET,PUT,PATCH,DELETE",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: GET,PUT,PATCH,DELETE)"
+  },
+  "PUT /health": {
+    "allow": "GET",
+    "content_type": "text/plain",
+    "status": 405,
+    "text": "405 Method Not Allowed (Allow: GET)"
+  }
+}

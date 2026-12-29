@@ -22,8 +22,12 @@
 | `version` | Строка версии артефакта |
 | `abi_version` | `{ "major": N, "minor": M }` — должна проходить `datacode_abi::abi_compatible` с VM |
 | `library` | *или* `targets` — относительный путь к библиотеке внутри zip |
+| `description` | *Необязательно.* Человекочитаемое описание модуля для `--module-info`, если дескриптор не несёт метаданных ABI 1.17 |
+| `category` | *Необязательно.* Категория модуля (например, `math`) для `--module-info`, если дескриптор не несёт метаданных ABI 1.17 |
 
 Должно быть либо `library` (один путь), либо `targets` (triple → путь). Если оба заданы, хост выбирает библиотеку по текущему target triple; при отсутствии совпадения используется `library`.
+
+Основной источник метаданных — сам нативный дескриптор: поле ABI 1.17+ `AbiModuleDescriptor.metadata` (`description`, `version`, `category` — см. `ModuleBuilder::description/version/category` в SDK). Поля манифеста `description`/`category` — лишь запасной вариант. Модуль регистрируется в реестре рантайма под именем, объявленным дескриптором; если `name` манифеста отличается, вторая запись не создаётся.
 
 JSON Schema: [`schemas/dcmodule-manifest.schema.json`](../../../schemas/dcmodule-manifest.schema.json).
 

@@ -16,7 +16,7 @@ pub fn native_copy(args: &[Value]) -> Value {
         (*vm_ptr).with_stores_mut(|store, heap| match deep_copy(&args[0], store, heap) {
             Ok(v) => v,
             Err(msg) => {
-                crate::websocket::set_native_error(msg);
+                crate::infra::runtime_state::set_native_error(msg);
                 Value::Null
             }
         })

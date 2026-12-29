@@ -58,8 +58,8 @@ mod tests {
 
     #[test]
     fn flatten_json_file_nested() {
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/test_data/datasource");
+        let base =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_data/datasource");
         // Write a nested JSON temp file next to fixtures.
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("nested.json");
@@ -88,8 +88,16 @@ mod tests {
                         _ => None,
                     })
                     .collect();
-                assert!(as_str.iter().any(|h| h == "profile.age"), "got {:?}", as_str);
-                assert!(as_str.iter().any(|h| h == "profile.city"), "got {:?}", as_str);
+                assert!(
+                    as_str.iter().any(|h| h == "profile.age"),
+                    "got {:?}",
+                    as_str
+                );
+                assert!(
+                    as_str.iter().any(|h| h == "profile.city"),
+                    "got {:?}",
+                    as_str
+                );
             }
             other => panic!("expected columns array, got {:?}", other),
         }

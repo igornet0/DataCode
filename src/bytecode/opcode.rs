@@ -88,7 +88,7 @@ pub enum OpCode {
     /// Вызов user/native функции с * / ** / именованными аргументами.
     /// Операнд: `(n_pos << 24) | (n_star << 16) | (n_named << 8) | n_starstar`.
     CallVariadic(u32),
-    Return,                // Возврат из функции
+    Return, // Возврат из функции
     /// `stream fn`: снять значение с вершины стека как yield; резюм с IP после инструкции. `i32` — номер состояния (отладка).
     Yield(i32),
     /// `stream fn`: `x = return expr` — yield значения expr; затем ждать `.send()` и записать в локальный слот `usize`.
@@ -111,7 +111,7 @@ pub enum OpCode {
     TableFilter, // Фильтр таблицы: stack [table, column, op, value] → отфильтрованная таблица
     /// Составной фильтр: stack [table, values_array], operand = индекс константы предиката
     TableFilterPred(usize),
-    Clone,       // Глубокое клонирование значения на стеке (для массивов и таблиц)
+    Clone, // Глубокое клонирование значения на стеке (для массивов и таблиц)
 
     // Кортежи
     MakeTuple(usize), // Создать кортеж из N элементов со стека (compile-time размер)
@@ -204,10 +204,18 @@ pub enum OpCode {
     GridHeapLen(usize),
     /// Constructor epilogue: `@init(this, constructor_params…)` via [`dispatch_special_by_id`].
     InvokeSpecialInit(usize, usize),
+    /// Superinstruction placed over the first of two consecutive `LoadLocal(a); LoadLocal(b)`
+    /// (see [`crate::bytecode::fuse_superinstructions`]); the second `LoadLocal(b)` stays in
+    /// place so jump targets are unchanged. The fast path pushes both and skips the second;
+    /// the general handler behaves exactly like `LoadLocal(a)`.
+    LoadLocalPair(usize, usize),
+    /// Store a method receiver without materializing [`crate::common::value::Value::ArrayView`].
+    /// User assignment still uses [`OpCode::StoreLocal`], which copies slice views into owned arrays.
+    StoreLocalKeepView(usize),
 }
 
 /// Количество слотов гистограммы профиля (по одному на вариант [`OpCode`] без параметров).
-pub const PROFILE_OPCODE_SLOTS: usize = 111;
+pub const PROFILE_OPCODE_SLOTS: usize = 113;
 
 /// Индекс «неизвестного» опкода в гистограмме alloc/get (вне [`execute_instruction`]).
 pub const PROFILE_OPCODE_UNKNOWN: u8 = 255;
@@ -327,6 +335,8 @@ impl OpCode {
             OpCode::GridHeapPopUnpack2(_, _, _) => 108,
             OpCode::GridHeapLen(_) => 109,
             OpCode::InvokeSpecialInit(_, _) => 110,
+            OpCode::LoadLocalPair(_, _) => 111,
+            OpCode::StoreLocalKeepView(_) => 112,
         }
     }
 
@@ -448,6 +458,8 @@ impl OpCode {
             "GridHeapPopUnpack2",
             "GridHeapLen",
             "InvokeSpecialInit",
+            "LoadLocalPair",
+            "StoreLocalKeepView",
         ];
         NAMES.get(index as usize).copied().unwrap_or("?")
     }

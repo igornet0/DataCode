@@ -40,14 +40,6 @@ fn int_result(n: i64) -> Value {
     Value::Int(IntValue::Finite(n))
 }
 
-fn numeric_string_concat(n: &Value) -> Option<String> {
-    let x = n.as_ieee_f64()?;
-    if x.is_nan() || x.is_infinite() {
-        return None;
-    }
-    Some(x.to_string())
-}
-
 /// Evaluate an expression using module-level compile-time bindings (and literals).
 pub fn evaluate_compile_time_expr(
     expr: &Expr,
@@ -74,18 +66,8 @@ pub fn evaluate_compile_time_expr(
                         if let Some((n1, n2)) = finite_ieee_pair(&l, &r) {
                             return Ok(Some(Value::Number(n1 + n2)));
                         }
-                        if let (Value::String(s1), Value::String(s2)) = (&l, &r) {
-                            return Ok(Some(Value::String(format!("{}{}", s1, s2))));
-                        }
-                        if let Value::String(s) = &l {
-                            if let Some(ns) = numeric_string_concat(&r) {
-                                return Ok(Some(Value::String(format!("{}{}", s, ns))));
-                            }
-                        }
-                        if let Value::String(s) = &r {
-                            if let Some(ns) = numeric_string_concat(&l) {
-                                return Ok(Some(Value::String(format!("{}{}", ns, s))));
-                            }
+                        if let Some(v) = constant_fold::fold_string_concat(&l, &r) {
+                            return Ok(Some(v));
                         }
                         Ok(None)
                     }
@@ -144,8 +126,12 @@ pub fn evaluate_compile_time_expr(
                     }
                     TokenKind::EqualEqual => Ok(Some(Value::Bool(l == r))),
                     TokenKind::BangEqual => Ok(Some(Value::Bool(l != r))),
-                    TokenKind::Greater => Ok(finite_ieee_pair(&l, &r).map(|(a, b)| Value::Bool(a > b))),
-                    TokenKind::Less => Ok(finite_ieee_pair(&l, &r).map(|(a, b)| Value::Bool(a < b))),
+                    TokenKind::Greater => {
+                        Ok(finite_ieee_pair(&l, &r).map(|(a, b)| Value::Bool(a > b)))
+                    }
+                    TokenKind::Less => {
+                        Ok(finite_ieee_pair(&l, &r).map(|(a, b)| Value::Bool(a < b)))
+                    }
                     TokenKind::GreaterEqual => {
                         Ok(finite_ieee_pair(&l, &r).map(|(a, b)| Value::Bool(a >= b)))
                     }
@@ -155,12 +141,10 @@ pub fn evaluate_compile_time_expr(
                     TokenKind::Amp => Ok(int_pair(&l, &r).map(|(a, b)| int_result(a & b))),
                     TokenKind::Pipe => Ok(int_pair(&l, &r).map(|(a, b)| int_result(a | b))),
                     TokenKind::Caret => Ok(int_pair(&l, &r).map(|(a, b)| int_result(a ^ b))),
-                    TokenKind::LessLess => Ok(int_pair(&l, &r).and_then(|(a, b)| {
-                        shift_amount(b).map(|s| int_result(a.wrapping_shl(s)))
-                    })),
-                    TokenKind::GreaterGreater => Ok(int_pair(&l, &r).and_then(|(a, b)| {
-                        shift_amount(b).map(|s| int_result(a >> s))
-                    })),
+                    TokenKind::LessLess => Ok(int_pair(&l, &r)
+                        .and_then(|(a, b)| shift_amount(b).map(|s| int_result(a.wrapping_shl(s))))),
+                    TokenKind::GreaterGreater => Ok(int_pair(&l, &r)
+                        .and_then(|(a, b)| shift_amount(b).map(|s| int_result(a >> s)))),
                     _ => Ok(None),
                 }
             } else {
@@ -172,8 +156,8 @@ pub fn evaluate_compile_time_expr(
             if let Some(r) = right_val {
                 match op {
                     TokenKind::Minus => Ok(Some(match r {
-                        Value::Int(iv) => Value::Int(iv.neg()),
-                        Value::Float(fv) => Value::Float(fv.neg()),
+                        Value::Int(iv) => Value::Int(-iv),
+                        Value::Float(fv) => Value::Float(-fv),
                         _ => return Ok(None),
                     })),
                     TokenKind::Bang => Ok(Some(Value::Bool(!r.is_truthy()))),
@@ -205,7 +189,12 @@ pub fn evaluate_compile_time_expr(
     }
 }
 
-fn check_no_param_refs(expr: &Expr, param_names: &[String], line: usize, file: Option<&str>) -> Result<(), LangError> {
+fn check_no_param_refs(
+    expr: &Expr,
+    param_names: &[String],
+    line: usize,
+    file: Option<&str>,
+) -> Result<(), LangError> {
     let mut names = Vec::new();
     collect_variable_refs(expr, &mut names);
     for name in names {
@@ -304,11 +293,7 @@ pub fn resolve_default_param_value(
 }
 
 /// Update module-level compile-time binding after a top-level assignment.
-pub fn update_compile_time_binding(
-    bindings: &mut HashMap<String, Value>,
-    name: &str,
-    expr: &Expr,
-) {
+pub fn update_compile_time_binding(bindings: &mut HashMap<String, Value>, name: &str, expr: &Expr) {
     match evaluate_compile_time_expr(expr, bindings) {
         Ok(Some(v)) => {
             bindings.insert(name.to_string(), v);

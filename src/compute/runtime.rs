@@ -2,7 +2,7 @@
 
 use crate::common::value::Value;
 use crate::compute::cpu_backend::CpuBackend;
-use crate::compute::device::{DeviceInfo, DeviceKind, num_cpus};
+use crate::compute::device::{num_cpus, DeviceInfo, DeviceKind};
 use crate::compute::dispatch::extract_f64_array;
 use crate::vm::natives::utils::invoke_value_callable;
 

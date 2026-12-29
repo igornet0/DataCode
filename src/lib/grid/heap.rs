@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn push_pop_order() {
-        let mut f = vec![10, 5, 8, 3, 2];
+        let f = vec![10, 5, 8, 3, 2];
         let mut h = Vec::new();
         for n in 0..5u32 {
             heap_push(&mut h, n, &f);

@@ -116,9 +116,6 @@ pub struct Function {
     pub captured_vars: Vec<CapturedVar>,    // Information about captured variables
     pub is_cached: bool,                    // Флаг, указывающий, что функция должна кэшироваться
     pub cache: Option<Rc<RefCell<FnCache>>>, // Кэш для мемоизации (если is_cached = true)
-    /// Web route: (method, path) from @route("METHOD", "/path")
-    pub route_method: Option<String>,
-    pub route_path: Option<String>,
     /// WebSocket message type from @ws_route("type")
     pub ws_route_type: Option<String>,
     /// Module this function belongs to (e.g. "core.config", "__main__"). None = legacy single global space.
@@ -129,6 +126,9 @@ pub struct Function {
     pub variadic_pos_index: Option<usize>,
     /// Индекс параметра `**kwargs` в `param_names`, если объявлен.
     pub variadic_kw_index: Option<usize>,
+    /// Program module the function belongs to (0 = main script). Selects the global table its
+    /// LoadGlobal/StoreGlobal indices refer to (see `vm::program_modules`).
+    pub module_id: u32,
 }
 
 impl Function {
@@ -144,13 +144,12 @@ impl Function {
             captured_vars: Vec::new(),
             is_cached: false,
             cache: None,
-            route_method: None,
-            route_path: None,
             ws_route_type: None,
             module_name: None,
             is_stream: false,
             variadic_pos_index: None,
             variadic_kw_index: None,
+            module_id: 0,
         }
     }
 
@@ -166,13 +165,12 @@ impl Function {
             captured_vars: Vec::new(),
             is_cached: true,
             cache: Some(Rc::new(RefCell::new(FnCache::new()))),
-            route_method: None,
-            route_path: None,
             ws_route_type: None,
             module_name: None,
             is_stream: false,
             variadic_pos_index: None,
             variadic_kw_index: None,
+            module_id: 0,
         }
     }
 }
@@ -190,13 +188,12 @@ impl Clone for Function {
             captured_vars: self.captured_vars.clone(),
             is_cached: self.is_cached,
             cache: self.cache.clone(),
-            route_method: self.route_method.clone(),
-            route_path: self.route_path.clone(),
             ws_route_type: self.ws_route_type.clone(),
             module_name: self.module_name.clone(),
             is_stream: self.is_stream,
             variadic_pos_index: self.variadic_pos_index,
             variadic_kw_index: self.variadic_kw_index,
+            module_id: self.module_id,
         }
     }
 }

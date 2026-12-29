@@ -1,0 +1,14 @@
+{
+  "datacode_http_api_health": {
+    "json": {
+      "status": "ok",
+      "users": 3
+    },
+    "status": 200
+  },
+  "datacode_server_no_app_root": {
+    "status": 200,
+    "text": "Hello from DataCode"
+  },
+  "precedence": "CLI --port overrides DATACODE_HTTP_ADDRESS for both binaries; env is used when CLI port is absent"
+}

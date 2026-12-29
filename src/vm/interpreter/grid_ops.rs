@@ -5,7 +5,9 @@ use crate::common::error::ErrorType;
 use crate::common::numeric::tagged_integral_canonical_if_whole;
 use crate::common::value_store::{ValueCell, ValueId, ValueStore};
 use crate::common::TaggedValue;
-use crate::grid::buffer::{GRID_HEAP_TAG, GRID_I32_TAG, GRID_U8_TAG, i32_slice, i32_slice_mut, u8_slice, u8_slice_mut};
+use crate::grid::buffer::{
+    i32_slice, i32_slice_mut, u8_slice, u8_slice_mut, GRID_HEAP_TAG, GRID_I32_TAG, GRID_U8_TAG,
+};
 use crate::grid::heap::{heap_len, heap_pop, heap_push_key};
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
@@ -44,12 +46,8 @@ fn runtime_err(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, crate::common::error::LangError> {
-    let error = ExceptionHandler::runtime_error_with_type(
-        frames,
-        msg.into(),
-        line,
-        ErrorType::TypeError,
-    );
+    let error =
+        ExceptionHandler::runtime_error_with_type(frames, msg.into(), line, ErrorType::TypeError);
     ExceptionHandler::handle_exception_vm(
         stack,
         frames,

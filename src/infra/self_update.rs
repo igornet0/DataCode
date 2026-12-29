@@ -15,7 +15,10 @@ pub fn run() -> Result<(), String> {
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
         .map_err(|e| format!("CARGO_PKG_VERSION: {e}"))?;
     let body = ureq::get(GITHUB_LATEST)
-        .set("User-Agent", &format!("DataCode/{}", env!("CARGO_PKG_VERSION")))
+        .set(
+            "User-Agent",
+            &format!("DataCode/{}", env!("CARGO_PKG_VERSION")),
+        )
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub: {e}"))?
@@ -39,7 +42,11 @@ pub fn run() -> Result<(), String> {
     }
     println!("Доступно: {current} -> {rel_ver}");
     let (os_key, arch_key) = runtime_artifact_keys()?;
-    let ext = if cfg!(target_os = "windows") { "zip" } else { "tar.gz" };
+    let ext = if cfg!(target_os = "windows") {
+        "zip"
+    } else {
+        "tar.gz"
+    };
     let want_name = format!("{ASSET_PREFIX}{rel_ver}-{os_key}-{arch_key}.{ext}");
     let url = find_asset_url(&v, &want_name).ok_or_else(|| {
         format!(
@@ -82,7 +89,10 @@ pub fn run() -> Result<(), String> {
                 let staging = install_dir.join(format!("{base}.new.exe"));
                 fs::copy(&from, &staging).map_err(|e| e.to_string())?;
                 win_schedule_replace(&staging, &to)?;
-                eprintln!("{} обновлён после перезапуска процесса датакод.", to.display());
+                eprintln!(
+                    "{} обновлён после перезапуска процесса датакод.",
+                    to.display()
+                );
             } else {
                 try_copy(&from, &to)?;
             }
@@ -157,7 +167,10 @@ fn install_dir_from_current_exe() -> Result<PathBuf, String> {
 fn download_to_file(url: &str, to: &Path) -> Result<(), String> {
     eprintln!("Скачивание…");
     let r = ureq::get(url)
-        .set("User-Agent", &format!("DataCode/{}", env!("CARGO_PKG_VERSION")))
+        .set(
+            "User-Agent",
+            &format!("DataCode/{}", env!("CARGO_PKG_VERSION")),
+        )
         .set("Accept", "application/octet-stream")
         .call()
         .map_err(|e| format!("скачивание: {e}"))?;

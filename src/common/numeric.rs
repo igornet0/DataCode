@@ -96,23 +96,13 @@ impl FloatValue {
         matches!(self, FloatValue::NaN)
     }
 
-    #[inline]
-    pub fn neg(self) -> Self {
-        match self {
-            FloatValue::Finite(n) => FloatValue::Finite(-n),
-            FloatValue::NaN => FloatValue::NaN,
-            FloatValue::PosInfinity => FloatValue::NegInfinity,
-            FloatValue::NegInfinity => FloatValue::PosInfinity,
-        }
-    }
-
     pub fn to_display_string(self) -> String {
         match self {
             FloatValue::PosInfinity => "inf".into(),
             FloatValue::NegInfinity => "-inf".into(),
             FloatValue::NaN => "nan".into(),
             FloatValue::Finite(n) => {
-                if n.fract() == 0.0 && n.abs() <= (i64::MAX as f64) && n.is_finite() {
+                if f64_is_whole(n) && n.abs() <= (i64::MAX as f64) && n.is_finite() {
                     format!("{}", n as i64)
                 } else {
                     format!("{}", n)
@@ -125,25 +115,30 @@ impl FloatValue {
 /// Whole finite floats (`42.0`) classify as `int` for `typeof`; fractional or non-finite as `float`.
 #[inline]
 pub fn float_is_int_surface(f: FloatValue) -> bool {
-    f.as_f64().is_some_and(|n| n.is_finite() && n.fract() == 0.0)
+    f.as_f64().is_some_and(|n| n.is_finite() && f64_is_whole(n))
 }
 
 /// Legacy `number` literals: whole values classify as `int` for `typeof`.
 #[inline]
 pub fn number_is_int_surface(n: f64) -> bool {
-    n.fract() == 0.0
+    f64_is_whole(n)
+}
+
+impl std::ops::Neg for FloatValue {
+    type Output = Self;
+
+    #[inline]
+    fn neg(self) -> Self {
+        match self {
+            FloatValue::Finite(n) => FloatValue::Finite(-n),
+            FloatValue::NaN => FloatValue::NaN,
+            FloatValue::PosInfinity => FloatValue::NegInfinity,
+            FloatValue::NegInfinity => FloatValue::PosInfinity,
+        }
+    }
 }
 
 impl IntValue {
-    #[inline]
-    pub fn neg(self) -> Self {
-        match self {
-            IntValue::Finite(n) => IntValue::Finite(-n),
-            IntValue::PosInfinity => IntValue::NegInfinity,
-            IntValue::NegInfinity => IntValue::PosInfinity,
-        }
-    }
-
     #[inline]
     pub fn is_infinity(self) -> bool {
         matches!(self, IntValue::PosInfinity | IntValue::NegInfinity)
@@ -169,11 +164,24 @@ impl IntValue {
     }
 }
 
+impl std::ops::Neg for IntValue {
+    type Output = Self;
+
+    #[inline]
+    fn neg(self) -> Self {
+        match self {
+            IntValue::Finite(n) => IntValue::Finite(-n),
+            IntValue::PosInfinity => IntValue::NegInfinity,
+            IntValue::NegInfinity => IntValue::PosInfinity,
+        }
+    }
+}
+
 #[inline]
 pub fn value_classifies_as_float_surface(fv: FloatValue) -> bool {
     !matches!(
         fv,
-        FloatValue::Finite(n) if n.fract() == 0.0 && n.is_finite()
+        FloatValue::Finite(n) if f64_is_whole(n) && n.is_finite()
     ) || fv.is_nan()
         || fv.is_infinity()
 }
@@ -209,7 +217,7 @@ pub fn hash_float_value(fv: FloatValue) -> u64 {
         FloatValue::NegInfinity => hash_finish(0x20, 2),
         FloatValue::NaN => hash_finish(0x22, 0),
         FloatValue::Finite(n) => {
-            if n.is_finite() && n.fract() == 0.0 {
+            if n.is_finite() && f64_is_whole(n) {
                 hash_integral_key(f64_trunc_to_i64_clamped(n))
             } else {
                 hash_finish(0x21, n.to_bits())
@@ -286,11 +294,27 @@ pub fn cmp_numeric_values(a: &Value, b: &Value) -> Option<Ordering> {
     Some(numeric_sort_class(atom_a, atom_b))
 }
 
+/// Precomputed sort key with the same order as [`cmp_numeric_values`]:
+/// `(rank, finite value or 0.0)`. `None` for non-numeric values.
+#[inline]
+pub fn numeric_sort_key(v: &Value) -> Option<(u8, f64)> {
+    let atom = match v {
+        Value::Int(i) => i.into_sort_atom(),
+        Value::Float(f) => f.sort_atom(),
+        Value::Number(n) => FloatValue::from_f64_for_stack(*n).sort_atom(),
+        _ => return None,
+    };
+    let x = if let SortAtom::Finite(x) = atom {
+        x
+    } else {
+        0.0
+    };
+    Some((rank(atom), x))
+}
+
 pub(crate) fn numeric_sort_class(a: SortAtom, b: SortAtom) -> Ordering {
     rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
-        (SortAtom::Finite(x), SortAtom::Finite(y)) => {
-            x.partial_cmp(&y).unwrap_or(Ordering::Equal)
-        }
+        (SortAtom::Finite(x), SortAtom::Finite(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
         _ => Ordering::Equal,
     })
 }
@@ -298,13 +322,21 @@ pub(crate) fn numeric_sort_class(a: SortAtom, b: SortAtom) -> Ordering {
 /// Truncate `f64` toward zero and clamp to `i64` (for `int()` / string parse).
 #[inline]
 pub fn f64_trunc_to_i64_clamped(n: f64) -> i64 {
-    let t = n.trunc();
-    if t < i64::MIN as f64 {
-        i64::MIN
-    } else if t > i64::MAX as f64 {
-        i64::MAX
+    // `as` truncates toward zero and saturates (NaN → 0), which is exactly trunc + clamp,
+    // without the libm `trunc` call `f64::trunc` compiles to on baseline x86-64.
+    n as i64
+}
+
+/// `n.fract() == 0.0` (finite whole number) without calling libm `trunc`: on baseline x86-64
+/// (no SSE4.1) `f64::fract` is a function call, and this check runs for every arithmetic
+/// result and integral dict/set key.
+#[inline]
+pub fn f64_is_whole(n: f64) -> bool {
+    // 2^53: from here on every finite double is an integer.
+    if n.abs() < 9_007_199_254_740_992.0 {
+        (n as i64) as f64 == n
     } else {
-        t as i64
+        n.is_finite()
     }
 }
 
@@ -350,7 +382,7 @@ pub fn tagged_integral_canonical_if_whole(tv: TaggedValue) -> Option<i64> {
     // some whole `f64` bit patterns also satisfy `is_int()`, and `get_i32()` would read the wrong canonical.
     if tv.is_number() {
         let n = tv.get_f64();
-        if n.is_finite() && n.fract() == 0.0 {
+        if n.is_finite() && f64_is_whole(n) {
             return Some(f64_trunc_to_i64_clamped(n));
         }
         return None;
@@ -368,14 +400,14 @@ pub fn integer_cell_as_i64_if_whole(cell: &ValueCell) -> Option<i64> {
         ValueCell::Int(IntValue::Finite(n)) => Some(*n),
         ValueCell::Int(IntValue::PosInfinity | IntValue::NegInfinity) => None,
         ValueCell::Number(x) => {
-            if !x.is_finite() || x.fract() != 0.0 {
+            if !x.is_finite() || !f64_is_whole(*x) {
                 None
             } else {
                 Some(f64_trunc_to_i64_clamped(*x))
             }
         }
         ValueCell::Float(FloatValue::Finite(x)) => {
-            if !x.is_finite() || x.fract() != 0.0 {
+            if !x.is_finite() || !f64_is_whole(*x) {
                 None
             } else {
                 Some(f64_trunc_to_i64_clamped(*x))
@@ -392,13 +424,13 @@ pub fn integer_value_as_i64_if_whole(v: &Value) -> Option<i64> {
         Value::Int(IntValue::Finite(n)) => Some(*n),
         Value::Int(IntValue::PosInfinity | IntValue::NegInfinity) => None,
         Value::Number(x) => {
-            if !x.is_finite() || x.fract() != 0.0 {
+            if !x.is_finite() || !f64_is_whole(*x) {
                 return None;
             }
             Some(f64_trunc_to_i64_clamped(*x))
         }
         Value::Float(FloatValue::Finite(x)) => {
-            if !x.is_finite() || x.fract() != 0.0 {
+            if !x.is_finite() || !f64_is_whole(*x) {
                 return None;
             }
             Some(f64_trunc_to_i64_clamped(*x))
@@ -435,8 +467,7 @@ pub fn divide_by_zero_raises(a: &Value, b: &Value) -> bool {
         (Value::Int(_), _) | (_, Value::Int(_)) => true,
         (Value::Number(_), Value::Number(_)) => true,
         _ => {
-            integer_value_as_i64_if_whole(a).is_some()
-                && integer_value_as_i64_if_whole(b).is_some()
+            integer_value_as_i64_if_whole(a).is_some() && integer_value_as_i64_if_whole(b).is_some()
         }
     }
 }
@@ -469,11 +500,7 @@ pub fn coerce_to_int_value(v: &Value) -> IntValue {
                 FloatValue::NaN => IntValue::Finite(0),
                 FloatValue::Finite(n) => IntValue::Finite(f64_trunc_to_i64_clamped(n)),
             })
-            .or_else(|| {
-                s.parse::<f64>()
-                    .ok()
-                    .map(int_value_from_f64_lossy)
-            })
+            .or_else(|| s.parse::<f64>().ok().map(int_value_from_f64_lossy))
             .unwrap_or(IntValue::Finite(0)),
         Value::Bool(b) => IntValue::Finite(if *b { 1 } else { 0 }),
         Value::Null => IntValue::Finite(0),
@@ -491,10 +518,36 @@ pub fn parse_special_float_string(s: &str) -> Option<FloatValue> {
     }
 }
 
+/// Why a numeric lexeme could not be parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseNumberError {
+    Empty,
+    UnderscoreAtEdge,
+    UnderscoreNotBetweenDigits,
+    InvalidCharacter,
+    InvalidLiteral,
+}
+
+impl std::fmt::Display for ParseNumberError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ParseNumberError::Empty => "empty numeric literal",
+            ParseNumberError::UnderscoreAtEdge => "underscore at edge of numeric literal",
+            ParseNumberError::UnderscoreNotBetweenDigits => {
+                "underscore not between digits in numeric literal"
+            }
+            ParseNumberError::InvalidCharacter => "invalid character in numeric literal",
+            ParseNumberError::InvalidLiteral => "invalid numeric literal",
+        })
+    }
+}
+
+impl std::error::Error for ParseNumberError {}
+
 /// Parse a numeric literal lexeme, allowing `_` separators between digits (not at edges).
-pub fn parse_number_lexeme(lexeme: &str) -> Result<f64, ()> {
+pub fn parse_number_lexeme(lexeme: &str) -> Result<f64, ParseNumberError> {
     if lexeme.is_empty() {
-        return Err(());
+        return Err(ParseNumberError::Empty);
     }
     let bytes = lexeme.as_bytes();
     let mut compact = String::with_capacity(lexeme.len());
@@ -502,17 +555,19 @@ pub fn parse_number_lexeme(lexeme: &str) -> Result<f64, ()> {
         match b {
             b'_' => {
                 if i == 0 || i + 1 >= bytes.len() {
-                    return Err(());
+                    return Err(ParseNumberError::UnderscoreAtEdge);
                 }
                 if !bytes[i - 1].is_ascii_digit() || !bytes[i + 1].is_ascii_digit() {
-                    return Err(());
+                    return Err(ParseNumberError::UnderscoreNotBetweenDigits);
                 }
             }
             b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-' => compact.push(b as char),
-            _ => return Err(()),
+            _ => return Err(ParseNumberError::InvalidCharacter),
         }
     }
-    compact.parse::<f64>().map_err(|_| ())
+    compact
+        .parse::<f64>()
+        .map_err(|_| ParseNumberError::InvalidLiteral)
 }
 
 /// `float(...)` coercion: preserves NaN / ±∞ on `Number` and strings; `Int` widens via [`IntValue::widen_to_float`].
@@ -522,11 +577,7 @@ pub fn coerce_to_float_value(v: &Value) -> FloatValue {
         Value::Int(i) => i.widen_to_float(),
         Value::Number(n) => FloatValue::classify_f64(*n),
         Value::String(s) => parse_special_float_string(s)
-            .or_else(|| {
-                s.parse::<f64>()
-                    .ok()
-                    .map(FloatValue::classify_f64)
-            })
+            .or_else(|| s.parse::<f64>().ok().map(FloatValue::classify_f64))
             .unwrap_or(FloatValue::Finite(0.0)),
         Value::Bool(b) => FloatValue::Finite(if *b { 1.0 } else { 0.0 }),
         Value::Null => FloatValue::Finite(0.0),
@@ -540,7 +591,10 @@ mod tests {
 
     #[test]
     fn parse_number_lexeme_underscores() {
-        assert_eq!(parse_number_lexeme("2_000_000_000").unwrap(), 2_000_000_000.0);
+        assert_eq!(
+            parse_number_lexeme("2_000_000_000").unwrap(),
+            2_000_000_000.0
+        );
         assert_eq!(parse_number_lexeme("1_234.5_6").unwrap(), 1234.56);
         assert!(parse_number_lexeme("_1").is_err());
         assert!(parse_number_lexeme("1_").is_err());
@@ -582,7 +636,10 @@ mod tests {
             Ordering::Less
         );
         assert_eq!(
-            numeric_sort_class(SortAtom::Finite(0.0), IntValue::PosInfinity.into_sort_atom()),
+            numeric_sort_class(
+                SortAtom::Finite(0.0),
+                IntValue::PosInfinity.into_sort_atom()
+            ),
             Ordering::Less
         );
         assert_eq!(

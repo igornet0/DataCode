@@ -1,7 +1,10 @@
 // Basic native functions: print, len, range, type conversions, typeof, isinstance
 
 use crate::common::error::LangError;
-use crate::common::numeric::{coerce_to_float_value, coerce_to_int_value, float_is_int_surface, number_is_int_surface, FloatValue, IntValue};
+use crate::common::numeric::{
+    coerce_to_float_value, coerce_to_int_value, float_is_int_surface, number_is_int_surface,
+    FloatValue, IntValue,
+};
 use crate::common::value::{IterableInner, Value};
 use crate::vm::host::HostFunction;
 use crate::vm::iterable::{chunk_source_count, iterable_materialize_capacity_hint, iterable_next};
@@ -12,7 +15,7 @@ use std::rc::Rc;
 
 pub fn native_print(args: &[Value]) -> Value {
     use crate::common::debug;
-    use crate::websocket::output_capture::OutputCapture;
+    use crate::infra::websocket::output_capture::OutputCapture;
     if args.is_empty() {
         if OutputCapture::is_capturing() {
             OutputCapture::write_output("");
@@ -82,25 +85,17 @@ pub fn native_len(args: &[Value]) -> Value {
                         .unwrap_or(Value::Null)
                 })
             }
-            Value::ColumnsReference { table, .. } => {
-                Value::Number(table.borrow().len() as f64)
-            }
+            Value::ColumnsReference { table, .. } => Value::Number(table.borrow().len() as f64),
             Value::PluginOpaque { .. } => {
                 crate::vm::interpreter::object::plugin_opaque_len_via_plugin_call(arg)
                     .unwrap_or(Value::Null)
             }
             Value::Enumerate { data, .. } => Value::Number(data.borrow().len() as f64),
-            Value::ObjectFieldList { element_ids, .. } => {
-                Value::Number(element_ids.len() as f64)
-            }
+            Value::ObjectFieldList { element_ids, .. } => Value::Number(element_ids.len() as f64),
             Value::Iterable(rc) => match &*rc.borrow() {
-                IterableInner::Range {
-                    current,
-                    end,
-                    step,
-                } => Value::Number(
-                    crate::common::range_args::range_len(*current, *end, *step) as f64,
-                ),
+                IterableInner::Range { current, end, step } => {
+                    Value::Number(crate::common::range_args::range_len(*current, *end, *step) as f64)
+                }
                 IterableInner::Chunks {
                     source, chunk_size, ..
                 } => Value::Number(chunk_source_count(source, *chunk_size) as f64),
@@ -340,10 +335,7 @@ impl HostFunction for ArrayHostFunction {
             }
             if let Value::Set(set_rc) = &args[0] {
                 let vm_ptr = current_vm_ptr().ok_or_else(|| {
-                    LangError::runtime_error(
-                        "array(set): VM context not available".to_string(),
-                        0,
-                    )
+                    LangError::runtime_error("array(set): VM context not available".to_string(), 0)
                 })?;
                 unsafe {
                     let vm = &mut *vm_ptr;
@@ -575,7 +567,15 @@ fn plugin_opaque_type_name_via_abi(arg: &Value) -> Option<String> {
     let vm_ptr = current_vm_ptr();
     let vm_ptr = vm_ptr?;
     unsafe {
-        let vm = &mut *vm_ptr;
+        let vm = &*vm_ptr;
+        // ABI 1.5+: the module declared its opaque tags, so the name is static and
+        // no per-call hook is needed. This keeps several modules (`ml`, `dataweb`)
+        // from fighting over the legacy single-slot hook.
+        if let Value::PluginOpaque { tag, .. } = arg {
+            if let Some(name) = vm.plugin_opaque_type_name(*tag) {
+                return Some(name.to_string());
+            }
+        }
         let native_idx = vm.plugin_typeof_opaque?;
         let builtin_count = vm.builtin_natives_count();
         let abi_natives = vm.get_abi_natives();
@@ -681,9 +681,10 @@ pub fn native_typeof(args: &[Value]) -> Value {
                 "string"
             }
         }
-        Value::Array(_) | Value::ArrayView(_) | Value::ObjectFieldList { .. } | Value::ByteBuffer(_) => {
-            "array"
-        }
+        Value::Array(_)
+        | Value::ArrayView(_)
+        | Value::ObjectFieldList { .. }
+        | Value::ByteBuffer(_) => "array",
         Value::Iterable(_) => "iterable",
         Value::Tuple(_) => "tuple",
         Value::Path(_) => "path",
@@ -707,8 +708,6 @@ pub fn native_typeof(args: &[Value]) -> Value {
         Value::DataSource(_) => "datasource",
         Value::DataSourceResponse(_) => "response",
         Value::HttpResponse(_) => "http_response",
-        Value::WebPage(_) => "web_page",
-        Value::WebElement(_) => "web_element",
         Value::Enumerate { .. } => "enumerate",
         Value::Generator(_) => "generator",
         Value::Ellipsis => "ellipsis",
@@ -725,6 +724,34 @@ pub fn native_isinstance(args: &[Value]) -> Value {
 
 fn native_isinstance_impl(args: &[Value]) -> Value {
     let value = &args[0];
+    // `net.error` hierarchy: `isinstance(err, error.ValidationError)` (constructor map or
+    // class name string), plus `isinstance(error.ValidationError, error.NetError)`.
+    if let Some(target) = crate::net::error::classes::error_class_name(&args[1]) {
+        let is_net_error_target = crate::net::error::classes::CLASSES
+            .iter()
+            .any(|(name, _)| *name == target);
+        if is_net_error_target {
+            let actual = crate::net::error::classes::error_class_name(value);
+            return Value::Bool(match actual {
+                Some(class) => crate::net::error::classes::is_a(&class, &target),
+                None => {
+                    matches!(value, Value::Object(_))
+                        && matches!(&args[1], Value::String(_))
+                        && target == "NetError"
+                }
+            });
+        }
+    }
+    if let Value::String(target) = &args[1] {
+        if crate::net::error::classes::CLASSES
+            .iter()
+            .any(|(name, _)| *name == target.as_str())
+        {
+            if let Some(actual) = crate::net::error::classes::error_class_name(value) {
+                return Value::Bool(crate::net::error::classes::is_a(&actual, target));
+            }
+        }
+    }
     // Если второй аргумент — класс (Object с __class_name), проверяем наследование
     if let Value::Object(class_map_rc) = &args[1] {
         let class_map = class_map_rc.borrow();
@@ -846,9 +873,7 @@ fn native_isinstance_impl(args: &[Value]) -> Value {
         Value::Array(_) | Value::ArrayView(_) | Value::ByteBuffer(_) => {
             type_name_lower == "array" || type_name_lower == "list"
         }
-        Value::ObjectFieldList { .. } => {
-            type_name_lower == "array" || type_name_lower == "list"
-        }
+        Value::ObjectFieldList { .. } => type_name_lower == "array" || type_name_lower == "list",
         Value::Tuple(_) => type_name_lower == "tuple",
         Value::Table(_) => type_name_lower == "table",
         Value::Object(map_rc) => {
@@ -863,8 +888,9 @@ fn native_isinstance_impl(args: &[Value]) -> Value {
             } else if type_name_lower == "table" {
                 matches!(map.str_key_get("__extends_table"), Some(Value::Bool(true)))
             } else if !crate::vm::type_compat::is_language_primitive_type(type_name_str.as_str()) {
-                let class_chain = current_vm_ptr()
-                    .and_then(|vm_ptr| unsafe { (*vm_ptr).superclass_chain_for_instance_value(value) });
+                let class_chain = current_vm_ptr().and_then(|vm_ptr| unsafe {
+                    (*vm_ptr).superclass_chain_for_instance_value(value)
+                });
                 crate::vm::type_compat::value_matches_user_class_name(
                     value,
                     type_name_str.as_str(),
@@ -898,8 +924,6 @@ fn native_isinstance_impl(args: &[Value]) -> Value {
         Value::DataSource(_) => type_name_lower == "datasource",
         Value::DataSourceResponse(_) => type_name_lower == "response",
         Value::HttpResponse(_) => type_name_lower == "http_response",
-        Value::WebPage(_) => type_name_lower == "web_page",
-        Value::WebElement(_) => type_name_lower == "web_element",
         Value::Enumerate { .. } => type_name_lower == "enumerate",
         Value::Iterable(_) => type_name_lower == "iterable",
         Value::Generator(_) => type_name_lower == "generator",
@@ -1039,8 +1063,23 @@ pub fn native_table_class(args: &[Value]) -> Value {
     Value::legacy_object(obj)
 }
 
-/// Constructor for raise ValueError("message"). Called as ValueError("..."); returns a Value whose to_string() is used for the exception message.
+/// Key of the error type in an error object built by an exception constructor (`ValueError("...")`).
+pub const ERROR_TYPE_KEY: &str = "__error_type";
+/// Key of the message in such an error object.
+pub const ERROR_MESSAGE_KEY: &str = "message";
+/// Key of the original thrown host object (e.g. a `net.error` instance) preserved on a
+/// `LangError::RuntimeError` so a matching `catch` variable binds the object, not a string.
+pub const ERROR_VALUE_KEY: &str = "__error_value";
+
+/// Constructor for `throw ValueError("message")`: an error object carrying its type, so a typed
+/// `catch ValueError e` matches it. `throw` uses its message.
 pub fn native_value_error_new(args: &[Value]) -> Value {
     let msg = args.get(0).map(|v| v.to_string()).unwrap_or_default();
-    Value::String(msg)
+    let mut obj = std::collections::HashMap::new();
+    obj.insert(
+        ERROR_TYPE_KEY.to_string(),
+        Value::String("ValueError".to_string()),
+    );
+    obj.insert(ERROR_MESSAGE_KEY.to_string(), Value::String(msg));
+    Value::legacy_object(obj)
 }

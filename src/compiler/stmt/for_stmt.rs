@@ -93,10 +93,7 @@ pub fn try_const_tuple_of_pairs(iterable: &Expr) -> Option<Vec<(i64, i64)>> {
     }
     let mut pairs = Vec::with_capacity(elements.len());
     for el in elements {
-        let Expr::TupleLiteral {
-            elements: pair, ..
-        } = el
-        else {
+        let Expr::TupleLiteral { elements: pair, .. } = el else {
             return None;
         };
         if pair.len() != 2 {
@@ -153,12 +150,10 @@ fn compile_const_pair_for_unroll(
         };
         let dr_const = ctx.chunk.add_constant(Value::Number(dr as f64));
         ctx.chunk.write_with_line(OpCode::Constant(dr_const), line);
-        ctx.chunk
-            .write_with_line(OpCode::StoreLocal(dr_slot), line);
+        ctx.chunk.write_with_line(OpCode::StoreLocal(dr_slot), line);
         let dc_const = ctx.chunk.add_constant(Value::Number(dc as f64));
         ctx.chunk.write_with_line(OpCode::Constant(dc_const), line);
-        ctx.chunk
-            .write_with_line(OpCode::StoreLocal(dc_slot), line);
+        ctx.chunk.write_with_line(OpCode::StoreLocal(dc_slot), line);
 
         let loop_context = LoopContext {
             continue_label: next_iter_label,
@@ -172,8 +167,7 @@ fn compile_const_pair_for_unroll(
         ctx.loop_contexts.pop();
 
         if i + 1 < pairs.len() {
-            ctx.labels
-                .mark_label(next_iter_label, ctx.chunk.code.len());
+            ctx.labels.mark_label(next_iter_label, ctx.chunk.code.len());
         }
     }
     ctx.labels.mark_label(loop_end_label, ctx.chunk.code.len());

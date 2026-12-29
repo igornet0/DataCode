@@ -1,0 +1,35 @@
+{
+  "created": {
+    "content_type": "application/json",
+    "json": {
+      "created": true
+    },
+    "location": "/users/4",
+    "status": 201,
+    "x-trace": "t-1"
+  },
+  "headers": {
+    "content_type": "application/json",
+    "json": {
+      "legacy": true
+    },
+    "status": 200,
+    "x-legacy": "1"
+  },
+  "html": {
+    "content_type": "text/html",
+    "status": 200,
+    "text": "<h1>Hello</h1>"
+  },
+  "plain": {
+    "content_type": "text/plain",
+    "status": 200,
+    "text": "plain response",
+    "x-plain": "1"
+  },
+  "redirect": {
+    "empty": true,
+    "location": "/",
+    "status": 307
+  }
+}

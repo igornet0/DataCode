@@ -29,6 +29,7 @@
 | 14 | [14-модули](14-модули/) | пакеты, `__lib__.dc` |
 | 15 | [15-datasource](15-datasource/) | HTTP / file / SQL / MongoDB DataSource |
 | 16 | [16-крипто](16-крипто/) | `sha256`, `random`, модуль `crypto` |
+| 16 | [16-web](16-web/) | `net.http` / `net.data`, `web.browser` через DataWeb |
 | 17 | [17-process-gpu](17-process-gpu/) | `system`: GPU, бенчмарки |
 | 18 | [18-debug](18-debug/) | `debug.operators()` |
 

@@ -74,6 +74,33 @@ datacode examples/en/05-functions/typed_functions.dc
 datacode examples/en/05-functions/stream_functions.dc
 ```
 
+### 6. `variadic_arguments.dc` - Variable number of arguments
+**Description**: Demonstrates `*args` / `**kwargs` parameters and `*` / `**` unpacking at the call site.
+
+**What you'll learn**:
+- Collecting extra positional arguments with `*args` and named ones with `**kwargs`
+- Combining regular parameters, defaults, `*args` and `**kwargs`
+- Spreading an array with `*` and an object with `**` in a call
+- Forwarding all arguments to another function
+
+**Run**:
+```bash
+datacode examples/en/04-functions/variadic_arguments.dc
+```
+
+### 7. `decorators.dc` - Decorators
+**Description**: Demonstrates function decorators with `@`.
+
+**What you'll learn**:
+- `@dec` — wrapping/replacing a function, bottom-up application order
+- Decorator factories `@make(5)` and decorators from objects `@registry.wrap`
+- Built-in `@cache` (memoization) and `net.api` HTTP routes (`App`, `Router`, `@router.get` / `@router.post`, `include_router`)
+
+**Run**:
+```bash
+datacode examples/en/04-functions/decorators.dc
+```
+
 ## 🎯 Concepts Covered
 
 ### Function Declaration

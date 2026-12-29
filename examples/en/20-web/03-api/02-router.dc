@@ -1,0 +1,26 @@
+# net.api — routers, route() and parameter templates (runnable, no network)
+
+from net import api
+
+app = api.App()
+
+# A router with a shared prefix and tags.
+router = api.Router(prefix = "/users", tags = "users")
+
+# route(method, path) is the generic form; get/post/... are shorthands.
+@router.get("/{id}")
+fn get_user(id) {
+    return { "id": id, "name": "Alex" }
+}
+
+@router.post("/{id}")
+fn update_user(id) {
+    return { "id": id, "updated": true }
+}
+
+# Attach the router to the app.
+app.include_router(router, prefix = "/api")
+
+print("typeof(router):", typeof(router))
+print("get_user:", get_user("7"))
+print("update_user:", update_user("7"))

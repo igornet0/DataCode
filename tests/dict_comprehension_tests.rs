@@ -1,7 +1,7 @@
 //! Dict comprehension `{ k: v for x in it [if c] }` and hashable object keys.
 
-use data_code::{run, Value};
 use data_code::common::numeric::IntValue;
+use data_code::{run, Value};
 
 fn assert_number(source: &str, expected: f64) {
     let actual = match run(source) {

@@ -6,19 +6,19 @@
 use std::cmp::Ordering;
 
 use crate::common::error::ErrorType;
+use crate::common::error::LangError;
 use crate::common::numeric::{cmp_numeric_values, IntValue};
 use crate::common::value::Value;
 use crate::common::value_ord::value_partial_cmp;
 use crate::common::value_store::{ValueCell, ValueId, ValueStore};
 use crate::common::TaggedValue;
-use crate::heapq::natives::{native_heapq_heappop, native_heapq_heappush, native_heapq_heappeek};
+use crate::heapq::natives::{native_heapq_heappeek, native_heapq_heappop, native_heapq_heappush};
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::memory::{push_stack_value_id, slot_to_value, value_cell_to_tagged};
 use crate::vm::stack;
 use crate::vm::store_convert::tagged_to_value_id;
-use crate::common::error::LangError;
 use crate::vm::types::VMStatus;
 
 struct SlotCmpCtx<'a> {
@@ -39,7 +39,6 @@ impl<'a> SlotCmpCtx<'a> {
             &slot_to_value(b, self.store, self.heavy),
         )
     }
-
 }
 
 /// Lexicographic compare for 2-slot heap items (`Array` or `Tuple` of two numerics) — A* `(f, node)`.
@@ -198,12 +197,16 @@ fn maybe_migrate_heap_id_to_flat(store: &mut ValueStore, heap_id: ValueId, heavy
     }
 }
 
-fn migrate_nested_to_flat(slots: &mut Vec<TaggedValue>, store: &mut ValueStore, heavy: &HeavyStore) {
+fn migrate_nested_to_flat(
+    slots: &mut Vec<TaggedValue>,
+    store: &mut ValueStore,
+    heavy: &HeavyStore,
+) {
     if slots.is_empty() || !is_nested_pair_heap(slots, store) {
         return;
     }
     let ctx = SlotCmpCtx { store, heavy };
-    let drained: Vec<TaggedValue> = slots.drain(..).collect();
+    let drained = std::mem::take(slots);
     let mut flat = Vec::with_capacity(drained.len() * 2);
     let mut recycle = Vec::new();
     for tv in drained {
@@ -232,9 +235,7 @@ fn coerce_flat_numeric(tv: TaggedValue, store: &ValueStore) -> Option<TaggedValu
         return Some(tv);
     }
     if tv.is_heap() {
-        return store
-            .get(tv.get_heap_id())
-            .and_then(value_cell_to_tagged);
+        return store.get(tv.get_heap_id()).and_then(value_cell_to_tagged);
     }
     None
 }
@@ -258,7 +259,8 @@ fn compact_heap_push_item(tv: TaggedValue, store: &mut ValueStore) -> TaggedValu
     for (i, kid) in pair.iter().enumerate() {
         match store.get(*kid) {
             Some(cell) => {
-                slots[i] = value_cell_to_tagged(cell).unwrap_or_else(|| TaggedValue::from_heap(*kid));
+                slots[i] =
+                    value_cell_to_tagged(cell).unwrap_or_else(|| TaggedValue::from_heap(*kid));
             }
             None => return tv,
         }
@@ -272,9 +274,21 @@ fn compact_heap_push_item(tv: TaggedValue, store: &mut ValueStore) -> TaggedValu
     TaggedValue::from_heap(arr_id)
 }
 
+#[inline]
 fn try_tagged_partial_cmp(a: TaggedValue, b: TaggedValue) -> Option<Ordering> {
+    // A* priorities are mostly `int` immediates: compare without building `Value`s.
+    if a.is_int() && b.is_int() {
+        return Some(a.get_i32().cmp(&b.get_i32()));
+    }
     if a.is_number() && b.is_number() {
         return a.get_f64().partial_cmp(&b.get_f64());
+    }
+    // NaN keeps the numeric sort-class ordering below.
+    if a.is_int() && b.is_number() && !b.get_f64().is_nan() {
+        return (a.get_i32() as f64).partial_cmp(&b.get_f64());
+    }
+    if a.is_number() && b.is_int() && !a.get_f64().is_nan() {
+        return a.get_f64().partial_cmp(&(b.get_i32() as f64));
     }
     if a.is_bool() && b.is_bool() {
         return Some(a.get_bool().cmp(&b.get_bool()));
@@ -307,14 +321,14 @@ fn try_tagged_partial_cmp(a: TaggedValue, b: TaggedValue) -> Option<Ordering> {
     }
 }
 
-fn array_slots<'a>(store: &'a ValueStore, id: ValueId) -> Option<&'a [TaggedValue]> {
+fn array_slots(store: &ValueStore, id: ValueId) -> Option<&[TaggedValue]> {
     match store.get(id)? {
         ValueCell::Array(v) => Some(v.as_slice()),
         _ => None,
     }
 }
 
-fn array_slots_mut<'a>(store: &'a mut ValueStore, id: ValueId) -> Option<&'a mut Vec<TaggedValue>> {
+fn array_slots_mut(store: &mut ValueStore, id: ValueId) -> Option<&mut Vec<TaggedValue>> {
     match store.get_mut(id)? {
         ValueCell::Array(v) => Some(v),
         _ => None,
@@ -392,7 +406,9 @@ fn heappush_nested(
             .ok_or_else(|| "TypeError: heappush() argument 1 must be an array".to_string())?;
         slots.push(item);
     }
-    let mut index = array_slots(store, heap_id).map(|s| s.len().saturating_sub(1)).unwrap_or(0);
+    let mut index = array_slots(store, heap_id)
+        .map(|s| s.len().saturating_sub(1))
+        .unwrap_or(0);
     while index > 0 {
         let parent = (index - 1) / 2;
         let ord = {
@@ -500,15 +516,14 @@ pub(crate) fn heappop_store(
     }
 }
 
+#[inline]
 fn compare_flat_pairs_in_slice(slots: &[TaggedValue], p: usize, q: usize) -> Ordering {
     let a0 = slots[2 * p];
     let a1 = slots[2 * p + 1];
     let b0 = slots[2 * q];
     let b1 = slots[2 * q + 1];
     match try_tagged_partial_cmp(a0, b0) {
-        Some(Ordering::Equal) | None => {
-            try_tagged_partial_cmp(a1, b1).unwrap_or(Ordering::Equal)
-        }
+        Some(Ordering::Equal) | None => try_tagged_partial_cmp(a1, b1).unwrap_or(Ordering::Equal),
         Some(ord) => ord,
     }
 }
@@ -538,7 +553,8 @@ fn sift_down_flat_pairs(slots: &mut [TaggedValue], mut pair_idx: usize, n_pairs:
         if left < n_pairs && compare_flat_pairs_in_slice(slots, left, smallest) == Ordering::Less {
             smallest = left;
         }
-        if right < n_pairs && compare_flat_pairs_in_slice(slots, right, smallest) == Ordering::Less {
+        if right < n_pairs && compare_flat_pairs_in_slice(slots, right, smallest) == Ordering::Less
+        {
             smallest = right;
         }
         if smallest == pair_idx {
@@ -643,7 +659,8 @@ pub(super) fn try_heapq_fast_path(
     let is_heappush = native_ptr == Some(native_heapq_heappush as *const ());
     let is_heappop = native_ptr == Some(native_heapq_heappop as *const ());
     let is_heappeek = native_ptr == Some(native_heapq_heappeek as *const ());
-    let is_heap_clear = native_ptr == Some(crate::heapq::natives::native_heapq_heap_clear as *const ());
+    let is_heap_clear =
+        native_ptr == Some(crate::heapq::natives::native_heapq_heap_clear as *const ());
     if !is_heappush && !is_heappop && !is_heappeek && !is_heap_clear {
         return None;
     }

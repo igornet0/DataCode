@@ -18,9 +18,7 @@ pub fn is_reserved_special_base(base: &str) -> bool {
 }
 
 pub fn is_special_method_name(name: &str) -> bool {
-    name.starts_with('@')
-        && name.len() > 1
-        && is_reserved_special_base(&name[1..])
+    name.starts_with('@') && name.len() > 1 && is_reserved_special_base(&name[1..])
 }
 
 pub fn special_method_mangled_suffix(name: &str) -> Option<String> {
@@ -62,7 +60,10 @@ fn validate_return_type(method: &Method, expected: &str, line: usize) -> Result<
     Ok(())
 }
 
-pub fn validate_special_method_signature(method: &Method, class_name: &str) -> Result<(), LangError> {
+pub fn validate_special_method_signature(
+    method: &Method,
+    class_name: &str,
+) -> Result<(), LangError> {
     let line = method.line;
     if !is_special_method_name(&method.name) {
         return Err(LangError::ParseError {
@@ -116,7 +117,8 @@ pub fn validate_special_method_signature(method: &Method, class_name: &str) -> R
                     file: None,
                 });
             }
-            if method.return_type.is_some() && !type_parts_is_bool_or_logic(method.return_type.as_ref())
+            if method.return_type.is_some()
+                && !type_parts_is_bool_or_logic(method.return_type.as_ref())
             {
                 return Err(LangError::ParseError {
                     message: format!("`{}` must return `bool` or `logic`", method.name),
@@ -144,7 +146,8 @@ pub fn validate_special_method_signature(method: &Method, class_name: &str) -> R
             }
             if method.return_type.is_some() && !type_parts_is("null", method.return_type.as_ref()) {
                 return Err(LangError::ParseError {
-                    message: "`@set` must return `null` when a return type is specified".to_string(),
+                    message: "`@set` must return `null` when a return type is specified"
+                        .to_string(),
                     line,
                     file: None,
                 });

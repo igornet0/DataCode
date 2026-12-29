@@ -142,6 +142,28 @@ datacode examples/en/10-plot/09-line-chart.dc
 datacode examples/en/10-plot/10-pie-chart.dc
 ```
 
+### 11. `11-save-chart.dc` - Saving a Chart to PNG
+**Description**: Demonstrates exporting charts and figures to PNG without opening a window. Works in headless mode on a server without `DISPLAY`/`WAYLAND_DISPLAY`.
+
+**What you'll learn**:
+- The `plot.save(path)` function for saving the current chart (`line`, `bar`, `pie`, `heatmap`)
+- The `plot.save(figure, path)` function for saving a figure from `plot.subplots()`
+- Sizes: a regular chart is 800×600, a figure is `figsize × 100`
+- Relative and absolute paths
+- Clear errors when there is no data or the file cannot be written
+- Running without a graphical environment: `--headless` or auto-detection
+
+**Run**:
+```bash
+# Normal run (with or without GUI)
+datacode examples/en/10-plot/11-save-chart.dc
+
+# Guaranteed headless (e.g. on a Debian server)
+env -u DISPLAY -u WAYLAND_DISPLAY datacode examples/en/10-plot/11-save-chart.dc --headless
+```
+
+**Result**: `line_chart.png` and `subplots.png` in the current directory.
+
 ## 🎯 Concepts Covered
 
 ### The plot Module

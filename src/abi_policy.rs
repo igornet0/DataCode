@@ -13,10 +13,7 @@ pub fn ensure_module_abi_compatible(module: &AbiVersion) -> Result<(), String> {
     if !abi_compatible(module, &DATACODE_ABI_VERSION) {
         return Err(format!(
             "abi_version {}.{} is not compatible with VM {}.{}",
-            module.major,
-            module.minor,
-            DATACODE_ABI_VERSION.major,
-            DATACODE_ABI_VERSION.minor
+            module.major, module.minor, DATACODE_ABI_VERSION.major, DATACODE_ABI_VERSION.minor
         ));
     }
     Ok(())

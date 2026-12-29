@@ -132,6 +132,21 @@ datacode-server app.dc --port 8080  # То же через бинарник data
 datacode --help            # Показать справку
 ```
 
+### Интроспекция модулей (какие модули реально есть в рантайме)
+```bash
+datacode --info                       # имя/версия/ABI рантайма + зарегистрированные модули
+datacode --info --json                # то же в JSON (modules: [...], module_count, abi_version)
+datacode --list-modules               # имена модулей, реально зарегистрированных в рантайме
+datacode --list-modules --json        # JSON: { "count": N, "modules": [ { "name", "version", "description", "category", "source", "exports" }, ... ] }
+datacode --module-info system         # метаданные одного модуля: версия, описание, категория, источник, экспорты
+datacode --module-info system --json  # то же в JSON
+datacode --module-info unknown        # Error: Module 'unknown' is not registered. (код выхода 1)
+datacode --lib path/to/libmath_native.dylib --module-info math_native   # нативный модуль по --lib
+datacode --base-dir <dir> --list-modules   # + нативные модули из <dir>, env/packages и DPM
+```
+
+Список модулей не хардкодится в CLI: он строится из реестра рантайма (встроенные модули, модули, включённые фичами сборки, и нативные/внешние библиотеки, фактически загруженные ABI-загрузчиком). Модуль, который есть только в исходниках, но не зарегистрирован в рантайме, в выводе не появляется. Для записи `fn __main__(json, ...)` флаги `--json`/`--info` после пути к `.dc`-скрипту остаются аргументами скрипта, а не командами интроспекции.
+
 ### Режим разработки
 ```bash
 cargo run                  # Запустить интерактивный REPL
@@ -159,6 +174,11 @@ echo 'print("Hello, DataCode!")' > hello.dc
 echo 'global arr = [1, 2, 3]
 print("Array:", arr)
 print("First element:", arr[0])' > arrays.dc
+
+# Чтение ввода пользователя
+echo 'name = input("Имя: ")
+print("Привет, " + name)' > input.dc
+datacode input.dc          # введите имя в терминале
 
 # Выполните файлы
 datacode hello.dc          # (после глобальной установки)
@@ -841,7 +861,7 @@ cargo run examples/ru/09-создание\ модели\ данных/05-table-j
 - **[docs/ru/2-язык/таблицы/](docs/ru/2-язык/таблицы/README.md)** — таблицы и JOIN
 - **[docs/ru/2-язык/сервисы/websocket-сервер.md](docs/ru/2-язык/сервисы/websocket-сервер.md)** — WebSocket
 - **[docs/ru/2-язык/модули/system/](docs/ru/2-язык/модули/system/README.md)** — модуль `system`; [English](docs/en/system-lib/README.md)
-- **HTTP сервер (datacode-server)** — маршрутизация `@route("METHOD", "/path")`, Request/Response, примеры в [sandbox/web_api](sandbox/web_api), Nginx: [packaging/nginx](packaging/nginx)
+- **HTTP сервер (datacode-server)** — маршрутизация через `net.api` (`App`, `Router`, `@router.get`/`@router.post`, `include_router`), Request/Response, примеры в [sandbox/web_api](sandbox/web_api), Nginx: [packaging/nginx](packaging/nginx)
 
 ---
 

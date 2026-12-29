@@ -75,20 +75,16 @@ fn export_writes_pragma_and_metadata() {
     let conn = Connection::open(&path).unwrap();
 
     let ver: i64 = conn
-        .query_row(
-            "SELECT version FROM _datacode_version LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT version FROM _datacode_version LIMIT 1", [], |r| {
+            r.get(0)
+        })
         .expect("version row");
     assert_eq!(ver, SCHEMA_VERSION);
 
     let mut types: HashMap<String, String> = HashMap::new();
     let mut stmt = conn.prepare("PRAGMA table_info(events)").unwrap();
     let rows = stmt
-        .query_map([], |r| {
-            Ok((r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-        })
+        .query_map([], |r| Ok((r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
         .unwrap();
     for row in rows {
         let (name, ty) = row.unwrap();
@@ -119,7 +115,10 @@ fn export_writes_pragma_and_metadata() {
         let (col, dc, sql) = row.unwrap();
         meta.insert(col, (dc, sql));
     }
-    assert_eq!(meta.get("day").map(|(a, b)| (a.as_str(), b.as_str())), Some(("date", "DATE")));
+    assert_eq!(
+        meta.get("day").map(|(a, b)| (a.as_str(), b.as_str())),
+        Some(("date", "DATE"))
+    );
     assert_eq!(
         meta.get("ts").map(|(a, b)| (a.as_str(), b.as_str())),
         Some(("datetime", "DATETIME"))
@@ -161,25 +160,23 @@ fn engine_roundtrip_date_duration_null() {
     export_single_table(&table, &path, "rt").unwrap();
 
     let url = format!("sqlite:{}", path.display());
-    let mut engine = DatabaseEngine::from_url(
-        url,
-        false,
-        false,
-        1,
-        0,
-        None,
-        HashMap::new(),
-    )
-    .unwrap();
+    let mut engine =
+        DatabaseEngine::from_url(url, false, false, 1, 0, None, HashMap::new()).unwrap();
     let out = engine
-        .query("SELECT day, ts, span, maybe FROM rt ORDER BY maybe IS NOT NULL, maybe", &[])
+        .query(
+            "SELECT day, ts, span, maybe FROM rt ORDER BY maybe IS NOT NULL, maybe",
+            &[],
+        )
         .unwrap();
     assert_eq!(out.len(), 2);
 
     let row0 = out.get_row(0).expect("row0");
     match &row0[0] {
         Value::Date(d) => {
-            assert_eq!(d.with_timezone(&Utc).date_naive(), day.with_timezone(&Utc).date_naive());
+            assert_eq!(
+                d.with_timezone(&Utc).date_naive(),
+                day.with_timezone(&Utc).date_naive()
+            );
         }
         other => panic!("day expected Date, got {:?}", other),
     }
@@ -201,10 +198,7 @@ fn datetime_utc_canonical_on_disk() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("canon.db");
     let ts = utc_dt(2026, 8, 3, 12, 0, 0);
-    let table = Table::from_data(
-        vec![vec![Value::Date(ts)]],
-        Some(vec!["ts".into()]),
-    );
+    let table = Table::from_data(vec![vec![Value::Date(ts)]], Some(vec!["ts".into()]));
     export_single_table(&table, &path, "t").unwrap();
     let conn = Connection::open(&path).unwrap();
     let stored: String = conn
@@ -234,16 +228,8 @@ fn legacy_db_without_metadata_uses_declared_fallback() {
     }
 
     let url = format!("sqlite:{}", path.display());
-    let mut engine = DatabaseEngine::from_url(
-        url,
-        false,
-        false,
-        1,
-        0,
-        None,
-        HashMap::new(),
-    )
-    .unwrap();
+    let mut engine =
+        DatabaseEngine::from_url(url, false, false, 1, 0, None, HashMap::new()).unwrap();
     let out = engine
         .query("SELECT label, day, ts FROM legacy", &[])
         .unwrap();
@@ -347,7 +333,9 @@ fn export_sniffs_string_iso_and_numbers() {
     assert_eq!(ts_meta, "datetime");
 
     let stored: String = conn
-        .query_row("SELECT ts FROM source_data WHERE row_id = 1", [], |r| r.get(0))
+        .query_row("SELECT ts FROM source_data WHERE row_id = 1", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert!(stored.ends_with('Z'), "canonical UTC: {}", stored);
 }

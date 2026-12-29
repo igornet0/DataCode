@@ -39,17 +39,11 @@ where
         let right = 2 * index + 2;
         let mut smallest = index;
 
-        if left < n {
-            match cmp(heap[left], heap[smallest])? {
-                Ordering::Less => smallest = left,
-                _ => {}
-            }
+        if left < n && cmp(heap[left], heap[smallest])? == Ordering::Less {
+            smallest = left;
         }
-        if right < n {
-            match cmp(heap[right], heap[smallest])? {
-                Ordering::Less => smallest = right,
-                _ => {}
-            }
+        if right < n && cmp(heap[right], heap[smallest])? == Ordering::Less {
+            smallest = right;
         }
 
         if smallest == index {
@@ -62,7 +56,11 @@ where
 }
 
 /// Push `item` onto the heap (sift-up). Returns error message on incomparable elements.
-pub fn heappush<F>(heap: &mut Vec<TaggedValue>, item: TaggedValue, cmp: &mut F) -> Result<(), String>
+pub fn heappush<F>(
+    heap: &mut Vec<TaggedValue>,
+    item: TaggedValue,
+    cmp: &mut F,
+) -> Result<(), String>
 where
     F: FnMut(TaggedValue, TaggedValue) -> Result<Ordering, String>,
 {

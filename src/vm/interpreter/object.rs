@@ -10,6 +10,7 @@ use crate::common::{
     value_store::{ValueCell, ValueId, ValueStore},
 };
 use crate::vm::exceptions::ExceptionHandler;
+use crate::vm::execution_context::RestoreVmCallContextGuard;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::native_loader::call_abi_native;
@@ -17,7 +18,6 @@ use crate::vm::stack;
 use crate::vm::store_convert::tagged_to_value_id;
 use crate::vm::store_convert::{load_value, object_map_upsert, store_value};
 use crate::vm::types::VMStatus;
-use crate::vm::execution_context::RestoreVmCallContextGuard;
 use crate::vm::vm::{current_vm_ptr, Vm};
 
 use super::helpers::pop_to_value_id;
@@ -28,10 +28,13 @@ pub(crate) fn plugin_opaque_len_via_plugin_call(opaque: &Value) -> Option<Value>
     if !matches!(opaque, Value::PluginOpaque { .. }) {
         return None;
     }
+    let Value::PluginOpaque { tag, .. } = opaque else {
+        return None;
+    };
     let vm_ptr = current_vm_ptr()?;
     unsafe {
         let vm = &*vm_ptr;
-        let native_idx = vm.plugin_call_native?;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
         let builtin_count = vm.builtin_natives_count();
         let abi = vm.get_abi_natives();
         if native_idx < builtin_count || native_idx >= builtin_count + abi.len() {
@@ -46,6 +49,80 @@ pub(crate) fn plugin_opaque_len_via_plugin_call(opaque: &Value) -> Option<Value>
             return None;
         }
         Some(v)
+    }
+}
+
+/// Optional plugin convention: `native_plugin_call(opaque, "__html__")` returns
+/// the opaque rendered as HTML.
+///
+/// `net.data.table(page)` uses it so a browser page/element can be a table
+/// source without DataCode knowing which plugin owns the opaque tag.
+pub(crate) fn plugin_opaque_html_via_plugin_call(opaque: &Value) -> Option<String> {
+    let Value::PluginOpaque { tag, .. } = opaque else {
+        return None;
+    };
+    let vm_ptr = current_vm_ptr()?;
+    unsafe {
+        let vm = &*vm_ptr;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
+        let builtin_count = vm.builtin_natives_count();
+        let abi = vm.get_abi_natives();
+        if native_idx < builtin_count || native_idx >= builtin_count + abi.len() {
+            return None;
+        }
+        let v = call_abi_native(
+            abi[native_idx - builtin_count],
+            &[opaque.clone(), Value::String("__html__".to_string())],
+            Some((vm.value_store(), vm.heavy_store())),
+        );
+        if crate::vm::native_loader::take_last_abi_error().is_some() {
+            return None;
+        }
+        match v {
+            Value::String(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+/// Materializes an indexable plugin opaque (e.g. an ML dataset) for `for ... in`:/// `native_plugin_call(opaque, "len")`, then `native_plugin_call(opaque, i)` for each index.
+/// `None` when the plugin does not report a length for this opaque.
+pub(crate) fn plugin_opaque_items_via_plugin_call(
+    opaque: &Value,
+) -> Option<Result<Vec<Value>, LangError>> {
+    let len = match plugin_opaque_len_via_plugin_call(opaque)? {
+        Value::Number(n) => n,
+        Value::Int(crate::common::numeric::IntValue::Finite(i)) => i as f64,
+        Value::Float(f) => f.as_f64()?,
+        _ => return None,
+    };
+    // Reject negative lengths and NaN; `+inf` is left to the allocation below.
+    if len.is_nan() || len < 0.0 {
+        return None;
+    }
+    let Value::PluginOpaque { tag, .. } = opaque else {
+        return None;
+    };
+    let vm_ptr = current_vm_ptr()?;
+    unsafe {
+        let vm = &*vm_ptr;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
+        let builtin_count = vm.builtin_natives_count();
+        let abi = vm.get_abi_natives();
+        let native = *abi.get(native_idx.checked_sub(builtin_count)?)?;
+        let mut items = Vec::with_capacity(len as usize);
+        for i in 0..len as usize {
+            let v = call_abi_native(
+                native,
+                &[opaque.clone(), Value::Number(i as f64)],
+                Some((vm.value_store(), vm.heavy_store())),
+            );
+            if let Some(e) = crate::vm::native_loader::take_last_abi_error() {
+                return Some(Err(e));
+            }
+            items.push(v);
+        }
+        Some(Ok(items))
     }
 }
 
@@ -149,8 +226,7 @@ pub fn op_make_set(
 ) -> Result<VMStatus, LangError> {
     let mut smap = SetMap::with_capacity(count);
     for _ in 0..count {
-        let elem_id =
-            pop_to_value_id(stack, frames, exception_handlers, value_store, heavy_store)?;
+        let elem_id = pop_to_value_id(stack, frames, exception_handlers, value_store, heavy_store)?;
         let elem = load_value(elem_id, value_store, heavy_store);
         if !crate::common::type_model::is_hashable_value(&elem) {
             return Err(ExceptionHandler::runtime_error(
@@ -185,13 +261,7 @@ pub fn op_make_set_dynamic(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    let count_tv = stack::pop(
-        stack,
-        frames,
-        exception_handlers,
-        value_store,
-        heavy_store,
-    )?;
+    let count_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let count = if count_tv.is_number() {
         count_tv.get_f64() as usize
     } else if count_tv.is_int() {
@@ -203,7 +273,15 @@ pub fn op_make_set_dynamic(
             line,
         ));
     };
-    op_make_set(count, line, stack, frames, exception_handlers, value_store, heavy_store)
+    op_make_set(
+        count,
+        line,
+        stack,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+    )
 }
 
 pub fn op_unpack_object(
@@ -217,17 +295,26 @@ pub fn op_unpack_object(
 ) -> Result<VMStatus, LangError> {
     let obj_id = pop_to_value_id(stack, frames, exception_handlers, value_store, heavy_store)?;
     let pairs: Vec<(String, ValueId)> = match value_store.get(obj_id) {
-        Some(ValueCell::Object(m)) => m
-            .iter_entries()
-            .map(|(_, kid, vid)| {
-                let k = match load_value(kid, value_store, heavy_store) {
-                    Value::String(s) => s,
-                    Value::Number(n) => format!("{}", n),
-                    other => format!("{:?}", other),
-                };
-                (k, vid)
-            })
-            .collect(),
+        Some(ValueCell::Object(m)) => {
+            let integral: Vec<(i64, crate::common::integral_map::IntegralSlot)> =
+                m.iter_integral_entries().collect();
+            let mut pairs: Vec<(String, ValueId)> = m
+                .iter_entries()
+                .map(|(_, kid, vid)| {
+                    let k = match load_value(kid, value_store, heavy_store) {
+                        Value::String(s) => s,
+                        Value::Number(n) => format!("{}", n),
+                        other => format!("{:?}", other),
+                    };
+                    (k, vid)
+                })
+                .collect();
+            for (canonical, slot) in integral {
+                let vid = crate::vm::memory::integral_slot_to_value_id(slot, value_store);
+                pairs.push((format!("{}", canonical), vid));
+            }
+            pairs
+        }
         _ => {
             let val = load_value(obj_id, value_store, heavy_store);
             if let Value::Object(rc) = &val {
@@ -698,7 +785,10 @@ pub fn op_clone(
     let cloned = match crate::vm::deep_copy::deep_copy(&value, value_store, heavy_store) {
         Ok(v) => v,
         Err(msg) => {
-            let line = frames.last().map(|f| f.function.chunk.get_line(f.ip)).unwrap_or(0);
+            let line = frames
+                .last()
+                .map(|f| f.function.chunk.get_line(f.ip))
+                .unwrap_or(0);
             let error = ExceptionHandler::runtime_error(&frames, msg, line);
             return match ExceptionHandler::handle_exception(
                 stack,

@@ -1,13 +1,7 @@
 # Selection sort — O(n²), unstable
 
-fn array_copy(arr: list) -> list {
-    copy = []
-    for x in arr { copy.push(x) }
-    return copy
-}
-
 fn selection_sort(arr: list[int]) -> list[int] {
-    a = array_copy(arr)
+    a = copy(arr)
     n = len(a)
 
     for i in range(n) {

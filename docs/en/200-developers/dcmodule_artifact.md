@@ -22,8 +22,12 @@ Minimum fields:
 | `version` | Artifact version string. |
 | `abi_version` | `{ "major": N, "minor": M }` — must satisfy `datacode_abi::abi_compatible` with the VM. |
 | `library` | *or* `targets` — relative path(s) to the native library inside the zip. |
+| `description` | *Optional.* Human-readable module description used by `--module-info` when the native descriptor has no ABI 1.17 metadata. |
+| `category` | *Optional.* Module category (e.g. `math`) used by `--module-info` when the native descriptor has no ABI 1.17 metadata. |
 
 Either `library` (single path) or `targets` (per-target triple → path) must be present. If both exist, the host resolves the library by matching `targets` to the current target triple; if there is no match, `library` is used as fallback.
+
+Module metadata is primarily supplied by the native descriptor itself: ABI 1.17+ `AbiModuleDescriptor.metadata` (`description`, `version`, `category` — see `ModuleBuilder::description/version/category` in the SDK). Manifest `description`/`category` are a fallback only. The module is registered in the runtime registry under the name declared by the descriptor; if the archive manifest `name` differs, no second module entry is created.
 
 JSON Schema: [`schemas/dcmodule-manifest.schema.json`](../../../../schemas/dcmodule-manifest.schema.json).
 

@@ -34,13 +34,24 @@ print(v[-1])      # 30
 
 ```
 
+Index assignment updates the original array, including nested lists and objects stored in the array:
+
+```dc
+v[0] = 99
+v[-1] = 7
+matrix = [[1, 2], [3, 4]]
+matrix[0][1] = 10
+tasks = [{"done": false}]
+tasks[0].done = true
+```
+
 **Slices** with step — see [0-syntax/arrays](../../0-syntax/03-arrays.md#slices-arrstartstopstep); implemented in `array_ops.rs`.
 
 ### Methods `arr["name"]`
 
 Names match **global** functions:
 
-`push`, `pop`, `unique`, `reverse`, `sort`, `sum`, `average`, `count`, `any`, `all`, `chunk`.
+`push`, `pop`, `clear`, `insert`, `remove`, `index`, `unique`, `reverse`, `sort`, `sum`, `average`, `count`, `any`, `all`, `chunk`.
 
 Both styles are equivalent in meaning:
 
@@ -58,6 +69,7 @@ More examples: `examples/en/03-data-types/arrays.dc`.
 
 - creation: `array`, `array_with_capacity`, `range`;
 - size and aggregates: `len`, `sum`, `average`, `count`, `min`, `max`, `unique`, `reverse`, `sort`, `any`, `all`;
+- search and mutation: `index`, `insert`, `remove`, `clear`;
 - **`map`**, **`filter`**, **`reduce`** — only for array or array slice (not tuple);
 - **`enum(array)`** — see section below;
 - **`chunk(arr, n)`** — split into chunks of length `n`.
@@ -70,7 +82,9 @@ Aggregates **`sum`**, **`average`**, **`unique`** also accept a **table column**
 
 Looks like an array for `typeof` (**`"array"`**), but points to **part** of another array. Useful after operations like `chunk` on a slice — without extra copying.
 
-Same methods: `push`, `pop`, …, `chunk`.
+Read-only methods such as `index`, `count`, `sum`, and `chunk` operate on the window.
+
+Mutating methods (`clear`, `insert`, `remove`) materialize an **independent array** from the window and leave the source collection unchanged. Assigning a slice (`view = base[:]`) already copies; a live view appears as a function parameter or as the receiver of a method call on a slice expression (`base[1:4].insert(0, 99)`).
 
 ---
 
@@ -93,6 +107,11 @@ Accessing **`e[i]`** on the result of `enum` yields a **tuple** of two elements:
 |------|---------|
 | Append | `push(arr, x)` or `arr.push(x)` |
 | Pop from end | `pop(arr)` |
+| Insert at index | `arr.insert(i, x)` |
+| Remove first match | `arr.remove(x)` |
+| Clear all elements | `arr.clear()` |
+| Index of first match | `arr.index(x)` |
+| Count matches | `arr.count(x)` or `count(arr, x)` |
 | Any truthy element? | `any(arr)` |
 | All elements truthy? | `all(arr)` |
 | Transform each element | `map(arr, f)` |

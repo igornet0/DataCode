@@ -2,9 +2,8 @@
 
 #[cfg(test)]
 mod tests {
-    use data_code::common::error::ErrorType;
     use data_code::common::numeric::IntValue;
-    use data_code::{run, LangError, Value};
+    use data_code::{run, Value};
 
     fn run_ok(source: &str) -> Value {
         run(source).unwrap_or_else(|e| panic!("unexpected error: {:?}", e))
@@ -15,18 +14,6 @@ mod tests {
             Value::Int(IntValue::Finite(n)) => assert_eq!(n, expected),
             Value::Number(n) if n == expected as f64 => {}
             other => panic!("expected int {}, got {:?}", expected, other),
-        }
-    }
-
-    fn assert_error_type(source: &str, expected: ErrorType) {
-        let err = run(source).unwrap_err();
-        match err {
-            LangError::RuntimeError {
-                error_type: Some(et),
-                ..
-            } => assert_eq!(et, expected),
-            LangError::ParseError { .. } if expected == ErrorType::TypeError => {}
-            e => panic!("expected {:?}, got {:?}", expected, e),
         }
     }
 

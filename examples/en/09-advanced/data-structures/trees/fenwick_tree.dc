@@ -63,7 +63,7 @@ fn inversion_count(arr: array[int]) -> int {
     """
     if len(arr) <= 1: return 0
 
-    sorted_vals = sort(array_copy(arr))
+    sorted_vals = sort(copy(arr))
     rank = {}
     r = 1
     for v in sorted_vals {
@@ -81,12 +81,6 @@ fn inversion_count(arr: array[int]) -> int {
         ft.add(idx - 1, 1)
     }
     return inv
-}
-
-fn array_copy(arr: array) -> array {
-    copy = []
-    for x in arr { copy.push(x) }
-    return copy
 }
 
 fn __main__() {

@@ -71,18 +71,12 @@ fn min_with_key_returns_element_with_min_key() {
 
 #[test]
 fn min_named_key_kwarg() {
-    assert_number_near(
-        r#"min([-2, -1, -3], key=fn(y)=>abs(y))"#,
-        -1.0,
-    );
+    assert_number_near(r#"min([-2, -1, -3], key=fn(y)=>abs(y))"#, -1.0);
 }
 
 #[test]
 fn min_lazy_mapped_iterable_by_key_abs() {
-    assert_number_near(
-        r#"min(map([-2, -1, -3], fn(x)=>x), fn(y)=>abs(y))"#,
-        -1.0,
-    );
+    assert_number_near(r#"min(map([-2, -1, -3], fn(x)=>x), fn(y)=>abs(y))"#, -1.0);
 }
 
 #[test]

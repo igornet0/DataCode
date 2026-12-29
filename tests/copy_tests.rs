@@ -186,11 +186,10 @@ fn set_copy_matches_global_copy() {
 
 #[test]
 fn copy_function_type_error() {
-    match run(
-        r#"
+    match run(r#"
         copy(print)
-        "#,
-    ) {
+        "#)
+    {
         Err(_) => {}
         Ok(v) => panic!("expected error, got {:?}", v),
     }

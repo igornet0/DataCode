@@ -40,16 +40,11 @@ mod tests {
         rows.collect::<Result<Vec<_>, _>>().expect("pragma rows")
     }
 
-    fn assert_fk(
-        conn: &Connection,
-        table: &str,
-        from_col: &str,
-        ref_table: &str,
-        to_col: &str,
-    ) {
+    fn assert_fk(conn: &Connection, table: &str, from_col: &str, ref_table: &str, to_col: &str) {
         let fks = pragma_foreign_keys(conn, table);
         assert!(
-            fks.iter().any(|(from, rt, to)| from == from_col && rt == ref_table && to == to_col),
+            fks.iter()
+                .any(|(from, rt, to)| from == from_col && rt == ref_table && to == to_col),
             "expected FK {table}.{from_col} -> {ref_table}({to_col}), got {fks:?}",
         );
     }
@@ -511,8 +506,20 @@ mod tests {
 
     fn assert_platform_document_fks(conn: &Connection) {
         assert_fk(conn, "document_tables", "document_id", "documents", "id");
-        assert_fk(conn, "document_table_cells", "document_id", "documents", "id");
-        assert_fk(conn, "document_field_values", "document_id", "documents", "id");
+        assert_fk(
+            conn,
+            "document_table_cells",
+            "document_id",
+            "documents",
+            "id",
+        );
+        assert_fk(
+            conn,
+            "document_field_values",
+            "document_id",
+            "documents",
+            "id",
+        );
         assert_fk(conn, "documents", "author_id", "employees", "id");
     }
 

@@ -1,5 +1,5 @@
 use crate::dcp::binary::BinaryReader;
-use crate::dcp::constants::{DCP_MAGIC, HEADER_SIZE, is_supported_version};
+use crate::dcp::constants::{is_supported_version, DCP_MAGIC, HEADER_SIZE};
 use crate::dcp::error::DcpError;
 
 #[derive(Debug, Clone)]

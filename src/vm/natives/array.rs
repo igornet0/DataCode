@@ -2,10 +2,12 @@
 
 use crate::common::error::LangError;
 use crate::common::numeric::{integer_value_as_i64_if_whole, numeric_sort_class, SortAtom};
-use crate::common::value::{ChunkSource, IterableInner, Value};
+use crate::common::value::{ArrayViewSource, ChunkSource, IterableInner, Value};
 use crate::vm::array_view::materialize_array_view;
 use crate::vm::host::HostFunction;
-use crate::vm::iterable::{coerce_to_iterable_value, iterable_materialize_capacity_hint, iterable_next};
+use crate::vm::iterable::{
+    coerce_to_iterable_value, iterable_materialize_capacity_hint, iterable_next,
+};
 use crate::vm::native_loader::{call_abi_native, clear_last_abi_error, take_last_abi_error};
 use crate::vm::vm::{current_vm_ptr, with_current_stores};
 use std::cell::RefCell;
@@ -14,13 +16,13 @@ use std::rc::Rc;
 
 /// `sum` / `average` on plugin tensors: delegate to `ml` via `native_plugin_call(_, "sum"|"mean")`.
 fn plugin_opaque_sum_or_mean_via_abi(arg: &Value, op: &str) -> Option<Value> {
-    let Value::PluginOpaque { .. } = arg else {
+    let Value::PluginOpaque { tag, .. } = arg else {
         return None;
     };
     let vm_ptr = current_vm_ptr()?;
     unsafe {
         let vm = &*vm_ptr;
-        let native_idx = vm.plugin_call_native?;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
         let builtin_count = vm.builtin_natives_count();
         let abi = vm.get_abi_natives();
         if native_idx < builtin_count || native_idx >= builtin_count + abi.len() {
@@ -37,6 +39,105 @@ fn plugin_opaque_sum_or_mean_via_abi(arg: &Value, op: &str) -> Option<Value> {
             return None;
         }
         Some(v)
+    }
+}
+
+/// Logical element equality for array methods and membership (`in`).
+///
+/// Keeps literal `Value` equality as the base while canonicalizing whole numeric values so
+/// `1`, `1.0`, and integral numeric representations compare consistently.
+pub(crate) fn array_element_eq(left: &Value, right: &Value) -> bool {
+    if let (Some(a), Some(b)) = (
+        integer_value_as_i64_if_whole(left),
+        integer_value_as_i64_if_whole(right),
+    ) {
+        return a == b;
+    }
+    left == right
+}
+
+#[derive(Clone)]
+pub(crate) enum ArrayViewSnapshotSource {
+    Store {
+        base_id: crate::common::value_store::ValueId,
+    },
+    Heap {
+        vec: Rc<RefCell<Vec<Value>>>,
+    },
+}
+
+impl ArrayViewSnapshotSource {
+    pub(crate) fn from_view(av: &crate::common::value::ArrayViewData) -> Self {
+        match &av.source {
+            ArrayViewSource::Store { base_id } => Self::Store { base_id: *base_id },
+            ArrayViewSource::Heap(vec) => Self::Heap {
+                vec: Rc::clone(vec),
+            },
+        }
+    }
+
+    fn materialize(
+        &self,
+        offset: usize,
+        length: usize,
+        store: &crate::common::value_store::ValueStore,
+        heap: &crate::vm::heavy_store::HeavyStore,
+    ) -> Vec<Value> {
+        match self {
+            Self::Store { base_id } => match store.get(*base_id) {
+                Some(crate::common::value_store::ValueCell::Array(slots)) => (0..length)
+                    .map(|i| {
+                        slots
+                            .get(offset + i)
+                            .map(|&slot| crate::vm::store_convert::slot_to_value(slot, store, heap))
+                            .unwrap_or(Value::Null)
+                    })
+                    .collect(),
+                _ => vec![Value::Null; length],
+            },
+            Self::Heap { vec } => {
+                let b = vec.borrow();
+                (0..length)
+                    .map(|i| b.get(offset + i).cloned().unwrap_or(Value::Null))
+                    .collect()
+            }
+        }
+    }
+}
+
+/// Create mutable array storage snapshot for view arguments.
+///
+/// Store-backed views stay linked to their source array cell when it is still an ordinary array;
+/// if the view is stale or points at a non-array cell, return an independent materialized array.
+pub(crate) fn materialize_view_for_mutation(av: &crate::common::value::ArrayViewData) -> Value {
+    if let ArrayViewSource::Store { base_id } = av.source {
+        return with_current_stores(|store, heap| {
+            if let Some(crate::common::value_store::ValueCell::Array(slots)) = store.get(base_id) {
+                if av.offset.saturating_add(av.length) <= slots.len() {
+                    return Value::Array(Rc::new(RefCell::new(
+                        (0..av.length)
+                            .map(|i| {
+                                crate::vm::store_convert::slot_to_value(
+                                    slots[av.offset + i],
+                                    store,
+                                    heap,
+                                )
+                            })
+                            .collect(),
+                    )));
+                }
+            }
+            materialize_array_view(av, store, heap)
+        });
+    }
+    with_current_stores(|store, heap| materialize_array_view(av, store, heap))
+}
+
+fn clone_array_cow_if_shared(a: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Vec<Value>>> {
+    if Rc::strong_count(a) > 1 {
+        Rc::new(RefCell::new(a.borrow().iter().cloned().collect()))
+    } else {
+        Rc::clone(a)
     }
 }
 
@@ -58,7 +159,7 @@ pub fn native_push(args: &[Value]) -> Value {
     }
 
     if matches!(args.first(), Some(Value::ObjectFieldList { .. })) {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "ReadOnlyError: cannot modify read-only dict keys/values view".to_string(),
         );
         return Value::Null;
@@ -74,9 +175,9 @@ pub fn native_push(args: &[Value]) -> Value {
         }
         Value::ArrayView(av) => {
             // Срез (`queue[1:]`) — ArrayView; материализуем, дописываем элемент, возвращаем новый Array
-            let Value::Array(a) = with_current_stores(|store, heap| {
-                materialize_array_view(av, store, heap)
-            }) else {
+            let Value::Array(a) =
+                with_current_stores(|store, heap| materialize_array_view(av, store, heap))
+            else {
                 return Value::Null;
             };
             a.borrow_mut().push(item);
@@ -86,14 +187,265 @@ pub fn native_push(args: &[Value]) -> Value {
     }
 }
 
-/// `pop(array [, idx])` — remove element at `idx` (default `-1`, Python-style negative indices).
+/// `arr.clear()` — drop every element and keep the same array object when possible.
+///
+/// [`Value::ArrayView`] is a window into another array: clearing the view materializes an
+/// independent empty array and leaves the source collection unchanged.
+pub fn native_array_clear(args: &[Value]) -> Value {
+    if args.is_empty() {
+        return Value::Null;
+    }
+    if matches!(args.first(), Some(Value::ObjectFieldList { .. })) {
+        crate::infra::runtime_state::set_native_error(
+            "ReadOnlyError: cannot modify read-only dict keys/values view".to_string(),
+        );
+        return Value::Null;
+    }
+    let arr = match &args[0] {
+        Value::Array(a) => clone_array_cow_if_shared(a),
+        Value::ArrayView(av) => {
+            let Some(Value::Array(a)) =
+                with_current_stores(|store, heap| Some(materialize_array_view(av, store, heap)))
+            else {
+                return Value::Null;
+            };
+            a
+        }
+        _ => return Value::Null,
+    };
+    arr.borrow_mut().clear();
+    Value::Array(arr)
+}
+
+pub fn native_array_index(args: &[Value]) -> Value {
+    if args.len() < 2 {
+        return Value::Number(-1.0);
+    }
+    let value = &args[1];
+    let start_arg = args.get(2).filter(|v| !matches!(v, Value::Null));
+    let stop_arg = args.get(3).filter(|v| !matches!(v, Value::Null));
+    let parse_bound = |v: Option<&Value>, name: &str, default: i64| -> Result<i64, ()> {
+        let Some(v) = v else {
+            return Ok(default);
+        };
+        match integer_value_as_i64_if_whole(v) {
+            Some(i) => Ok(i),
+            None => {
+                crate::infra::runtime_state::set_native_error(format!(
+                    "TypeError: index() {name} must be an integer"
+                ));
+                Err(())
+            }
+        }
+    };
+    let start = match parse_bound(start_arg, "start", 0) {
+        Ok(v) => v,
+        Err(()) => return Value::Number(-1.0),
+    };
+    let stop = match parse_bound(stop_arg, "stop", i64::MAX) {
+        Ok(v) => v,
+        Err(()) => return Value::Number(-1.0),
+    };
+
+    let resolve_bounds = |len: usize| -> (usize, usize) {
+        let n = len as i64;
+        let s = if start < 0 {
+            (n + start).max(0) as usize
+        } else {
+            start.min(n) as usize
+        };
+        let e = if stop < 0 {
+            (n + stop).max(0) as usize
+        } else {
+            stop.min(n) as usize
+        };
+        (s, e.max(s))
+    };
+
+    let search_slice = |items: &[Value], s: usize, e: usize| -> Option<Value> {
+        items[s..e]
+            .iter()
+            .position(|item| array_element_eq(item, value))
+            .map(|offset| Value::Number((s + offset) as f64))
+    };
+
+    let resolve_column_range =
+        |table: &Rc<RefCell<crate::common::table::Table>>, column_name: &str| -> (usize, usize) {
+            let t = table.borrow();
+            let len = crate::vm::table_ops::column_len(&*t, column_name).unwrap_or(0);
+            resolve_bounds(len)
+        };
+
+    match &args[0] {
+        Value::Array(arr) => {
+            let arr_ref = arr.borrow();
+            let (s, e) = resolve_bounds(arr_ref.len());
+            search_slice(&arr_ref, s, e).unwrap_or_else(|| {
+                crate::infra::runtime_state::set_native_error(
+                    "ValueError: array.index(x): x not in array".to_string(),
+                );
+                Value::Number(-1.0)
+            })
+        }
+        Value::ArrayView(av) => {
+            let snapshot = ArrayViewSnapshotSource::from_view(av);
+            let found = with_current_stores(|store, heap| {
+                let items = snapshot.materialize(av.offset, av.length, store, heap);
+                let (s, e) = resolve_bounds(items.len());
+                search_slice(&items, s, e)
+            });
+            found.unwrap_or_else(|| {
+                crate::infra::runtime_state::set_native_error(
+                    "ValueError: array.index(x): x not in array".to_string(),
+                );
+                Value::Number(-1.0)
+            })
+        }
+        Value::ColumnReference { table, column_name } => {
+            let found = with_current_stores(|store, heap| {
+                let (s, e) = resolve_column_range(table, column_name);
+                let t = table.borrow();
+                (s..e).find_map(|i| {
+                    crate::vm::table_ops::get_cell_value(&*t, i, column_name, store, heap)
+                        .filter(|item| array_element_eq(item, value))
+                        .map(|_| Value::Number(i as f64))
+                })
+            });
+            found.unwrap_or_else(|| {
+                crate::infra::runtime_state::set_native_error(
+                    "ValueError: array.index(x): x not in array".to_string(),
+                );
+                Value::Number(-1.0)
+            })
+        }
+        _ => {
+            crate::infra::runtime_state::set_native_error(
+                "TypeError: index() expects an array".to_string(),
+            );
+            Value::Number(-1.0)
+        }
+    }
+}
+
+pub fn native_array_insert(args: &[Value]) -> Value {
+    if args.len() < 3 {
+        return Value::Null;
+    }
+    if matches!(args.first(), Some(Value::ObjectFieldList { .. })) {
+        crate::infra::runtime_state::set_native_error(
+            "ReadOnlyError: cannot modify read-only dict keys/values view".to_string(),
+        );
+        return Value::Null;
+    }
+    let Some(index) = integer_value_as_i64_if_whole(&args[1]) else {
+        crate::infra::runtime_state::set_native_error(
+            "TypeError: insert() index must be an integer".to_string(),
+        );
+        return Value::Null;
+    };
+    let item = args[2].clone();
+    match &args[0] {
+        Value::Array(arr) => {
+            let arr = clone_array_cow_if_shared(arr);
+            let mut arr_ref = arr.borrow_mut();
+            let n = arr_ref.len() as i64;
+            let mut idx = index;
+            if idx < 0 {
+                idx += n;
+            }
+            if idx < 0 {
+                idx = 0;
+            } else if idx > n {
+                idx = n;
+            }
+            arr_ref.insert(idx as usize, item);
+            drop(arr_ref);
+            Value::Array(arr)
+        }
+        Value::ArrayView(av) => {
+            let Value::Array(arr) = materialize_view_for_mutation(av) else {
+                return Value::Null;
+            };
+            let mut arr_ref = arr.borrow_mut();
+            let n = arr_ref.len() as i64;
+            let mut idx = index;
+            if idx < 0 {
+                idx += n;
+            }
+            if idx < 0 {
+                idx = 0;
+            } else if idx > n {
+                idx = n;
+            }
+            arr_ref.insert(idx as usize, item);
+            drop(arr_ref);
+            Value::Array(arr)
+        }
+        _ => Value::Null,
+    }
+}
+
+pub fn native_array_remove(args: &[Value]) -> Value {
+    if args.len() < 2 {
+        return Value::Null;
+    }
+    if matches!(args.first(), Some(Value::ObjectFieldList { .. })) {
+        crate::infra::runtime_state::set_native_error(
+            "ReadOnlyError: cannot modify read-only dict keys/values view".to_string(),
+        );
+        return Value::Null;
+    }
+    let value = &args[1];
+    match &args[0] {
+        Value::Array(arr) => {
+            let arr = clone_array_cow_if_shared(arr);
+            let found = arr
+                .borrow_mut()
+                .iter()
+                .position(|item| array_element_eq(item, value));
+            if let Some(index) = found {
+                arr.borrow_mut().remove(index);
+                Value::Array(arr)
+            } else {
+                crate::infra::runtime_state::set_native_error(
+                    "ValueError: array.remove(x): x not in array".to_string(),
+                );
+                Value::Null
+            }
+        }
+        Value::ArrayView(av) => {
+            let snapshot = ArrayViewSnapshotSource::from_view(av);
+            let Some(index) = with_current_stores(|store, heap| {
+                Some(
+                    snapshot
+                        .materialize(av.offset, av.length, store, heap)
+                        .iter()
+                        .position(|item| array_element_eq(item, &args[1])),
+                )
+            })
+            .flatten() else {
+                crate::infra::runtime_state::set_native_error(
+                    "ValueError: array.remove(x): x not in array".to_string(),
+                );
+                return Value::Null;
+            };
+            let Value::Array(arr) = materialize_view_for_mutation(av) else {
+                return Value::Null;
+            };
+            arr.borrow_mut().remove(index);
+            Value::Array(arr)
+        }
+        _ => Value::Null,
+    }
+}
+
 pub fn native_pop(args: &[Value]) -> Value {
     if args.is_empty() {
         return Value::Null;
     }
 
     if matches!(args.first(), Some(Value::ObjectFieldList { .. })) {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "ReadOnlyError: cannot modify read-only dict keys/values view".to_string(),
         );
         return Value::Null;
@@ -109,7 +461,7 @@ pub fn native_pop(args: &[Value]) -> Value {
         match integer_value_as_i64_if_whole(&args[1]) {
             Some(i) => idx = i,
             None => {
-                crate::websocket::set_native_error(
+                crate::infra::runtime_state::set_native_error(
                     "TypeError: pop() index must be an integer".to_string(),
                 );
                 return Value::Null;
@@ -135,7 +487,9 @@ pub fn native_pop(args: &[Value]) -> Value {
         idx += n as i64;
     }
     if idx < 0 || idx >= n as i64 {
-        crate::websocket::set_native_error("IndexError: pop index out of range".to_string());
+        crate::infra::runtime_state::set_native_error(
+            "IndexError: pop index out of range".to_string(),
+        );
         return Value::Null;
     }
 
@@ -244,12 +598,12 @@ pub fn native_reverse(args: &[Value]) -> Value {
 
 #[inline]
 fn sort_values_slice(values: &mut [Value]) {
-    values.sort_by(|a, b| {
-        match (value_numeric_sort_atom(a), value_numeric_sort_atom(b)) {
+    values.sort_by(
+        |a, b| match (value_numeric_sort_atom(a), value_numeric_sort_atom(b)) {
             (Some(sa), Some(sb)) => numeric_sort_class(sa, sb),
             _ => a.to_string().cmp(&b.to_string()),
-        }
-    });
+        },
+    );
 }
 
 #[inline]
@@ -423,19 +777,59 @@ pub fn native_count(args: &[Value]) -> Value {
         return Value::Number(0.0);
     }
 
-    // Handle array and column reference (lazy: no materialization)
-    match &args[0] {
-        Value::Array(arr) => Value::Number(arr.borrow().len() as f64),
-        Value::ColumnReference { table, column_name } => {
-            crate::vm::vm::with_current_stores(|_store, _heap| {
-                let t = table.borrow();
-                crate::vm::table_ops::column_len(&*t, column_name)
-                    .map(|len| Value::Number(len as f64))
-                    .unwrap_or(Value::Number(0.0))
+    // One-argument `count(array)` / `count(column)` remains the length operation.
+    if args.len() == 1 {
+        return match &args[0] {
+            Value::Array(arr) => Value::Number(arr.borrow().len() as f64),
+            Value::ArrayView(av) => Value::Number(av.length as f64),
+            Value::ColumnReference { table, column_name } => {
+                crate::vm::vm::with_current_stores(|_store, _heap| {
+                    let t = table.borrow();
+                    crate::vm::table_ops::column_len(&*t, column_name)
+                        .map(|len| Value::Number(len as f64))
+                        .unwrap_or(Value::Number(0.0))
+                })
+            }
+            _ => Value::Number(0.0),
+        };
+    }
+
+    let value = &args[1];
+    let count = match &args[0] {
+        Value::Array(arr) => arr
+            .borrow()
+            .iter()
+            .filter(|item| array_element_eq(item, value))
+            .count(),
+        Value::ArrayView(av) => {
+            let snapshot = ArrayViewSnapshotSource::from_view(av);
+            with_current_stores(|store, heap| {
+                snapshot
+                    .materialize(av.offset, av.length, store, heap)
+                    .iter()
+                    .filter(|item| array_element_eq(item, value))
+                    .count()
             })
         }
-        _ => Value::Number(0.0),
-    }
+        Value::ColumnReference { table, column_name } => {
+            crate::vm::vm::with_current_stores(|store, heap| {
+                let t = table.borrow();
+                let mut matches = 0usize;
+                for i in 0..crate::vm::table_ops::column_len(&*t, column_name).unwrap_or(0) {
+                    if let Some(item) =
+                        crate::vm::table_ops::get_cell_value(&*t, i, column_name, store, heap)
+                    {
+                        if array_element_eq(&item, value) {
+                            matches += 1;
+                        }
+                    }
+                }
+                matches
+            })
+        }
+        _ => 0,
+    };
+    Value::Number(count as f64)
 }
 
 /// Built-in `any(...)`: истина, если есть хотя бы один truthy-элемент.
@@ -463,7 +857,10 @@ impl HostFunction for AnyHostFunction {
             }
             Value::Iterable(it) => {
                 let vm_ptr = current_vm_ptr().ok_or_else(|| {
-                    LangError::runtime_error("any(iterable): VM context not available".to_string(), 0)
+                    LangError::runtime_error(
+                        "any(iterable): VM context not available".to_string(),
+                        0,
+                    )
                 })?;
                 unsafe {
                     let vm = &mut *vm_ptr;
@@ -510,7 +907,10 @@ impl HostFunction for AllHostFunction {
             }
             Value::Iterable(it) => {
                 let vm_ptr = current_vm_ptr().ok_or_else(|| {
-                    LangError::runtime_error("all(iterable): VM context not available".to_string(), 0)
+                    LangError::runtime_error(
+                        "all(iterable): VM context not available".to_string(),
+                        0,
+                    )
                 })?;
                 unsafe {
                     let vm = &mut *vm_ptr;

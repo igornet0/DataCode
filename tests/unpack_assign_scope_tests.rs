@@ -1,12 +1,17 @@
 //! Unpack assignment at statement level inside functions and compound index assign.
 
-use data_code::{run, Value};
+use data_code::run;
 
 fn assert_number(source: &str, expected: f64) {
     match run(source) {
         Ok(v) => {
             let n = v.as_ieee_f64().unwrap_or(f64::NAN);
-            assert!((n - expected).abs() < 1e-9, "expected {}, got {:?}", expected, v);
+            assert!(
+                (n - expected).abs() < 1e-9,
+                "expected {}, got {:?}",
+                expected,
+                v
+            );
         }
         Err(e) => panic!("error: {:?}", e),
     }

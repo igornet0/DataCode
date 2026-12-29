@@ -16,6 +16,13 @@ pub struct DcmoduleManifest {
     pub library: Option<String>,
     #[serde(default)]
     pub targets: Option<HashMap<String, String>>,
+    /// Optional human-readable description printed by module introspection when
+    /// the native descriptor does not carry ABI 1.17 metadata.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Optional category (e.g. `math`) used for module introspection.
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

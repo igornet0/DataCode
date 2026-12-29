@@ -18,7 +18,8 @@ fn set_method_key_may_be_integral(key_expr: &Expr) -> bool {
             ..
         } => n.fract() == 0.0,
         Expr::Literal {
-            value: Value::Int(_), ..
+            value: Value::Int(_),
+            ..
         } => true,
         Expr::Variable { .. } => true,
         _ => false,
@@ -62,8 +63,7 @@ fn try_emit_grid_module_opcode(
     match (method, args) {
         ("get_i32", [Arg::Positional(a0), Arg::Positional(a1)]) => {
             if let Some((bs, is)) = slot2(a0, a1) {
-                ctx.chunk
-                    .write_with_line(OpCode::GridGetI32(bs, is), line);
+                ctx.chunk.write_with_line(OpCode::GridGetI32(bs, is), line);
                 return true;
             }
         }
@@ -76,8 +76,7 @@ fn try_emit_grid_module_opcode(
         }
         ("get_u8", [Arg::Positional(a0), Arg::Positional(a1)]) => {
             if let Some((bs, is)) = slot2(a0, a1) {
-                ctx.chunk
-                    .write_with_line(OpCode::GridGetU8(bs, is), line);
+                ctx.chunk.write_with_line(OpCode::GridGetU8(bs, is), line);
                 return true;
             }
         }
@@ -95,10 +94,7 @@ fn try_emit_grid_module_opcode(
                 return true;
             }
         }
-        (
-            "heap_push",
-            [Arg::Positional(a0), Arg::Positional(a1), Arg::Positional(a2)],
-        ) => {
+        ("heap_push", [Arg::Positional(a0), Arg::Positional(a1), Arg::Positional(a2)]) => {
             if let Some((hs, ns, fs)) = slot3(a0, a1, a2) {
                 ctx.chunk
                     .write_with_line(OpCode::GridHeapPush(hs, ns, fs), line);
@@ -119,6 +115,7 @@ fn try_emit_grid_module_opcode(
 }
 use crate::debug_println;
 use crate::parser::ast::{Arg, Expr};
+use crate::vm::native_call_registry::NativeCallParamRegistry;
 
 /// Receiver is syntactically a plain `{...}` dict literal (bucket map), not an instance/custom object.
 fn expr_is_definitely_plain_dict_literal(e: &Expr) -> bool {
@@ -167,14 +164,13 @@ fn get_method_uses_db_receiver_path(args: &[Arg]) -> bool {
         Some(Arg::Positional(Expr::Literal {
             value: Value::String(_),
             ..
-        }))
-            | Some(Arg::Named {
-                value: Expr::Literal {
-                    value: Value::String(_),
-                    ..
-                },
+        })) | Some(Arg::Named {
+            value: Expr::Literal {
+                value: Value::String(_),
                 ..
-            })
+            },
+            ..
+        })
     )
 }
 
@@ -278,7 +274,7 @@ pub fn compile_method_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<
             expr::compile_expr(ctx, object)?;
             let temp_object_slot = ctx.scope.begin_method_object_temp();
             ctx.chunk
-                .write_with_line(OpCode::StoreLocal(temp_object_slot), *line);
+                .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), *line);
             let result = compile_db_receiver_method_with_arg_slots(
                 ctx,
                 method,
@@ -342,7 +338,7 @@ fn compile_suffixes_method(
     // Table is already on the stack; stack layout before Call: table, left_suffix, right_suffix, native_fn.
     let temp_object_slot = ctx.scope.begin_method_object_temp();
     ctx.chunk
-        .write_with_line(OpCode::StoreLocal(temp_object_slot), line);
+        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), line);
 
     let Some(&function_index) = ctx.scope.globals.get("table_suffixes") else {
         ctx.scope.release_method_object_temp();
@@ -381,7 +377,7 @@ fn compile_join_method(
 
     let temp_object_slot = ctx.scope.begin_method_object_temp();
     ctx.chunk
-        .write_with_line(OpCode::StoreLocal(temp_object_slot), line);
+        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), line);
 
     ctx.chunk
         .write_with_line(OpCode::LoadLocal(temp_object_slot), line);
@@ -402,6 +398,25 @@ fn is_kwarg_name_for_export(ctx: &CompilationContext, export_key: &str, name: &s
         .and_then(|r| r.get(export_key))
         .map(|params| params.iter().any(|p| p == name))
         .unwrap_or(false)
+}
+
+/// Several exports may share a method name (e.g. dataset vs fold `split`): prefer the one whose
+/// params include a named argument of this call, else the first registered.
+fn pick_export_for_method<'r>(
+    reg: &'r NativeCallParamRegistry,
+    method: &str,
+    args: &[Arg],
+) -> Option<&'r str> {
+    let exports = reg.exports_for_method(method);
+    exports
+        .iter()
+        .find(|key| {
+            let params = reg.get(key).unwrap_or(&[]);
+            args.iter()
+                .any(|a| matches!(a, Arg::Named { name, .. } if params.iter().any(|p| p == name)))
+        })
+        .or_else(|| exports.first())
+        .map(|s| s.as_str())
 }
 
 /// Heuristic: plugin/module method path vs builtin (e.g. `String.split` vs `dataset.split`) when the
@@ -444,20 +459,28 @@ fn compile_generic_method(
     // Сохраняем объект во временную переменную
     let temp_object_slot = ctx.scope.begin_method_object_temp();
     ctx.chunk
-        .write_with_line(OpCode::StoreLocal(temp_object_slot), line);
+        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), line);
 
     // Проверяем, является ли это методом объекта (например, axis.imshow)
     let is_axis_method = matches!(method, "imshow" | "set_title" | "axis");
     let is_string_method = matches!(
         method,
-        "lower" | "upper" | "isupper" | "islower" | "trim" | "join" | "contains" | "split"
-            | "replace" | "capitalize"
+        "lower"
+            | "upper"
+            | "isupper"
+            | "islower"
+            | "trim"
+            | "join"
+            | "contains"
+            | "split"
+            | "replace"
+            | "capitalize"
     );
 
     let result = if is_axis_method {
         compile_axis_method(ctx, method, args, temp_object_slot, line)
     } else if let Some(reg) = ctx.native_call_param_registry {
-        if let Some(export_key) = reg.export_for_method(method) {
+        if let Some(export_key) = pick_export_for_method(reg, method, args) {
             if ambiguous_plugin_method_use_module_path(ctx, args, export_key) {
                 let param_owned = reg.get(export_key).map(|s| s.to_vec());
                 let param_refs: Vec<&str> = param_owned
@@ -481,17 +504,41 @@ fn compile_generic_method(
             } else if is_string_method {
                 compile_string_method(ctx, method, args, temp_object_slot, line)
             } else {
-                compile_module_method(ctx, method, args, temp_object_slot, line, None, Some(object))
+                compile_module_method(
+                    ctx,
+                    method,
+                    args,
+                    temp_object_slot,
+                    line,
+                    None,
+                    Some(object),
+                )
             }
         } else if is_string_method {
             compile_string_method(ctx, method, args, temp_object_slot, line)
         } else {
-            compile_module_method(ctx, method, args, temp_object_slot, line, None, Some(object))
+            compile_module_method(
+                ctx,
+                method,
+                args,
+                temp_object_slot,
+                line,
+                None,
+                Some(object),
+            )
         }
     } else if is_string_method {
         compile_string_method(ctx, method, args, temp_object_slot, line)
     } else {
-        compile_module_method(ctx, method, args, temp_object_slot, line, None, Some(object))
+        compile_module_method(
+            ctx,
+            method,
+            args,
+            temp_object_slot,
+            line,
+            None,
+            Some(object),
+        )
     };
 
     ctx.scope.release_method_object_temp();
@@ -576,7 +623,8 @@ fn compile_string_method(
         if matches!(
             method,
             "lower" | "upper" | "isupper" | "islower" | "trim" | "capitalize"
-        ) && n != 0 {
+        ) && n != 0
+        {
             return Err(LangError::ParseError {
                 message: format!("string.{}() takes no arguments", method),
                 line,
@@ -592,7 +640,8 @@ fn compile_string_method(
         }
         if method == "replace" && n != 2 {
             return Err(LangError::ParseError {
-                message: "string.replace() takes exactly 2 arguments (find, replacement)".to_string(),
+                message: "string.replace() takes exactly 2 arguments (find, replacement)"
+                    .to_string(),
                 line,
                 file: None,
             });
@@ -613,6 +662,61 @@ fn compile_string_method(
     Ok(())
 }
 
+/// `recv.method(a, *xs, k = v, **opts)` with an unknown signature: stack layout for CallVariadic is
+/// `[recv, positional..., *spread..., (key, value)..., **spread..., method]`; the receiver is the
+/// first positional (the VM drops it for module namespaces, binds it to `this` for methods).
+fn compile_runtime_bound_method_call(
+    ctx: &mut CompilationContext,
+    method: &str,
+    args: &[Arg],
+    temp_object_slot: usize,
+    line: usize,
+) -> Result<(), LangError> {
+    ctx.chunk
+        .write_with_line(OpCode::LoadLocal(temp_object_slot), line);
+    let mut n_pos = 1;
+    for arg in args {
+        if let Arg::Positional(e) = arg {
+            expr::compile_expr(ctx, e)?;
+            n_pos += 1;
+        }
+    }
+    let mut n_star = 0;
+    for arg in args {
+        if let Arg::UnpackArray(e) = arg {
+            expr::compile_expr(ctx, e)?;
+            n_star += 1;
+        }
+    }
+    let mut n_named = 0;
+    for arg in args {
+        if let Arg::Named { name, value } = arg {
+            let key_idx = ctx.chunk.add_constant(Value::String(name.clone()));
+            ctx.chunk.write_with_line(OpCode::Constant(key_idx), line);
+            expr::compile_expr(ctx, value)?;
+            n_named += 1;
+        }
+    }
+    let mut n_starstar = 0;
+    for arg in args {
+        if let Arg::UnpackObject(e) = arg {
+            expr::compile_expr(ctx, e)?;
+            n_starstar += 1;
+        }
+    }
+    ctx.chunk
+        .write_with_line(OpCode::LoadLocal(temp_object_slot), line);
+    let method_name_index = ctx.chunk.add_constant(Value::String(method.to_string()));
+    ctx.chunk
+        .write_with_line(OpCode::Constant(method_name_index), line);
+    ctx.chunk.write_with_line(OpCode::GetArrayElement, line);
+    let packed =
+        crate::compiler::natives::pack_call_variadic_operand(n_pos, n_star, n_named, n_starstar);
+    ctx.chunk
+        .write_with_line(OpCode::CallVariadic(packed), line);
+    Ok(())
+}
+
 fn compile_module_method(
     ctx: &mut CompilationContext,
     method: &str,
@@ -624,21 +728,20 @@ fn compile_module_method(
 ) -> Result<(), LangError> {
     // Generic method call (module functions or class instance methods): pass receiver as first arg so method receives (self, arg_1, ...).
     let normalized_args = crate::compiler::natives::normalize_method_kwargs(method, args);
-    let method_param_owned = override_native_param_names
-        .is_none()
-        .then(|| crate::compiler::natives::get_method_param_names(method))
-        .flatten();
+    let method_param_owned = if override_native_param_names.is_none() {
+        crate::compiler::natives::get_method_param_names(method)
+    } else {
+        None
+    };
     let method_param_refs: Vec<&str> = method_param_owned
         .as_ref()
         .map(|v| v.iter().map(|s| s.as_str()).collect())
         .unwrap_or_default();
-    let effective_override = override_native_param_names.or_else(|| {
-        if method_param_refs.is_empty() {
-            None
-        } else {
-            Some(method_param_refs.as_slice())
-        }
-    });
+    let effective_override = match override_native_param_names {
+        Some(names) => Some(names),
+        None if method_param_refs.is_empty() => None,
+        None => Some(method_param_refs.as_slice()),
+    };
 
     let resolved_args = match args::resolve_function_args(
         method,
@@ -657,7 +760,21 @@ fn compile_module_method(
                 _ => "",
             };
 
-            if error_msg.contains("not supported")
+            if (error_msg.contains("not supported")
+                || error_msg.contains("Named arguments are not supported"))
+                && args.iter().any(|a| !matches!(a, Arg::Positional(_)))
+            {
+                // `m.Point(x = 1)` too: the VM binds named arguments to the class's constructors.
+                // Signature unknown here (module function, class method, ...): bind named and
+                // spread arguments at runtime against the callee's parameter list.
+                return compile_runtime_bound_method_call(
+                    ctx,
+                    method,
+                    args,
+                    temp_object_slot,
+                    line,
+                );
+            } else if error_msg.contains("not supported")
                 || error_msg.contains("Named arguments are not supported")
             {
                 // Fallback: компилируем аргументы как есть
@@ -700,9 +817,9 @@ fn compile_module_method(
 
     let use_intrinsic_prop_shortcut = args_to_compile.is_empty()
         && match builtin_methods::zero_arg_dispatch_for_method(method) {
-            Some(ZeroArgDispatch::PropertyViaGetArrayElement(
-                ReceiverFamily::PlainDictLike,
-            )) => method_receiver_ast.is_some_and(expr_is_definitely_plain_dict_literal),
+            Some(ZeroArgDispatch::PropertyViaGetArrayElement(ReceiverFamily::PlainDictLike)) => {
+                method_receiver_ast.is_some_and(expr_is_definitely_plain_dict_literal)
+            }
             Some(ZeroArgDispatch::PropertyViaGetArrayElement(ReceiverFamily::DateLike)) => true,
             None => false,
         };
@@ -727,19 +844,19 @@ fn compile_module_method(
     if matches!(method, "add" | "discard") && args_to_compile.len() == 1 {
         if let Some(Expr::Variable { name: recv, .. }) = method_receiver_ast {
             if !ctx.known_class_instance_vars.contains(recv) {
-            if let Arg::Positional(key_expr) = &args_to_compile[0] {
-                if set_method_key_may_be_integral(key_expr) {
-                    VariableResolver::resolve_and_load(ctx, recv, line)?;
-                    expr::compile_expr(ctx, key_expr)?;
-                    let op = if method == "add" {
-                        OpCode::SetAddIntegral
-                    } else {
-                        OpCode::SetDiscardIntegral
-                    };
-                    ctx.chunk.write_with_line(op, line);
-                    return Ok(());
+                if let Arg::Positional(key_expr) = &args_to_compile[0] {
+                    if set_method_key_may_be_integral(key_expr) {
+                        VariableResolver::resolve_and_load(ctx, recv, line)?;
+                        expr::compile_expr(ctx, key_expr)?;
+                        let op = if method == "add" {
+                            OpCode::SetAddIntegral
+                        } else {
+                            OpCode::SetDiscardIntegral
+                        };
+                        ctx.chunk.write_with_line(op, line);
+                        return Ok(());
+                    }
                 }
-            }
             }
         }
     }
@@ -777,8 +894,7 @@ fn compile_module_method(
             let null_idx = ctx.chunk.add_constant(Value::Null);
             ctx.chunk.write_with_line(OpCode::Constant(null_idx), line);
         }
-        ctx.chunk
-            .write_with_line(OpCode::ObjectGetIntegral, line);
+        ctx.chunk.write_with_line(OpCode::ObjectGetIntegral, line);
         return Ok(());
     }
 
@@ -788,7 +904,10 @@ fn compile_module_method(
 
     // heapq.heappop(heap_var) as expression — two stack values, no native Call.
     if method == "heappop" && args_to_compile.len() == 1 {
-        if let Arg::Positional(Expr::Variable { name: heap_name, .. }) = &args_to_compile[0] {
+        if let Arg::Positional(Expr::Variable {
+            name: heap_name, ..
+        }) = &args_to_compile[0]
+        {
             VariableResolver::resolve_and_load(ctx, heap_name, line)?;
             ctx.chunk.write_with_line(OpCode::HeappopFlat, line);
             return Ok(());
@@ -798,20 +917,24 @@ fn compile_module_method(
     // A* peephole: heapq.heappush(open_heap, (f, node)) — stack `[heap, f, node]` → flat push without Call.
     // Skip tuples with string elements (lexicographic tie-break tests use nested heap via native).
     if method == "heappush" && args_to_compile.len() == 2 {
-        if let (Arg::Positional(heap_expr), Arg::Positional(pair_expr)) = (
-            &args_to_compile[0],
-            &args_to_compile[1],
-        ) {
+        if let (Arg::Positional(heap_expr), Arg::Positional(pair_expr)) =
+            (&args_to_compile[0], &args_to_compile[1])
+        {
             let elements = match pair_expr {
                 Expr::TupleLiteral { elements, .. } => Some(elements.as_slice()),
-                Expr::ArrayLiteral { elements: _, .. } => None,
+                Expr::ArrayLiteral { .. } => None,
                 _ => None,
             };
             if let Some(elements) = elements {
                 let flat_ok = elements.len() == 2
                     && !elements.iter().any(|el| {
-                        matches!(el, Expr::Literal { value: Value::String(_), .. })
-                            || matches!(el, Expr::TupleLiteral { .. })
+                        matches!(
+                            el,
+                            Expr::Literal {
+                                value: Value::String(_),
+                                ..
+                            }
+                        ) || matches!(el, Expr::TupleLiteral { .. })
                             || matches!(el, Expr::ArrayLiteral { .. })
                     });
                 if flat_ok {

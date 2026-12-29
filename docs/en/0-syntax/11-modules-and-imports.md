@@ -133,8 +133,14 @@ These modules are built into the runtime; no matching `.dc` file or package is n
 | `uuid` | UUID generation (v4, v7), parse, to_string, bytes, v3/v5 |
 | `system` | OS, runtime, paths, hardware, network, processes, FS, logs, permissions ([documentation](../2-language/modules/system/README.md)) |
 | `database_engine` | DB engine and DatabaseCluster |
-| `web` | HTTP, browser automation, HTML→table ([documentation](../2-language/modules/web/README.md)) |
-| `websocket` / `ws` | WebSocket server and DCP session helpers |
+| `net` | HTTP client, web framework (`net.api`: `App`, `Router`) ([documentation](../2-language/modules/net/README.md)) |
+| `dcp` | Access to tables, assets and metadata of the current DCP session ([documentation](../2-language/modules/dcp/README.md)) |
+| `websocket` | WebSocket server: `configure`, `ws_route` ([documentation](../2-language/services/websocket-server.md)) |
+
+Optional external modules are **not** built in and must be installed
+separately: `web` provides `web.browser` through
+[DataWeb](https://github.com/igornet0/DataWeb). It is never available as
+`net.browser`. See the [external `web` documentation](../2-language/modules/web/README.md).
 
 Example:
 
@@ -207,6 +213,27 @@ If a `.dc` file declares `fn __main__()`, it runs **only when that file is expli
 
 Top-level code outside `fn __main__` still runs on first module load (global initialization). Put demos and module tests in `__main__` so they do not run on import.
 
+### Command-line arguments
+
+`fn __main__` parameters are filled from the run arguments: positional ones in order, named ones as `--name=value` or `--name value`; a `bool` parameter takes the flag `--name` (`true`) or `--no-name` (`false`). Underscores in a name may be written as hyphens (`max_rows` → `--max-rows`). Named arguments take priority; positional ones fill the remaining parameters.
+
+```datacode
+fn __main__(name, n: int = 2, verbose: bool = false) {
+    print(name, n, verbose)
+}
+```
+
+```bash
+datacode app.dc Bob               # Bob 2 false
+datacode app.dc Bob 5             # Bob 5 false
+datacode app.dc --n 3 Bob --verbose
+datacode app.dc Bob --n=4 --no-verbose
+```
+
+- The value is converted to the annotated type (`int`, `float`, `bool`, `null`); `bool` accepts `true/false`, `1/0`, `yes/no`, `on/off`. If conversion fails you get `Argument 'n': cannot convert 'abc' to int`. Unannotated and `str` parameters receive a string.
+- A missing argument takes the default from the signature, or without one the type's "zero" value (`0`, `""`, `false`, otherwise `null`).
+- All values are also available in the global `argv` (in parameter order); extra positional arguments go to the end of `argv`.
+
 ---
 
 ## Summary
@@ -214,12 +241,12 @@ Top-level code outside `fn __main__` still runs on first module load (global ini
 | Topic | Description |
 |-------|-------------|
 | **Syntax** | `import M` / `from M import X, Y as Z, *` |
-| **`fn __main__`** | Only when running the file as a script; not on `import` / `from … import`. |
+| **`fn __main__`** | Only when running the file as a script; not on `import` / `from … import`. Parameters are filled from CLI (`--name=value`, `--flag`). |
 | **Base path** | Set to the script directory when running from CLI; local modules resolve relative to it. |
 | **File module** | `<base_path>/<name>.dc` → module `name`. |
 | **Package** | `<base_path>/<name>/__lib__.dc` → module `name`; takes priority over a same-named file. |
 | **Dotted name** | `core.config` — walk segments; intermediate = package or namespace folder; last = file or package. |
-| **Built-in modules** | `plot`, `settings_env`, `uuid`, `system`, `database_engine` — no files required. |
+| **Built-in modules** | `plot`, `settings_env`, `uuid`, `crypto`, `database_engine`, `system`, `debug`, `heapq`, `pathfind`, `grid`, `websocket`, `dcp`, `net` — no files required. |
 | **DPM packages** | For example `ml` — `dpm add ml`, see [modules_and_imports](./11-modules-and-imports.md). |
 | **Exports** | For .dc modules, top-level globals (variables, functions, classes). |
 

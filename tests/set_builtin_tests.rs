@@ -129,10 +129,7 @@ len(s)"#,
 
 #[test]
 fn set_non_iterable_single_arg_is_type_error() {
-    assert_error_contains(
-        r#"x = set(123)"#,
-        "TypeError: set() expected an iterable",
-    );
+    assert_error_contains(r#"x = set(123)"#, "TypeError: set() expected an iterable");
 }
 
 #[test]
@@ -234,10 +231,7 @@ set(t)
 
 #[test]
 fn set_from_array_with_unhashable_is_runtime_error() {
-    assert_error_contains(
-        r#"x = set([[1]])"#,
-        "unhashable type",
-    );
+    assert_error_contains(r#"x = set([[1]])"#, "unhashable type");
 }
 
 #[test]
@@ -366,18 +360,12 @@ len(s)"#,
 
 #[test]
 fn set_equals_order_insensitive() {
-    assert_bool(
-        r#"set([1, 2]) == set([2, 1])"#,
-        true,
-    );
+    assert_bool(r#"set([1, 2]) == set([2, 1])"#, true);
 }
 
 #[test]
 fn set_not_equals_different_members() {
-    assert_bool(
-        r#"set([1, 2]) != set([1, 3])"#,
-        true,
-    );
+    assert_bool(r#"set([1, 2]) != set([1, 3])"#, true);
 }
 
 #[test]

@@ -1,0 +1,22 @@
+# Page navigation and lifecycle (requires DataWeb)
+#
+# A page is an opaque handle. `goto` navigates the same tab, `wait_for_navigation`
+# waits for the new document, and `close` is idempotent.
+
+from web import browser
+
+HOME = "https://httpbin.org/html"
+NEXT = "https://httpbin.org/links/10/0"
+
+page = browser.open(HOME, true)
+page.wait_for("h1", 30)
+print("heading:", page.text("h1"))
+print("html length:", len(page.html()))
+
+page.goto(NEXT)
+page.wait_for_navigation(30)
+print("navigated, body text length:", len(page.text()))
+
+page.close()
+page.close()  # safe: closing an already closed page is a no-op
+print("closed")

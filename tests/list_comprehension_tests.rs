@@ -13,9 +13,9 @@ fn assert_numbers_array(source: &str, expected: &[f64]) {
                 v.iter().map(|x| format!("{:?}", x)).collect::<Vec<_>>()
             );
             for i in 0..v.len() {
-                let n = v[i].as_ieee_f64().unwrap_or_else(|| {
-                    panic!("expected number at {}, got {:?}", i, v[i])
-                });
+                let n = v[i]
+                    .as_ieee_f64()
+                    .unwrap_or_else(|| panic!("expected number at {}, got {:?}", i, v[i]));
                 assert!(
                     (n - expected[i]).abs() < 1e-9,
                     "idx {} expected {} got {}",
@@ -33,7 +33,9 @@ fn assert_numbers_array(source: &str, expected: &[f64]) {
 fn assert_number_line(source: &str, expected: f64) {
     match run(source) {
         Ok(v) => {
-            let n = v.as_ieee_f64().unwrap_or_else(|| panic!("expected number, got {:?}", v));
+            let n = v
+                .as_ieee_f64()
+                .unwrap_or_else(|| panic!("expected number, got {:?}", v));
             assert!(
                 (n - expected).abs() < 1e-9,
                 "expected {}, got {}",
@@ -91,10 +93,7 @@ fn list_comp_if_between_fors() {
 
 #[test]
 fn list_comp_unpack_pair() {
-    assert_numbers_array(
-        "[ a + b for a, b in [ [1, 2], [3, 4] ] ]",
-        &[3.0, 7.0],
-    );
+    assert_numbers_array("[ a + b for a, b in [ [1, 2], [3, 4] ] ]", &[3.0, 7.0]);
 }
 
 #[test]
@@ -119,8 +118,5 @@ fn list_comp_undefined_in_elt() {
 
 #[test]
 fn list_comp_unpack_count_mismatch() {
-    assert_error_contains(
-        "[ a + b for a, b in [1, 2, 3] ]",
-        "Expected array",
-    );
+    assert_error_contains("[ a + b for a, b in [1, 2, 3] ]", "Expected array");
 }

@@ -17,7 +17,8 @@ pub fn expr_may_be_integral(expr: &Expr) -> bool {
             ..
         } => n.is_finite() && n.fract() == 0.0,
         Expr::Literal {
-            value: Value::Int(_), ..
+            value: Value::Int(_),
+            ..
         } => true,
         Expr::Variable { .. } => true,
         Expr::Binary { .. } | Expr::Unary { .. } => true,
@@ -160,9 +161,7 @@ pub fn try_compile_negated_grid_bounds(
     Ok(true)
 }
 
-fn match_dict_get_one_key<'a>(
-    expr: &'a Expr,
-) -> Option<(&'a Expr, &'a Expr)> {
+fn match_dict_get_one_key(expr: &Expr) -> Option<(&Expr, &Expr)> {
     let Expr::MethodCall {
         object,
         method,
@@ -325,7 +324,7 @@ pub fn try_compile_not_in_integral(
     Ok(true)
 }
 
-fn match_dict_get_call<'a>(expr: &'a Expr) -> Option<(&'a Expr, &'a [Arg])> {
+fn match_dict_get_call(expr: &Expr) -> Option<(&Expr, &[Arg])> {
     match expr {
         Expr::MethodCall {
             object,

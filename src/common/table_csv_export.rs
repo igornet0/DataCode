@@ -13,8 +13,8 @@ fn cell_to_csv_string(value: &Value) -> String {
 
 /// Write `table` to `path` as RFC 4180 CSV (header row + data rows).
 pub fn write_table_csv(table: &Table, path: &Path) -> Result<(), String> {
-    let mut writer = csv::Writer::from_path(path)
-        .map_err(|e| format!("Failed to create CSV file: {}", e))?;
+    let mut writer =
+        csv::Writer::from_path(path).map_err(|e| format!("Failed to create CSV file: {}", e))?;
 
     let headers = table.headers();
     if !headers.is_empty() {
@@ -24,9 +24,7 @@ pub fn write_table_csv(table: &Table, path: &Path) -> Result<(), String> {
     }
 
     let Some(rows) = table.rows_ref() else {
-        return Err(
-            "CSV export: view table must be materialized before export".to_string(),
-        );
+        return Err("CSV export: view table must be materialized before export".to_string());
     };
 
     for row in rows.iter() {

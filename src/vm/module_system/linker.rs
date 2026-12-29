@@ -20,11 +20,10 @@ pub fn ensure_globals_from_chunk(
     global_names: &mut std::collections::BTreeMap<usize, String>,
     chunk: &crate::bytecode::Chunk,
 ) {
-    const UNDEFINED_GLOBAL_SENTINEL: usize = usize::MAX;
     let mut entries: Vec<_> = chunk
         .global_names
         .iter()
-        .filter(|(idx, _)| **idx != UNDEFINED_GLOBAL_SENTINEL)
+        .filter(|(idx, _)| !crate::bytecode::is_undefined_global_sentinel(**idx))
         .filter(|(_, name)| name.as_str() != "argv")
         .filter(|(_, name)| {
             if let Some(builtin_idx) = globals::builtin_global_index(name) {
@@ -63,11 +62,10 @@ pub fn ensure_globals_from_chunk_preserve_indices(
     global_names: &mut std::collections::BTreeMap<usize, String>,
     chunk: &crate::bytecode::Chunk,
 ) {
-    const UNDEFINED_GLOBAL_SENTINEL: usize = usize::MAX;
     let mut entries: Vec<_> = chunk
         .global_names
         .iter()
-        .filter(|(i, _)| **i != UNDEFINED_GLOBAL_SENTINEL)
+        .filter(|(i, _)| !crate::bytecode::is_undefined_global_sentinel(**i))
         .map(|(i, n)| (*i, n.clone()))
         .collect();
     entries.sort_by_key(|(idx, _)| *idx);
@@ -115,9 +113,11 @@ pub fn ensure_builtin_globals_high_indices(
             let value_id = globals[*idx].resolve_to_value_id(value_store);
             let current = load_value(value_id, value_store, heavy_store);
             if matches!(current, Value::Null) {
-                let id = value_store.allocate(ValueCell::NativeFunction(builtin_index));
+                let native_idx =
+                    globals::builtin_native_index_for_global(name).unwrap_or(builtin_index);
+                let id = value_store.allocate(ValueCell::NativeFunction(native_idx));
                 globals[*idx] = GlobalSlot::Heap(id);
-                debug_println!("[DEBUG ensure_builtin_globals_high_indices] '{}' at globals[{}] -> builtin index {}", name, idx, builtin_index);
+                debug_println!("[DEBUG ensure_builtin_globals_high_indices] '{}' at globals[{}] -> builtin index {} (native {})", name, idx, builtin_index, native_idx);
             }
         }
     }
@@ -193,7 +193,6 @@ pub fn set_functions(
     unique_names.sort();
     unique_names.dedup();
 
-    const UNDEFINED_GLOBAL_SENTINEL: usize = usize::MAX;
     let mut name_to_new_idx: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut constructor_slots_used: std::collections::HashSet<usize> =
@@ -202,7 +201,7 @@ pub fn set_functions(
         let only_sentinel = all_pairs
             .iter()
             .filter(|(_, n)| n == name)
-            .all(|(idx, _)| *idx == UNDEFINED_GLOBAL_SENTINEL);
+            .all(|(idx, _)| crate::bytecode::is_undefined_global_sentinel(*idx));
         if only_sentinel {
             continue;
         }
@@ -282,13 +281,7 @@ pub fn set_functions(
     if let Some(mc) = main_chunk.as_ref() {
         explicit_name_list.extend(mc.explicit_global_names.values().cloned());
     } else if let Some(main_function) = new_functions.first() {
-        explicit_name_list.extend(
-            main_function
-                .chunk
-                .explicit_global_names
-                .values()
-                .cloned(),
-        );
+        explicit_name_list.extend(main_function.chunk.explicit_global_names.values().cloned());
     }
     for name in explicit_name_list {
         if let Some(&new_idx) = name_to_new_idx.get(&name) {
@@ -824,11 +817,7 @@ pub fn merge_module_exports_into_globals_into(
         Value::Object(rc) => rc.borrow(),
         _ => return,
     };
-    let mut names_sorted: Vec<String> = obj
-        .str_key_pairs()
-        .into_iter()
-        .map(|(k, _)| k)
-        .collect();
+    let mut names_sorted: Vec<String> = obj.str_key_pairs().into_iter().map(|(k, _)| k).collect();
     names_sorted.sort();
     for name in names_sorted {
         if name == "__start_function_index" || name == "argv" {

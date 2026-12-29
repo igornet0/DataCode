@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use data_code::{run, Value};
+    use data_code::run;
 
     // Вспомогательная функция для проверки числового результата
     fn assert_number_result(source: &str, expected: f64) {

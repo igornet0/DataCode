@@ -9,7 +9,10 @@ plot.xlabel("Time")
 plot.ylabel("Value")
 
 plot.line(x, y, true, color="blue")
-plot.line(x, y1, true, color="green") # blue, green, red, black, white 
+plot.line(x, y1, true, color="green") # blue, green, red, black, white
 plot.line(x, y2, true, color="#a434eb")
-plot.show(title="My Chart")
 
+# Save the chart to PNG — works in both GUI and headless mode.
+# plot.show(title="My Chart") would open a window (requires a graphical server).
+plot.save("my_plot.png")
+print("Saved: my_plot.png")

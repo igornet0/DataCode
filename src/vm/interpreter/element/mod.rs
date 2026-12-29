@@ -13,16 +13,15 @@ use crate::common::{
     value_store::{ObjectProjectionKind, ValueCell, ValueId, ValueStore, NULL_VALUE_ID},
     TaggedValue,
 };
-use crate::vm::memory::{push_integral_slot, push_stack_value_id};
 use crate::debug_println;
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
+use crate::vm::memory::{push_integral_slot, push_stack_value_id};
 use crate::vm::stack;
 use crate::vm::store_convert::{
-    load_value, object_cell_try_lookup_by_key_id,
-    object_map_upsert_in_place, prepare_value_for_container_store, promote_value_id_if_escapes,
-    store_value,
+    load_value, object_cell_try_lookup_by_key_id, object_map_upsert_in_place,
+    prepare_value_for_container_store, promote_value_id_if_escapes, store_value,
     tagged_to_mutable_value_id, tagged_to_value_id, tagged_to_value_id_arena,
     try_write_cell_from_tagged,
 };
@@ -66,6 +65,10 @@ pub(crate) fn object_map_needs_visibility_checks(
 ) -> bool {
     // Class instances are stored in plain [`ObjectMap`]s (`MakeObject`); check visibility metadata
     // keys before `is_plain()` — otherwise private/protected enforcement is skipped on set/get fast paths.
+    // Metadata keys are strings, so a map with no bucket (non-integral) keys has none.
+    if !omap.has_bucket_entries() {
+        return false;
+    }
     for &(h, key_str) in visibility_metadata_key_hash_entries() {
         if omap
             .find_in_bucket(h, |k_id| match load_value(k_id, store, heap) {
@@ -80,6 +83,103 @@ pub(crate) fn object_map_needs_visibility_checks(
     false
 }
 
+/// Whether the class instance (or class metadata object) stored in a plain [`ObjectMap`] declares
+/// special method `method_name` (`"@contains"`, `"@get"`, `"@set"`, …). Class instances are
+/// stored in plain maps, so plain-dict fast paths must consult this before a raw lookup.
+pub(crate) fn object_map_has_special_method(
+    omap: &crate::common::object_map::ObjectMap,
+    store: &ValueStore,
+    heap: &HeavyStore,
+    method_name: &str,
+) -> bool {
+    if !omap.has_bucket_entries() {
+        return false;
+    }
+    let Some(Value::Object(class_rc)) = object_map_str_field(omap, "__class", store, heap) else {
+        return false;
+    };
+    let names = class_rc
+        .borrow()
+        .str_key_get("__special_method_names")
+        .cloned();
+    let Some(Value::Array(names)) = names else {
+        return false;
+    };
+    let found = names
+        .borrow()
+        .iter()
+        .any(|v| matches!(v, Value::String(s) if s.as_str() == method_name));
+    found
+}
+
+/// Read-only string-key field lookup on a bucket [`ObjectMap`] (does not allocate keys).
+fn object_map_str_field(
+    omap: &crate::common::object_map::ObjectMap,
+    key: &str,
+    store: &ValueStore,
+    heap: &HeavyStore,
+) -> Option<Value> {
+    let h = crate::common::type_model::object_key_hash_value(&Value::String(key.to_string()))?;
+    let key_id = omap.find_in_bucket(h, |k_id| match load_value(k_id, store, heap) {
+        Value::String(s) => s.as_str() == key,
+        _ => false,
+    })?;
+    Some(load_value(key_id, store, heap))
+}
+
+/// [`object_map_has_special_method`] for the fast-op interpreter, which holds the shared
+/// [`ValueStore`] but not the VM's heavy store: uses the thread-local VM context when active
+/// (always the case during execution).
+pub(crate) fn object_map_has_special_method_with_stores(
+    omap: &crate::common::object_map::ObjectMap,
+    store: &ValueStore,
+    method_name: &str,
+) -> bool {
+    if !omap.has_bucket_entries() {
+        return false;
+    }
+    let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() else {
+        return false;
+    };
+    unsafe {
+        let vm = &*vm_ptr;
+        object_map_has_special_method(omap, store, vm.heavy_store(), method_name)
+    }
+}
+
+/// Build a `KeyError` message that also lists the plain dict/row's currently available
+/// string keys, so a mismatch (typo, untrimmed whitespace, wrong case) is visible without
+/// needing a separate `print(obj)`/`table_info(...)` call. Looks `container_id` back up in
+/// `store` itself (rather than taking a borrowed `&ObjectMap`) so callers can invoke this
+/// after a `&mut ValueStore` borrow (e.g. a failed key lookup) has already ended.
+fn format_key_error(
+    container_id: ValueId,
+    missing_key: &Value,
+    store: &ValueStore,
+    heap: &HeavyStore,
+) -> String {
+    let Some(ValueCell::Object(omap)) = store.get(container_id) else {
+        return format!("KeyError: {}", missing_key.to_string());
+    };
+    let mut available: Vec<String> = omap
+        .iter_entries()
+        .filter_map(|(_, key_id, _)| match load_value(key_id, store, heap) {
+            Value::String(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    available.sort();
+    if available.is_empty() {
+        format!("KeyError: {}", missing_key.to_string())
+    } else {
+        format!(
+            "KeyError: {} (available keys: {})",
+            missing_key.to_string(),
+            available.join(", ")
+        )
+    }
+}
+
 /// True when the map has an own callable property `prop` (`NativeFunction` / `Function` / `ModuleFunction`).
 #[inline]
 fn object_map_has_own_callable_prop(
@@ -92,9 +192,10 @@ fn object_map_has_own_callable_prop(
     let Some(h) = crate::common::type_model::object_key_hash_value(&prop_key) else {
         return false;
     };
-    let Some(value_id) = omap.find_in_bucket(h, |k_id| {
-        matches!(load_value(k_id, store, heap), Value::String(ref s) if s == prop)
-    }) else {
+    let Some(value_id) = omap.find_in_bucket(
+        h,
+        |k_id| matches!(load_value(k_id, store, heap), Value::String(ref s) if s == prop),
+    ) else {
         return false;
     };
     matches!(
@@ -167,11 +268,7 @@ fn push_set_method_native(
 ) {
     stack::push_id(
         stack,
-        store_value(
-            Value::NativeFunction(native_idx),
-            value_store,
-            heavy_store,
-        ),
+        store_value(Value::NativeFunction(native_idx), value_store, heavy_store),
     );
 }
 
@@ -184,10 +281,7 @@ fn try_store_set_method_get(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> bool {
-    if !matches!(
-        value_store.get(container_id),
-        Some(ValueCell::Set(_))
-    ) {
+    if !matches!(value_store.get(container_id), Some(ValueCell::Set(_))) {
         return false;
     }
     let Some(native_idx) = set_method_native_index(index_value_id, value_store, heavy_store) else {
@@ -238,12 +332,9 @@ fn try_plain_dict_integral_element_get(
     {
         return None;
     }
-    Some(
-        omap.find_integral_slot(key_canonical)
-            .unwrap_or(crate::common::integral_map::IntegralSlot::Immediate(
-                TaggedValue::null(),
-            )),
-    )
+    Some(omap.find_integral_slot(key_canonical).unwrap_or(
+        crate::common::integral_map::IntegralSlot::Immediate(TaggedValue::null()),
+    ))
 }
 
 /// Class instances may declare fields named `keys` / `values` (e.g. B-tree nodes). Those members
@@ -305,21 +396,16 @@ fn try_scalar_integral_index_get(
         let plain_dict = value_store.is_plain_object(container_id);
         if let Some(ValueCell::Object(omap)) = value_store.get_mut(container_id) {
             if plain_dict || omap.is_plain() {
-                let slot = omap
-                    .find_integral_slot(key_canonical)
-                    .unwrap_or(crate::common::integral_map::IntegralSlot::Immediate(
-                        TaggedValue::null(),
-                    ));
+                let slot = omap.find_integral_slot(key_canonical).unwrap_or(
+                    crate::common::integral_map::IntegralSlot::Immediate(TaggedValue::null()),
+                );
                 push_integral_slot(stack, value_store, slot);
                 return Some(ScalarIndexFastHit::Dict(key_canonical));
             }
         } else if let Some(ValueCell::Object(omap)) = value_store.get(container_id) {
-            if let Some(slot) = try_plain_dict_integral_element_get(
-                omap,
-                key_canonical,
-                value_store,
-                heavy_store,
-            ) {
+            if let Some(slot) =
+                try_plain_dict_integral_element_get(omap, key_canonical, value_store, heavy_store)
+            {
                 push_integral_slot(stack, value_store, slot);
                 return Some(ScalarIndexFastHit::Dict(key_canonical));
             }
@@ -369,11 +455,9 @@ fn object_index_integral_fast(
         if let Some(key_canonical) = key_canonical_early {
             let container_id = container_tv.get_heap_id();
             if let Some(ValueCell::Object(omap)) = value_store.get_mut(container_id) {
-                let slot = omap
-                    .find_integral_slot(key_canonical)
-                    .unwrap_or(crate::common::integral_map::IntegralSlot::Immediate(
-                        TaggedValue::null(),
-                    ));
+                let slot = omap.find_integral_slot(key_canonical).unwrap_or(
+                    crate::common::integral_map::IntegralSlot::Immediate(TaggedValue::null()),
+                );
                 push_integral_slot(stack, value_store, slot);
                 return true;
             }
@@ -399,20 +483,9 @@ fn object_index_integral_fast(
         frame.get_array_element_cache_container_tv = None;
         frame.get_array_element_cache_integral_key = None;
     }
-    match try_scalar_integral_index_get(
-        container_tv,
-        index_tv,
-        stack,
-        value_store,
-        heavy_store,
-    ) {
+    match try_scalar_integral_index_get(container_tv, index_tv, stack, value_store, heavy_store) {
         Some(ScalarIndexFastHit::Dict(key_canonical)) => {
-            set_get_element_object_integral_cache(
-                frame,
-                current_ip,
-                container_tv,
-                key_canonical,
-            );
+            set_get_element_object_integral_cache(frame, current_ip, container_tv, key_canonical);
             true
         }
         Some(ScalarIndexFastHit::Array) => true,
@@ -436,6 +509,9 @@ pub(crate) fn op_object_index_integral(
 ) -> Result<VMStatus, LangError> {
     let index_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let container_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
+    if std::env::var("DATACODE_FTRACE").is_ok() {
+        eprintln!("OP_GET_ARRAY_ELEMENT container={:?} index={:?} slen={} stack={:?} frame_start={:?} cam={:?}", container_tv, index_tv, stack.len(), stack, frames.last().map(|f| f.stack_start), crate::vm::vm::current_vm_ptr().map(|p| unsafe { (*p).stack_sp }));
+    }
     let current_ip = frames.last().map(|f| f.ip.saturating_sub(1)).unwrap_or(0);
     if let Some(frame) = frames.last_mut() {
         if object_index_integral_fast(
@@ -505,10 +581,11 @@ pub(crate) fn op_object_set_integral(
             }
             let existing_heap_id = match value_store.get_mut(container_id) {
                 Some(ValueCell::Object(omap)) => {
-                    omap.find_integral_slot(canonical).and_then(|slot| match slot {
-                        crate::common::integral_map::IntegralSlot::Heap(id) => Some(id),
-                        _ => None,
-                    })
+                    omap.find_integral_slot(canonical)
+                        .and_then(|slot| match slot {
+                            crate::common::integral_map::IntegralSlot::Heap(id) => Some(id),
+                            _ => None,
+                        })
                 }
                 _ => None,
             };
@@ -550,17 +627,16 @@ pub(crate) fn op_object_set_integral(
             }
         }
         let existing_heap_id = match value_store.get_mut(container_id) {
-            Some(ValueCell::Object(omap)) if omap.is_plain() => {
-                omap.find_integral_slot(canonical).and_then(|slot| match slot {
+            Some(ValueCell::Object(omap)) if omap.is_plain() => omap
+                .find_integral_slot(canonical)
+                .and_then(|slot| match slot {
                     crate::common::integral_map::IntegralSlot::Heap(id) => Some(id),
                     _ => None,
-                })
-            }
+                }),
             _ => None,
         };
         if existing_heap_id.is_some_and(|existing| {
-            existing != NULL_VALUE_ID
-                && try_write_cell_from_tagged(existing, value_tv, value_store)
+            existing != NULL_VALUE_ID && try_write_cell_from_tagged(existing, value_tv, value_store)
         }) {
             stack::push_id(stack, container_id);
             return Ok(VMStatus::Continue);
@@ -687,13 +763,9 @@ pub(crate) fn op_get_array_element(
 ) -> Result<VMStatus, LangError> {
     let index_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let container_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
-    if let Some(hit) = try_scalar_integral_index_get(
-        container_tv,
-        index_tv,
-        stack,
-        value_store,
-        heavy_store,
-    ) {
+    if let Some(hit) =
+        try_scalar_integral_index_get(container_tv, index_tv, stack, value_store, heavy_store)
+    {
         let current_ip = frames.last().unwrap().ip - 1;
         let frame = frames.last_mut().unwrap();
         match hit {
@@ -741,11 +813,11 @@ pub(crate) fn op_get_array_element(
                 let container_id = container_tv.get_heap_id();
                 if let Some(ValueCell::Object(omap)) = value_store.get_mut(container_id) {
                     if omap.is_plain() {
-                        let slot = omap
-                            .find_integral_slot(key_canonical)
-                            .unwrap_or(crate::common::integral_map::IntegralSlot::Immediate(
+                        let slot = omap.find_integral_slot(key_canonical).unwrap_or(
+                            crate::common::integral_map::IntegralSlot::Immediate(
                                 TaggedValue::null(),
-                            ));
+                            ),
+                        );
                         push_integral_slot(stack, value_store, slot);
                         set_get_element_object_integral_cache(
                             frame,
@@ -757,9 +829,12 @@ pub(crate) fn op_get_array_element(
                     }
                 }
                 if let Some(ValueCell::Object(omap)) = value_store.get(container_id) {
-                    if let Some(slot) =
-                        try_plain_dict_integral_element_get(omap, key_canonical, value_store, heavy_store)
-                    {
+                    if let Some(slot) = try_plain_dict_integral_element_get(
+                        omap,
+                        key_canonical,
+                        value_store,
+                        heavy_store,
+                    ) {
                         push_integral_slot(stack, value_store, slot);
                         set_get_element_object_integral_cache(
                             frame,
@@ -852,9 +927,7 @@ pub(crate) fn op_get_array_element(
                     stack::push_id(
                         stack,
                         store_value(
-                            Value::NativeFunction(
-                                crate::vm::native_indices::builtin::OBJECT_GET,
-                            ),
+                            Value::NativeFunction(crate::vm::native_indices::builtin::OBJECT_GET),
                             value_store,
                             heavy_store,
                         ),
@@ -892,8 +965,7 @@ pub(crate) fn op_get_array_element(
                         return Ok(VMStatus::Continue);
                     }
                 } else {
-                    let key_material =
-                        load_value(index_value_id, value_store, heavy_store);
+                    let key_material = load_value(index_value_id, value_store, heavy_store);
                     if !crate::common::type_model::is_hashable_value(&key_material) {
                         let tn = crate::vm::calls::get_type_name_value(&key_material);
                         let error = ExceptionHandler::runtime_error_with_type(
@@ -933,7 +1005,12 @@ pub(crate) fn op_get_array_element(
                         None => {
                             let error = ExceptionHandler::runtime_error_with_type(
                                 &frames,
-                                format!("KeyError: {}", key_material.to_string()),
+                                format_key_error(
+                                    container_id,
+                                    &key_material,
+                                    value_store,
+                                    heavy_store,
+                                ),
                                 line,
                                 ErrorType::KeyError,
                             );
@@ -1029,12 +1106,9 @@ pub(crate) fn op_get_array_element(
     // Plain dict by integral key (including heap `Number` index cells) — never clone the whole map.
     if let Some(key_canonical) = integral_lookup_key_from_index(index_tv, value_store) {
         if let Some(ValueCell::Object(omap)) = value_store.get(container_id) {
-            if let Some(slot) = try_plain_dict_integral_element_get(
-                omap,
-                key_canonical,
-                value_store,
-                heavy_store,
-            ) {
+            if let Some(slot) =
+                try_plain_dict_integral_element_get(omap, key_canonical, value_store, heavy_store)
+            {
                 push_integral_slot(stack, value_store, slot);
                 let frame = frames.last_mut().unwrap();
                 set_get_element_object_integral_cache(
@@ -1095,12 +1169,9 @@ pub(crate) fn op_get_array_element(
         if let Some(key_canonical) =
             crate::vm::memory::canonical_integral_from_key_id(index_value_id, value_store)
         {
-            if let Some(slot) = try_plain_dict_integral_element_get(
-                &omap,
-                key_canonical,
-                value_store,
-                heavy_store,
-            ) {
+            if let Some(slot) =
+                try_plain_dict_integral_element_get(&omap, key_canonical, value_store, heavy_store)
+            {
                 push_integral_slot(stack, value_store, slot);
                 let frame = frames.last_mut().unwrap();
                 set_get_element_object_integral_cache(
@@ -1133,7 +1204,12 @@ pub(crate) fn op_get_array_element(
                     Err(e) => Err(e),
                 };
             }
-            match object_cell_try_lookup_by_key_id(container_id, index_value_id, value_store, heavy_store) {
+            match object_cell_try_lookup_by_key_id(
+                container_id,
+                index_value_id,
+                value_store,
+                heavy_store,
+            ) {
                 None if plain_dict_numeric_missing_key_is_null(&key_material) => {
                     push_stack_value_id(stack, value_store, NULL_VALUE_ID);
                     let frame = frames.last_mut().unwrap();
@@ -1148,7 +1224,7 @@ pub(crate) fn op_get_array_element(
                 None => {
                     let error = ExceptionHandler::runtime_error_with_type(
                         &frames,
-                        format!("KeyError: {}", key_material.to_string()),
+                        format_key_error(container_id, &key_material, value_store, heavy_store),
                         line,
                         ErrorType::KeyError,
                     );
@@ -1203,11 +1279,9 @@ pub(crate) fn op_get_array_element(
     if let Some(key_canonical) = key_canonical {
         if value_store.is_plain_object(container_id) {
             if let Some(ValueCell::Object(omap)) = value_store.get_mut(container_id) {
-                let slot = omap
-                    .find_integral_slot(key_canonical)
-                    .unwrap_or(crate::common::integral_map::IntegralSlot::Immediate(
-                        TaggedValue::null(),
-                    ));
+                let slot = omap.find_integral_slot(key_canonical).unwrap_or(
+                    crate::common::integral_map::IntegralSlot::Immediate(TaggedValue::null()),
+                );
                 push_integral_slot(stack, value_store, slot);
                 let frame = frames.last_mut().unwrap();
                 set_get_element_object_integral_cache(
@@ -1219,12 +1293,9 @@ pub(crate) fn op_get_array_element(
                 return Ok(VMStatus::Continue);
             }
         } else if let Some(ValueCell::Object(omap)) = value_store.get(container_id) {
-            if let Some(slot) = try_plain_dict_integral_element_get(
-                omap,
-                key_canonical,
-                value_store,
-                heavy_store,
-            ) {
+            if let Some(slot) =
+                try_plain_dict_integral_element_get(omap, key_canonical, value_store, heavy_store)
+            {
                 push_integral_slot(stack, value_store, slot);
                 let frame = frames.last_mut().unwrap();
                 set_get_element_object_integral_cache(
@@ -1292,11 +1363,9 @@ pub(crate) fn op_get_array_element(
     if let Some(key_canonical) = key_canonical {
         if let Some(ValueCell::Object(omap)) = value_store.get_mut(container_id) {
             if omap.is_plain() {
-                let slot = omap
-                    .find_integral_slot(key_canonical)
-                    .unwrap_or(crate::common::integral_map::IntegralSlot::Immediate(
-                        TaggedValue::null(),
-                    ));
+                let slot = omap.find_integral_slot(key_canonical).unwrap_or(
+                    crate::common::integral_map::IntegralSlot::Immediate(TaggedValue::null()),
+                );
                 push_integral_slot(stack, value_store, slot);
                 return Ok(VMStatus::Continue);
             }
@@ -1315,6 +1384,20 @@ pub(crate) fn op_get_array_element(
                 }
                 return Ok(VMStatus::Continue);
             }
+        }
+    }
+
+    // `arr.push(...)` etc.: resolve the array method by name without materializing the array.
+    if matches!(
+        value_store.get(container_id),
+        Some(ValueCell::Array(_)) | Some(ValueCell::ArrayView { .. })
+    ) {
+        if let Some(idx) = array_ops::array_method_index_for_key_id(index_value_id, value_store) {
+            stack::push_id(
+                stack,
+                store_value(Value::NativeFunction(idx), value_store, heavy_store),
+            );
+            return Ok(VMStatus::Continue);
         }
     }
 
@@ -1421,11 +1504,7 @@ pub(crate) fn op_get_array_element(
                 if let Some(idx) = method_index {
                     stack::push_id(
                         stack,
-                        store_value(
-                            Value::NativeFunction(idx),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(Value::NativeFunction(idx), value_store, heavy_store),
                     );
                     return Ok(VMStatus::Continue);
                 }
@@ -1556,7 +1635,9 @@ pub(crate) fn op_get_array_element(
                     stack::push_id(
                         stack,
                         store_value(
-                            Value::NativeFunction(crate::vm::native_indices::builtin::GENERATOR_FINAL),
+                            Value::NativeFunction(
+                                crate::vm::native_indices::builtin::GENERATOR_FINAL,
+                            ),
                             value_store,
                             heavy_store,
                         ),
@@ -1567,7 +1648,9 @@ pub(crate) fn op_get_array_element(
                     stack::push_id(
                         stack,
                         store_value(
-                            Value::NativeFunction(crate::vm::native_indices::builtin::GENERATOR_NEXT),
+                            Value::NativeFunction(
+                                crate::vm::native_indices::builtin::GENERATOR_NEXT,
+                            ),
                             value_store,
                             heavy_store,
                         ),
@@ -1578,7 +1661,9 @@ pub(crate) fn op_get_array_element(
                     stack::push_id(
                         stack,
                         store_value(
-                            Value::NativeFunction(crate::vm::native_indices::builtin::GENERATOR_SEND),
+                            Value::NativeFunction(
+                                crate::vm::native_indices::builtin::GENERATOR_SEND,
+                            ),
                             value_store,
                             heavy_store,
                         ),
@@ -1723,14 +1808,20 @@ pub(crate) fn op_get_array_element(
         }
         Value::ColumnReference { table, column_name } => {
             if let Value::String(prop) = &index_value {
-                if prop == "map" {
+                use crate::vm::native_indices::builtin;
+                let method_idx = match prop.as_str() {
+                    "map" => Some(builtin::COLUMN_MAP),
+                    "count" => Some(builtin::COUNT),
+                    "index" => Some(builtin::ARRAY_INDEX),
+                    "clear" => Some(builtin::ARRAY_CLEAR),
+                    "insert" => Some(builtin::ARRAY_INSERT),
+                    "remove" => Some(builtin::ARRAY_REMOVE),
+                    _ => None,
+                };
+                if let Some(native_idx) = method_idx {
                     stack::push_id(
                         stack,
-                        store_value(
-                            Value::NativeFunction(crate::vm::native_indices::builtin::COLUMN_MAP),
-                            value_store,
-                            heavy_store,
-                        ),
+                        store_value(Value::NativeFunction(native_idx), value_store, heavy_store),
                     );
                     return Ok(VMStatus::Continue);
                 }
@@ -1763,7 +1854,8 @@ pub(crate) fn op_get_array_element(
             }
             let error = ExceptionHandler::runtime_error_with_type(
                 &frames,
-                "TypeError: columns reference does not support cell indexing; use .map(fn)".to_string(),
+                "TypeError: columns reference does not support cell indexing; use .map(fn)"
+                    .to_string(),
                 line,
                 crate::common::error::ErrorType::TypeError,
             );
@@ -1791,8 +1883,8 @@ pub(crate) fn op_get_array_element(
                 index_value,
             );
         }
-        Value::PluginOpaque { .. } => {
-            let Some(native_idx) = (unsafe { (*vm_ptr).plugin_call_native }) else {
+        Value::PluginOpaque { tag, .. } => {
+            let Some(native_idx) = (unsafe { (*vm_ptr).plugin_call_native_for_tag(tag) }) else {
                 let error = ExceptionHandler::runtime_error(
                     &frames,
                     "GetArrayElement on plugin opaque values requires native_plugin_call (import a native module that exports it)".to_string(),
@@ -1849,7 +1941,7 @@ pub(crate) fn op_get_array_element(
                     Err(e) => Err(e),
                 };
             }
-            stack::push_id(stack, store_value(result, value_store, heavy_store));
+            crate::vm::memory::push_result(stack, result, value_store, heavy_store);
             return Ok(VMStatus::Continue);
         }
         Value::DatabaseEngine(_engine_rc) => {
@@ -1922,32 +2014,6 @@ pub(crate) fn op_get_array_element(
                 value_store,
                 heavy_store,
                 resp_rc,
-                index_value,
-            );
-        }
-        Value::WebPage(page_rc) => {
-            return indexing_lib::get_web_page(
-                line,
-                stack,
-                frames,
-                exception_handlers,
-                value_store,
-                heavy_store,
-                natives,
-                page_rc,
-                index_value,
-            );
-        }
-        Value::WebElement(el_rc) => {
-            return indexing_lib::get_web_element(
-                line,
-                stack,
-                frames,
-                exception_handlers,
-                value_store,
-                heavy_store,
-                natives,
-                el_rc,
                 index_value,
             );
         }
@@ -2268,9 +2334,13 @@ pub fn op_set_array_element(
     }
     let key_canonical = integral_lookup_key_from_index(index_tv, value_store);
     if let Some(canonical) = key_canonical {
-        if canonical >= 0 {
-            let u = canonical as usize;
-            if let Some(ValueCell::Array(slots)) = value_store.get_mut(container_id) {
+        if let Some(ValueCell::Array(slots)) = value_store.get_mut(container_id) {
+            let mut idx = canonical;
+            if idx < 0 {
+                idx += slots.len() as i64;
+            }
+            if idx >= 0 {
+                let u = idx as usize;
                 if u >= slots.len() {
                     slots.resize(u + 1, TaggedValue::null());
                 }
@@ -2298,21 +2368,21 @@ pub fn op_set_array_element(
             let immediate_score = !value_tv.is_heap()
                 && (value_tv.is_number() || value_tv.is_int() || value_tv.is_null());
             let existing_heap_id = value_store.get(container_id).and_then(|c| match c {
-                ValueCell::Object(omap) => omap.find_integral_slot(canonical).and_then(|slot| {
-                    match slot {
-                        crate::common::integral_map::IntegralSlot::Heap(id) => Some(id),
-                        _ => None,
-                    }
-                }),
+                ValueCell::Object(omap) => {
+                    omap.find_integral_slot(canonical)
+                        .and_then(|slot| match slot {
+                            crate::common::integral_map::IntegralSlot::Heap(id) => Some(id),
+                            _ => None,
+                        })
+                }
                 _ => None,
             });
             let wrote_in_place = value_store
                 .get_mut(container_id)
                 .and_then(|c| match c {
-                    ValueCell::Object(omap) => {
-                        omap.try_write_integral_immediate(canonical, value_tv)
-                            .then_some(())
-                    }
+                    ValueCell::Object(omap) => omap
+                        .try_write_integral_immediate(canonical, value_tv)
+                        .then_some(()),
                     _ => None,
                 })
                 .is_some()
@@ -2354,16 +2424,19 @@ pub fn op_set_array_element(
         }
     }
 
-    let index_value = load_value(index_key_id, value_store, heavy_store);
+    // Integral keys skip allocating a cell (`index_key_id == NULL`). Array/tuple fallbacks still
+    // need the original index value, including negative indices that missed the fast path.
+    let index_value = if let Some(canonical) = key_canonical {
+        Value::Int(crate::common::numeric::IntValue::Finite(canonical))
+    } else {
+        load_value(index_key_id, value_store, heavy_store)
+    };
 
     if let Some(ValueCell::Set(_)) = value_store.get(container_id) {
         if !crate::common::type_model::is_hashable_value(&index_value) {
             let tn = crate::vm::calls::get_type_name_value(&index_value);
-            let error = ExceptionHandler::runtime_error(
-                &frames,
-                format!("unhashable type: {}", tn),
-                line,
-            );
+            let error =
+                ExceptionHandler::runtime_error(&frames, format!("unhashable type: {}", tn), line);
             return match ExceptionHandler::handle_exception(
                 stack,
                 frames,
@@ -2387,10 +2460,9 @@ pub fn op_set_array_element(
         let already = value_store
             .get(container_id)
             .and_then(|c| match c {
-                ValueCell::Set(smap) => Some(smap.contains(
-                    h,
-                    |id| load_value(id, value_store, heavy_store) == elem_for_eq,
-                )),
+                ValueCell::Set(smap) => Some(smap.contains(h, |id| {
+                    load_value(id, value_store, heavy_store) == elem_for_eq
+                })),
                 _ => None,
             })
             .unwrap_or(false);
@@ -2406,11 +2478,8 @@ pub fn op_set_array_element(
     if plain_object_fast {
         if !crate::common::type_model::is_hashable_value(&index_value) {
             let tn = crate::vm::calls::get_type_name_value(&index_value);
-            let error = ExceptionHandler::runtime_error(
-                &frames,
-                format!("unhashable type: {}", tn),
-                line,
-            );
+            let error =
+                ExceptionHandler::runtime_error(&frames, format!("unhashable type: {}", tn), line);
             return match ExceptionHandler::handle_exception(
                 stack,
                 frames,
@@ -2521,8 +2590,7 @@ pub fn op_set_array_element(
                         && !object_fields::in_user_constructor(frames)
                         && !object_fields::in_special_method(frames, "set")
                     {
-                        let index_id =
-                            store_value(index_value.clone(), value_store, heavy_store);
+                        let index_id = store_value(index_value.clone(), value_store, heavy_store);
                         if let Ok(Some(_)) = crate::vm::special_methods::dispatch_special_by_id(
                             container_id,
                             "@set",

@@ -405,7 +405,10 @@ let x = 1"#;
         let expr = parse_let_expr("let x = dist[pu] == dist[u] + 1");
         match &expr {
             Expr::Binary {
-                op: data_code::parser::ast::BinaryOpKind::Builtin(data_code::lexer::TokenKind::EqualEqual),
+                op:
+                    data_code::parser::ast::BinaryOpKind::Builtin(
+                        data_code::lexer::TokenKind::EqualEqual,
+                    ),
                 left,
                 right,
                 ..

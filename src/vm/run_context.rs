@@ -15,7 +15,7 @@ pub struct RunContext {
     pub executing_lib: bool,
     pub dpm_package_paths: Vec<PathBuf>,
     /// SMB manager for this run (set from thread_local at run() start to avoid global RefCell on each op).
-    pub smb_manager: Option<Arc<Mutex<crate::websocket::smb::SmbManager>>>,
+    pub smb_manager: Option<Arc<Mutex<crate::infra::websocket::smb::SmbManager>>>,
     /// Canonical argv value id for this run (script args); set when run() is called with argv_patch.
     pub argv_value_id: Option<crate::common::value_store::ValueId>,
 }
@@ -101,7 +101,7 @@ impl RunContext {
     }
 
     /// Get SMB manager from current context if set (preferred over thread_local during run()).
-    pub fn get_smb_manager() -> Option<Arc<Mutex<crate::websocket::smb::SmbManager>>> {
+    pub fn get_smb_manager() -> Option<Arc<Mutex<crate::infra::websocket::smb::SmbManager>>> {
         RUN_CONTEXT.with(|cell| cell.borrow().as_ref().and_then(|r| r.smb_manager.clone()))
     }
 

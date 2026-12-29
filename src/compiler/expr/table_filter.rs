@@ -33,11 +33,7 @@ fn build_pred_value(pred: &TableFilterPred, value_index: &mut usize) -> Value {
                 Value::Number(vi as f64),
             ])))
         }
-        TableFilterPred::Membership {
-            column,
-            negate,
-            ..
-        } => {
+        TableFilterPred::Membership { column, negate, .. } => {
             let vi = *value_index;
             *value_index += 1;
             Value::Array(Rc::new(RefCell::new(vec![
@@ -47,11 +43,7 @@ fn build_pred_value(pred: &TableFilterPred, value_index: &mut usize) -> Value {
                 Value::Number(if *negate { 1.0 } else { 0.0 }),
             ])))
         }
-        TableFilterPred::StringMatch {
-            column,
-            op,
-            ..
-        } => {
+        TableFilterPred::StringMatch { column, op, .. } => {
             let vi = *value_index;
             *value_index += 1;
             Value::Array(Rc::new(RefCell::new(vec![
@@ -74,13 +66,13 @@ fn build_pred_value(pred: &TableFilterPred, value_index: &mut usize) -> Value {
     }
 }
 
-fn collect_value_exprs(pred: &TableFilterPred, out: &mut Vec<Box<Expr>>) {
+fn collect_value_exprs(pred: &TableFilterPred, out: &mut Vec<Expr>) {
     match pred {
         TableFilterPred::Compare { value, .. }
-        | TableFilterPred::Membership { container: value, .. }
-        | TableFilterPred::StringMatch { pattern: value, .. } => {
-            out.push(value.clone())
+        | TableFilterPred::Membership {
+            container: value, ..
         }
+        | TableFilterPred::StringMatch { pattern: value, .. } => out.push(value.as_ref().clone()),
         TableFilterPred::And(l, r) | TableFilterPred::Or(l, r) => {
             collect_value_exprs(l, out);
             collect_value_exprs(r, out);
@@ -98,7 +90,7 @@ pub(crate) fn compile_table_filter(
     let pred_value = build_pred_value(predicate, &mut vi);
     let pred_index = ctx.chunk.add_constant(pred_value);
 
-    let mut value_exprs: Vec<Box<Expr>> = Vec::new();
+    let mut value_exprs: Vec<Expr> = Vec::new();
     collect_value_exprs(predicate, &mut value_exprs);
 
     *ctx.current_line = line;
@@ -109,10 +101,14 @@ pub(crate) fn compile_table_filter(
         expr::compile_expr(ctx, &e)?;
     }
     if n > 0 {
-        ctx.chunk.write_with_line(crate::bytecode::OpCode::MakeArray(n), line);
+        ctx.chunk
+            .write_with_line(crate::bytecode::OpCode::MakeArray(n), line);
     } else {
-        let empty = ctx.chunk.add_constant(Value::Array(Rc::new(RefCell::new(vec![]))));
-        ctx.chunk.write_with_line(crate::bytecode::OpCode::Constant(empty), line);
+        let empty = ctx
+            .chunk
+            .add_constant(Value::Array(Rc::new(RefCell::new(vec![]))));
+        ctx.chunk
+            .write_with_line(crate::bytecode::OpCode::Constant(empty), line);
     }
 
     ctx.chunk

@@ -1,0 +1,868 @@
+# DataCode HTTP API test application for the net.api framework.
+#
+# Run with one of:
+#   datacode --http api.dc
+#   datacode --http api.dc --host 127.0.0.1 --port 8081
+#   datacode-server api.dc --host 127.0.0.1 --port 8082
+#
+# The application is written in DataCode only; Python is used exclusively as
+# an external HTTP client (see test_api.py).
+
+from net import api
+from net import error
+from net import schema
+
+app = api.App(
+    title = "DataCode HTTP API Test",
+    description = "Integration test application for the net.api framework",
+    version = "1.0.0"
+)
+
+# ---------------------------------------------------------------------------
+# In-memory state (module globals persist across requests on the server).
+# ---------------------------------------------------------------------------
+
+users = [
+    {"id": 1, "name": "Alice", "email": "alice@example.com", "role": "admin", "active": true},
+    {"id": 2, "name": "Bob", "email": "bob@example.com", "role": "user", "active": true},
+    {"id": 3, "name": "Carol", "email": "carol@example.com", "role": "user", "active": false}
+]
+next_id = [4]
+
+# ---------------------------------------------------------------------------
+# Minimal JSON parser (DataCode has no global JSON parser; request bodies
+# arrive as the raw string `req.body`).
+# ---------------------------------------------------------------------------
+
+cls JsonParser {
+    src: str
+    pos: int
+    n: int
+    new JsonParser(src: str) {
+        this.src = src
+        this.pos = 0
+        this.n = len(src)
+    }
+
+    fn peek() {
+        if this.pos >= this.n { return "" }
+        return this.src[this.pos]
+    }
+
+    fn skip_ws() {
+        while this.pos < this.n {
+            c = this.src[this.pos]
+            if c == " " or c == "\t" or c == "\n" or c == "\r" {
+                this.pos = this.pos + 1
+            } else {
+                break
+            }
+        }
+    }
+
+    fn parse_value() {
+        this.skip_ws()
+        c = this.peek()
+        if c == "{" { return this.parse_object() }
+        if c == "[" { return this.parse_array() }
+        if c == "\"" { return this.parse_string() }
+        if c == "t" { this.expect("true"); return true }
+        if c == "f" { this.expect("false"); return false }
+        if c == "n" { this.expect("null"); return null }
+        if c == "-" or (c >= "0" and c <= "9") { return this.parse_number() }
+        raise ValueError("invalid JSON at position " + str(this.pos))
+    }
+
+    fn expect(word) {
+        if this.src[this.pos : this.pos + len(word)] != word {
+            raise ValueError("invalid JSON at position " + str(this.pos))
+        }
+        this.pos = this.pos + len(word)
+    }
+
+    fn parse_object() {
+        this.pos = this.pos + 1
+        obj = {}
+        this.skip_ws()
+        if this.peek() == "}" {
+            this.pos = this.pos + 1
+            return obj
+        }
+        while true {
+            this.skip_ws()
+            if this.peek() != "\"" {
+                raise ValueError("invalid JSON object key at position " + str(this.pos))
+            }
+            key = this.parse_string()
+            this.skip_ws()
+            if this.peek() != ":" {
+                raise ValueError("invalid JSON object at position " + str(this.pos))
+            }
+            this.pos = this.pos + 1
+            obj[key] = this.parse_value()
+            this.skip_ws()
+            c = this.peek()
+            if c == "," {
+                this.pos = this.pos + 1
+                continue
+            }
+            if c == "}" {
+                this.pos = this.pos + 1
+                return obj
+            }
+            raise ValueError("invalid JSON object at position " + str(this.pos))
+        }
+        return obj
+    }
+
+    fn parse_array() {
+        this.pos = this.pos + 1
+        arr = []
+        this.skip_ws()
+        if this.peek() == "]" {
+            this.pos = this.pos + 1
+            return arr
+        }
+        while true {
+            arr.push(this.parse_value())
+            this.skip_ws()
+            c = this.peek()
+            if c == "," {
+                this.pos = this.pos + 1
+                continue
+            }
+            if c == "]" {
+                this.pos = this.pos + 1
+                return arr
+            }
+            raise ValueError("invalid JSON array at position " + str(this.pos))
+        }
+        return arr
+    }
+
+    fn parse_string() {
+        this.pos = this.pos + 1
+        out = ""
+        while this.pos < this.n {
+            c = this.src[this.pos]
+            this.pos = this.pos + 1
+            if c == "\"" {
+                return out
+            }
+            if c == "\\" {
+                e = this.src[this.pos]
+                this.pos = this.pos + 1
+                if e == "n" { out = out + "\n" }
+                else if e == "t" { out = out + "\t" }
+                else if e == "r" { out = out + "\r" }
+                else if e == "b" { out = out + "\b" }
+                else if e == "f" { out = out + "\f" }
+                else { out = out + e }
+            } else {
+                out = out + c
+            }
+        }
+        raise ValueError("unterminated JSON string")
+    }
+
+    fn parse_number() {
+        start = this.pos
+        if this.peek() == "-" { this.pos = this.pos + 1 }
+        while this.pos < this.n and this.src[this.pos] >= "0" and this.src[this.pos] <= "9" {
+            this.pos = this.pos + 1
+        }
+        if this.peek() == "." {
+            this.pos = this.pos + 1
+            while this.pos < this.n and this.src[this.pos] >= "0" and this.src[this.pos] <= "9" {
+                this.pos = this.pos + 1
+            }
+        }
+        if this.peek() == "e" or this.peek() == "E" {
+            this.pos = this.pos + 1
+            if this.peek() == "+" or this.peek() == "-" { this.pos = this.pos + 1 }
+            while this.pos < this.n and this.src[this.pos] >= "0" and this.src[this.pos] <= "9" {
+                this.pos = this.pos + 1
+            }
+        }
+        text = this.src[start : this.pos]
+        return float(text)
+    }
+}
+
+fn parse_json(text) {
+    p = JsonParser(text)
+    value = p.parse_value()
+    p.skip_ws()
+    if p.pos != p.n {
+        raise ValueError("trailing characters in JSON at position " + str(p.pos))
+    }
+    return value
+}
+
+# Parse the request body as JSON; a malformed body raises error.RequestError → 400.
+fn json_body(req) {
+    if len(req.body) == 0 {
+        raise error.RequestError("request body is empty")
+    }
+    # The JSON parser yields floats for every number; normalize whole numbers to int so
+    # `schema.Int(...)` accepts parsed JSON integers.
+    try {
+        return normalize_ints(parse_json(req.body))
+    } catch e {
+        raise error.RequestError("invalid JSON body: " + err_message(e))
+    }
+}
+
+# Like `json_body`, but for endpoints whose schema expects an object at the top level.
+fn json_object_body(req) {
+    data = json_body(req)
+    if typeof(data) != "object" {
+        raise error.RequestError("request body must be a JSON object")
+    }
+    return data
+}
+
+fn normalize_ints(v) {
+    if typeof(v) == "number" {
+        if v == floor(v) and abs(v) < 9007199254740992.0 { return int(v) }
+        return v
+    }
+    if typeof(v) == "array" {
+        out = []
+        for item in v { out.push(normalize_ints(item)) }
+        return out
+    }
+    if typeof(v) == "object" {
+        out = {}
+        for k in v.keys { out[k] = normalize_ints(v[k]) }
+        return out
+    }
+    return v
+}
+
+# Message text of a caught error (host error objects expose `.message`, plain errors stringify).
+fn err_message(e) {
+    if typeof(e) == "object" { return e.message }
+    return str(e)
+}
+
+# Parse a raw query string ("a=1&b=2") into an object of string values.
+fn parse_query(raw) {
+    result = {}
+    if len(raw) == 0 { return result }
+    for pair in raw.split("&") {
+        if len(pair) == 0 { continue }
+        parts = pair.split("=")
+        key = parts[0]
+        val = ""
+        if len(parts) > 1 { val = parts[1] }
+        result[key] = val
+    }
+    return result
+}
+
+# Safe integer conversion: returns null for non-numeric text instead of silently coercing to 0.
+fn parse_int_or_null(text) {
+    s = str(text)
+    if len(s) == 0 { return null }
+    i = 0
+    if s[0] == "-" or s[0] == "+" { i = 1 }
+    if i >= len(s) { return null }
+    j = i
+    while j < len(s) {
+        c = s[j]
+        if c < "0" or c > "9" { return null }
+        j = j + 1
+    }
+    return int(s)
+}
+
+fn user_by_id(uid) {
+    for u in users {
+        if u.id == uid { return u }
+    }
+    return null
+}
+
+fn next_user_id() {
+    id = next_id[0]
+    next_id[0] = next_id[0] + 1
+    return id
+}
+
+# ---------------------------------------------------------------------------
+# Basic routes
+# ---------------------------------------------------------------------------
+
+@app.get("/")
+fn root(req) {
+    return {"service": "datacode-http-api", "version": "1.0.0", "status": "ok"}
+}
+
+@app.get("/health")
+fn health(req) {
+    return {"status": "ok", "users": len(users)}
+}
+
+@app.get("/plain")
+fn plain_text(req) {
+    return "Hello, DataCode!"
+}
+
+@app.get("/complex")
+fn complex_json(req) {
+    return {
+        "meta": {"request_id": "abc-123", "generated": true, "count": 3},
+        "items": [
+            {"id": 1, "name": "Alpha", "tags": ["a", "b"], "score": 9.5, "active": true},
+            {"id": 2, "name": "Beta", "tags": ["c"], "score": 7.25, "active": false},
+            {"id": 3, "name": "Gamma", "tags": [], "score": 0.0, "active": true}
+        ],
+        "summary": {"total": 3, "average_score": 5.5833}
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Request echo (method, path, query, headers, body)
+# ---------------------------------------------------------------------------
+
+@app.get("/echo")
+fn echo(req) {
+    # Note: a plain object whose top-level keys are `status`/`headers`/`body` (with a string
+    # body) is treated by the HTTP layer as a legacy raw-response envelope, so the request
+    # fields are named `req_headers`/`raw_body` to get a JSON response.
+    return {
+        "method": req.method,
+        "path": req.path,
+        "query": req.query,
+        "query_params": parse_query(req.query),
+        "req_headers": {
+            "content_type": req.headers.get("content-type", ""),
+            "accept": req.headers.get("accept", ""),
+            "x_custom": req.headers.get("x-custom", ""),
+            "user_agent": req.headers.get("user-agent", "")
+        },
+        "raw_body": req.body
+    }
+}
+
+@app.post("/echo")
+fn echo_post(req) {
+    return {
+        "method": req.method,
+        "raw_body": req.body,
+        "content_type": req.headers.get("content-type", "")
+    }
+}
+
+@app.get("/items/{item_id}")
+fn item_path(req) {
+    return {"item_id": req.params.item_id, "path": req.path}
+}
+
+@app.get("/items/{item_id}/details")
+fn item_details(req) {
+    return {"item_id": req.params.item_id, "detail": true}
+}
+
+# ---------------------------------------------------------------------------
+# Users CRUD
+# ---------------------------------------------------------------------------
+
+@app.get("/users")
+fn list_users(req) {
+    q = parse_query(req.query)
+    role = q.get("role", "")
+    active_raw = q.get("active", "")
+    out = []
+    for u in users {
+        if len(role) > 0 and u.role != role { continue }
+        if active_raw == "true" and u.active != true { continue }
+        if active_raw == "false" and u.active != false { continue }
+        out.push(u)
+    }
+    return {"users": out, "total": len(out)}
+}
+
+@app.post("/users")
+fn create_user(req) {
+    data = json_object_body(req)
+    name = data.get("name", null)
+    email = data.get("email", null)
+    try {
+        error.validate(schema.Str(min_len = 1, max_len = 64), name)
+        error.validate(schema.Str(min_len = 3, max_len = 128), email)
+        if "role" in data {
+            error.validate(schema.Str(min_len = 1, max_len = 16), data["role"])
+        }
+        if "active" in data {
+            error.validate(schema.Bool(), data["active"])
+        }
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    role = "user"
+    if "role" in data { role = data["role"] }
+    active = true
+    if "active" in data { active = data["active"] }
+    user = {"id": next_user_id(), "name": name, "email": email, "role": role, "active": active}
+    users.push(user)
+    return api.JSONResponse(user, 201)
+}
+
+@app.get("/users/{user_id}")
+fn get_user(req) {
+    uid = parse_int_or_null(req.params.user_id)
+    user = null
+    if uid != null { user = user_by_id(uid) }
+    if user == null {
+        raise error.HTTPException(404, "User not found")
+    }
+    return user
+}
+
+@app.put("/users/{user_id}")
+fn replace_user(req) {
+    uid = parse_int_or_null(req.params.user_id)
+    user = null
+    if uid != null { user = user_by_id(uid) }
+    if user == null {
+        raise error.HTTPException(404, "User not found")
+    }
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Str(min_len = 1, max_len = 64), data.get("name", null))
+        error.validate(schema.Str(min_len = 3, max_len = 128), data.get("email", null))
+        if "role" in data { error.validate(schema.Str(min_len = 1, max_len = 16), data["role"]) }
+        if "active" in data { error.validate(schema.Bool(), data["active"]) }
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    role = "user"
+    if "role" in data { role = data["role"] }
+    active = true
+    if "active" in data { active = data["active"] }
+    user["name"] = data["name"]
+    user["email"] = data["email"]
+    user["role"] = role
+    user["active"] = active
+    return user
+}
+
+@app.patch("/users/{user_id}")
+fn patch_user(req) {
+    uid = parse_int_or_null(req.params.user_id)
+    user = null
+    if uid != null { user = user_by_id(uid) }
+    if user == null {
+        raise error.HTTPException(404, "User not found")
+    }
+    data = json_object_body(req)
+    try {
+        if "name" in data { error.validate(schema.Str(min_len = 1, max_len = 64), data["name"]) }
+        if "email" in data { error.validate(schema.Str(min_len = 3, max_len = 128), data["email"]) }
+        if "role" in data { error.validate(schema.Str(min_len = 1, max_len = 16), data["role"]) }
+        if "active" in data { error.validate(schema.Bool(), data["active"]) }
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    for key in ["name", "email", "role", "active"] {
+        if key in data { user[key] = data[key] }
+    }
+    return user
+}
+
+@app.delete("/users/{user_id}")
+fn delete_user(req) {
+    uid = parse_int_or_null(req.params.user_id)
+    for i in range(0, len(users)) {
+        if users[i].id == uid {
+            users.pop(i)
+            return api.Response("", 204)
+        }
+    }
+    raise error.HTTPException(404, "User not found")
+}
+
+# ---------------------------------------------------------------------------
+# Search (query parsing)
+# ---------------------------------------------------------------------------
+
+@app.get("/search")
+fn search(req) {
+    q = parse_query(req.query)
+    term = q.get("q", "")
+    page_raw = q.get("page", "1")
+    limit_raw = q.get("limit", "10")
+    page = parse_int_or_null(page_raw)
+    limit = parse_int_or_null(limit_raw)
+    if page == null or page < 1 { raise error.RequestError("page must be >= 1") }
+    if limit == null or limit < 1 or limit > 100 { raise error.RequestError("limit must be between 1 and 100") }
+    matched = []
+    lower = term.lower()
+    for u in users {
+        if len(term) == 0 or contains(u.name.lower(), lower) or contains(u.email.lower(), lower) {
+            matched.push(u)
+        }
+    }
+    start = (page - 1) * limit
+    items = []
+    for i in range(start, len(matched)) {
+        if len(items) >= limit { break }
+        items.push(matched[i])
+    }
+    return {"query": term, "page": page, "limit": limit, "total": len(matched), "items": items}
+}
+
+# ---------------------------------------------------------------------------
+# Request body echo (JSON round-trip)
+# ---------------------------------------------------------------------------
+
+@app.post("/json")
+fn json_echo(req) {
+    data = json_body(req)
+    return {"received": data, "type": typeof(data)}
+}
+
+@app.post("/echo-raw")
+fn echo_raw(req) {
+    return {"length": len(req.body), "raw_body": req.body}
+}
+
+# ---------------------------------------------------------------------------
+# Computation
+# ---------------------------------------------------------------------------
+
+@app.post("/compute")
+fn compute(req) {
+    data = json_object_body(req)
+    n = data.get("n", 0)
+    op = data.get("op", "sum")
+    try {
+        error.validate(schema.Int(min = 0, max = 200000), n)
+        error.validate(schema.Str(min_len = 1, max_len = 16), op)
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    n_int = int(n)
+    if op == "sum" {
+        total = 0
+        for i in range(0, n_int) { total = total + i }
+        return {"op": "sum", "n": n_int, "result": total}
+    }
+    if op == "fib" {
+        a = 0
+        b = 1
+        for i in range(0, n_int) {
+            c = a + b
+            a = b
+            b = c
+        }
+        return {"op": "fib", "n": n_int, "result": a}
+    }
+    raise error.RequestError("unknown op: " + op)
+}
+
+@app.get("/compute")
+fn compute_get(req) {
+    q = parse_query(req.query)
+    n = int(q.get("n", "10"))
+    op = q.get("op", "sum")
+    if op == "sum" {
+        total = 0
+        for i in range(0, n) { total = total + i }
+        return {"op": "sum", "n": n, "result": total}
+    }
+    if op == "fib" {
+        a = 0
+        b = 1
+        for i in range(0, n) {
+            c = a + b
+            a = b
+            b = c
+        }
+        return {"op": "fib", "n": n, "result": a}
+    }
+    raise error.RequestError("unknown op: " + op)
+}
+
+# ---------------------------------------------------------------------------
+# Schema validation endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/validate/user")
+fn validate_user(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Int(min = 1, max = 100000), data.get("id", null))
+        error.validate(schema.Str(min_len = 1, max_len = 64), data.get("name", null))
+        error.validate(schema.Str(min_len = 3, max_len = 128), data.get("email", null))
+        error.validate(schema.Bool(), data.get("active", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/int")
+fn validate_int(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Int(min = 1, max = 100), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/str")
+fn validate_str(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Str(min_len = 3, max_len = 8), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/bool")
+fn validate_bool(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Bool(), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/float")
+fn validate_float(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Float(min = 0.0, max = 1.0), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/list")
+fn validate_list(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.List(schema.Int(min = 1, max = 10)), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/optional")
+fn validate_optional(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Optional(schema.Str(min_len = 2)), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/pattern")
+fn validate_pattern(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Str(pattern = "^[a-z0-9_]+$"), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/dict")
+fn validate_dict(req) {
+    data = json_object_body(req)
+    try {
+        error.validate(schema.Dict(), data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+@app.post("/validate/nested")
+fn validate_nested(req) {
+    data = json_object_body(req)
+    try {
+        address_schema = schema.Dict(properties = {
+            "city": schema.Str(min_len = 1, max_len = 64),
+            "zip": schema.Optional(schema.Str(pattern = "^[0-9]{5}$"))
+        })
+        user_schema = schema.Dict(properties = {
+            "name": schema.Str(min_len = 1, max_len = 64),
+            "age": schema.Int(min = 0, max = 150),
+            "address": address_schema
+        }, required = true)
+        error.validate(user_schema, data.get("value", null))
+    } catch e {
+        raise error.ValidationError(err_message(e))
+    }
+    return {"valid": true}
+}
+
+# ---------------------------------------------------------------------------
+# Error / status endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/error/400")
+fn err_400(req) {
+    raise error.RequestError("bad request details")
+}
+
+@app.get("/error/401")
+fn err_401(req) {
+    raise error.HTTPException(401, "Not authenticated", {"WWW-Authenticate": "Bearer"})
+}
+
+@app.get("/error/403")
+fn err_403(req) {
+    raise error.HTTPException(403, "Forbidden resource")
+}
+
+@app.get("/error/404")
+fn err_404(req) {
+    raise error.HTTPException(404, "Resource not found")
+}
+
+@app.get("/error/422")
+fn err_422(req) {
+    error.validate(schema.Int(min = 1, max = 10), 99)
+    return {"ok": true}
+}
+
+@app.get("/error/500")
+fn err_500(req) {
+    return 1 / 0
+}
+
+@app.get("/error/502")
+fn err_502(req) {
+    raise error.ConnectionError("upstream unavailable")
+}
+
+@app.get("/error/504")
+fn err_504(req) {
+    raise error.TimeoutError("upstream timed out")
+}
+
+@app.get("/error/custom")
+fn err_custom(req) {
+    raise error.HTTPException(418, {"reason": "teapot", "code": 42}, {"X-Teapot": "yes"})
+}
+
+@app.get("/response/redirect")
+fn resp_redirect(req) {
+    return api.RedirectResponse("/", 307)
+}
+
+@app.get("/response/html")
+fn resp_html(req) {
+    return api.HTMLResponse("<h1>Hello</h1>", 200)
+}
+
+@app.get("/response/created")
+fn resp_created(req) {
+    return api.JSONResponse({"created": true}, 201, {"Location": "/users/4", "X-Trace": "t-1"})
+}
+
+@app.get("/response/plain")
+fn resp_plain(req) {
+    return api.Response("plain response", 200, {"X-Plain": "1"}, "text/plain")
+}
+
+@app.get("/response/headers")
+fn resp_headers(req) {
+    return {"status": 200, "headers": {"X-Legacy": "1", "Content-Type": "application/json"}, "body": "{\"legacy\": true}"}
+}
+
+# Exception-handler hook: registered handlers for net.error classes.
+@app.exception_handler(error.RequestError)
+fn on_request_error(req, err) {
+    return api.JSONResponse({"handler": "request", "message": err.message}, 400)
+}
+
+@app.exception_handler(error.ValidationError)
+fn on_validation_error(req, err) {
+    details = err.details
+    if details == null { details = {"loc": [], "msg": err.message, "type": "validation_error"} }
+    return api.JSONResponse({"handler": "validation", "message": err.message, "details": details}, 422)
+}
+
+@app.get("/exception-handled")
+fn exception_handled(req) {
+    raise error.RequestError("handled by exception_handler")
+}
+
+# ---------------------------------------------------------------------------
+# Stateful counter (global state persistence across requests)
+# ---------------------------------------------------------------------------
+
+counter = [0]
+
+@app.get("/counter")
+fn get_counter(req) {
+    return {"counter": counter[0]}
+}
+
+@app.post("/counter")
+fn inc_counter(req) {
+    counter[0] = counter[0] + 1
+    return {"counter": counter[0]}
+}
+
+@app.post("/counter/reset")
+fn reset_counter(req) {
+    counter[0] = 0
+    return {"counter": counter[0]}
+}
+
+# ---------------------------------------------------------------------------
+# Method handling (HEAD / OPTIONS)
+# ---------------------------------------------------------------------------
+
+@app.head("/head")
+fn head_handler(req) {
+    return api.Response("", 200, {"X-Head": "yes"}, "text/plain")
+}
+
+@app.options("/options")
+fn options_handler(req) {
+    return api.Response("", 204, {"Allow": "GET,POST,OPTIONS"}, "text/plain")
+}
+
+# ---------------------------------------------------------------------------
+# Delayed response (timeout tests)
+# ---------------------------------------------------------------------------
+
+@app.get("/slow")
+fn slow(req) {
+    q = parse_query(req.query)
+    ms = int(q.get("ms", "50"))
+    start = now_ms()
+    while now_ms() - start < ms {
+        # busy wait
+    }
+    return {"slept_ms": ms}
+}
+
+fn now_ms() {
+    return int(date_to_unix(now()) * 1000.0)
+}
+
+# ---------------------------------------------------------------------------
+# Startup intent (the server is started by the CLI wrapper)
+# ---------------------------------------------------------------------------
+
+app.run(host = "127.0.0.1", port = 8080)

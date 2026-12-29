@@ -14,7 +14,7 @@ pub fn native_now(_args: &[Value]) -> Value {
 }
 
 pub fn native_getcwd(_args: &[Value]) -> Value {
-    use crate::websocket::get_use_ve;
+    use crate::infra::runtime_state::get_use_ve;
 
     // Если включен режим use_ve, возвращаем пустой путь для безопасности
     if get_use_ve() {
@@ -28,16 +28,57 @@ pub fn native_getcwd(_args: &[Value]) -> Value {
     }
 }
 
+/// `(exists, is_file, is_dir)` for a `Path` property lookup.
+///
+/// Inside a WebSocket session the answer comes from the DCP package VFS only:
+/// the server disk is never probed, so `exists` cannot be used to explore it.
+pub fn path_status(path: &PathBuf) -> (bool, bool, bool) {
+    if let Some(vfs) = crate::dcp::get_dcp_vfs() {
+        let Ok(key) = crate::dcp::normalize_vfs_path(path) else {
+            return (false, false, false);
+        };
+        if key.is_empty() {
+            return (true, false, true);
+        }
+        let is_file = vfs.contains_file(&key);
+        let is_dir = !is_file && vfs.is_dir(&key);
+        if is_file || is_dir {
+            return (true, is_file, is_dir);
+        }
+        return session_folder_status(std::path::Path::new(&key));
+    }
+    if crate::infra::runtime_state::client_sandbox_active() {
+        return session_folder_status(path);
+    }
+    (path.exists(), path.is_file(), path.is_dir())
+}
+
+/// Status of a path written earlier in this session (session folder only).
+fn session_folder_status(path: &std::path::Path) -> (bool, bool, bool) {
+    let Some(dir) = crate::infra::websocket::session_ve::ve_dir() else {
+        return (false, false, false);
+    };
+    let raw = path.to_string_lossy();
+    if path.is_absolute() || raw.split(['/', '\\']).any(|part| part == "..") {
+        return (false, false, false);
+    }
+    let target = dir.join(raw.trim_start_matches("./"));
+    (target.exists(), target.is_file(), target.is_dir())
+}
+
 /// Безопасное форматирование пути для сообщений об ошибках
 /// В режиме --use-ve преобразует полный путь в относительный
 pub fn format_path_for_error(path: &PathBuf) -> String {
+    if let Some(shown) = crate::infra::websocket::session_ve::display_if_inside(path) {
+        return shown;
+    }
     if crate::dcp::dcp_vfs_active() {
         if let Ok(key) = crate::dcp::normalize_vfs_path(path) {
             return crate::dcp::format_logical_path(&key);
         }
     }
 
-    use crate::websocket::{get_use_ve, get_user_session_path};
+    use crate::infra::runtime_state::{get_use_ve, get_user_session_path};
 
     if get_use_ve() {
         if let Some(session_path) = get_user_session_path() {
@@ -85,8 +126,8 @@ fn resolve_relative_to_base(path: &PathBuf) -> PathBuf {
     if let Some(base) = crate::vm::file_import::get_base_path() {
         return base.join(path);
     }
-    if let Some(base) = crate::vm::vm::current_vm_ptr()
-        .and_then(|ptr| unsafe { (*ptr).get_base_path().clone() })
+    if let Some(base) =
+        crate::vm::vm::current_vm_ptr().and_then(|ptr| unsafe { (*ptr).get_base_path().clone() })
     {
         return base.join(path);
     }
@@ -103,7 +144,7 @@ pub fn resolve_path_in_session(path: &PathBuf) -> Result<PathBuf, String> {
         return Ok(crate::dcp::logical_path_to_pathbuf(&key));
     }
 
-    use crate::websocket::{get_use_ve, get_user_session_path};
+    use crate::infra::runtime_state::{get_use_ve, get_user_session_path};
 
     if !get_use_ve() {
         return Ok(resolve_relative_to_base(path));
@@ -430,15 +471,21 @@ fn list_files_vfs(dir: &PathBuf, regex: Option<&Regex>, vfs: &crate::dcp::DcpVfs
         Err(_) => return Vec::new(),
     };
 
+    let mut files = Vec::new();
     if !prefix.is_empty() && !vfs.is_dir(&prefix) {
         if vfs.contains_file(&prefix) {
             return vec![Value::Path(crate::dcp::logical_path_to_pathbuf(&prefix))];
         }
-        return Vec::new();
+    } else {
+        list_files_vfs_recursive(&prefix, regex, vfs, &mut files);
     }
-
-    let mut files = Vec::new();
-    list_files_vfs_recursive(&prefix, regex, vfs, &mut files);
+    // Files written earlier in this session, as logical `./…` paths.
+    for rel in crate::infra::websocket::session_ve::list_written(&prefix) {
+        let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if regex.as_ref().is_none_or(|re| re.is_match(name)) {
+            files.push(Value::Path(rel));
+        }
+    }
     files
 }
 
@@ -510,7 +557,7 @@ pub fn native_list_files(args: &[Value]) -> Value {
             Ok(re) => Some(re),
             Err(e) => {
                 // При ошибке компиляции regex устанавливаем ошибку и возвращаем пустой массив
-                use crate::websocket::set_native_error;
+                use crate::infra::runtime_state::set_native_error;
                 set_native_error(format!("Invalid regex pattern '{}': {}", pattern, e));
                 return Value::Array(Rc::new(RefCell::new(Vec::new())));
             }
@@ -523,16 +570,15 @@ pub fn native_list_files(args: &[Value]) -> Value {
 
     // Проверяем, является ли это SMB путем (lib://)
     if dir_path_str.starts_with("lib://") {
-        let (share_name, dir_path_on_share) = match crate::file_io::parse_lib_smb_path(
-            &dir_path_str,
-        ) {
-            Ok(parts) => parts,
-            Err(err_msg) => {
-                use crate::websocket::set_native_error;
-                set_native_error(err_msg);
-                return Value::Array(Rc::new(RefCell::new(Vec::new())));
-            }
-        };
+        let (share_name, dir_path_on_share) =
+            match crate::file_io::parse_lib_smb_path(&dir_path_str) {
+                Ok(parts) => parts,
+                Err(err_msg) => {
+                    use crate::infra::runtime_state::set_native_error;
+                    set_native_error(err_msg);
+                    return Value::Array(Rc::new(RefCell::new(Vec::new())));
+                }
+            };
 
         // Получаем SmbManager из thread-local storage; hold lock only for list_files, then release before building result.
         if let Some(smb_manager) = crate::vm::file_ops::get_smb_manager() {
@@ -569,14 +615,14 @@ pub fn native_list_files(args: &[Value]) -> Value {
             Ok(p) => p,
             Err(err_msg) => {
                 // При ошибке безопасности сохраняем сообщение об ошибке
-                use crate::websocket::set_native_error;
+                use crate::infra::runtime_state::set_native_error;
                 set_native_error(err_msg);
                 return Value::Array(Rc::new(RefCell::new(Vec::new())));
             }
         };
 
         // Получаем путь сессии для проверки безопасности в рекурсивной функции
-        use crate::websocket::{get_use_ve, get_user_session_path};
+        use crate::infra::runtime_state::{get_use_ve, get_user_session_path};
         let session_path = if get_use_ve() {
             get_user_session_path().unwrap_or_else(|| PathBuf::from("."))
         } else {
@@ -604,16 +650,15 @@ pub fn native_read_file_bin(args: &[Value]) -> Value {
     let file_path_str = file_path.to_string_lossy().to_string();
 
     if file_path_str.starts_with("lib://") {
-        let (share_name, file_path_on_share) = match crate::file_io::parse_lib_smb_path(
-            &file_path_str,
-        ) {
-            Ok(parts) => parts,
-            Err(err_msg) => {
-                use crate::websocket::set_native_error;
-                set_native_error(err_msg);
-                return Value::Null;
-            }
-        };
+        let (share_name, file_path_on_share) =
+            match crate::file_io::parse_lib_smb_path(&file_path_str) {
+                Ok(parts) => parts,
+                Err(err_msg) => {
+                    use crate::infra::runtime_state::set_native_error;
+                    set_native_error(err_msg);
+                    return Value::Null;
+                }
+            };
 
         if let Some(smb_manager) = crate::vm::file_ops::get_smb_manager() {
             let read_result = {
@@ -633,7 +678,7 @@ pub fn native_read_file_bin(args: &[Value]) -> Value {
         match crate::file_io::read_bytes_from_path(&file_path) {
             Ok(content) => Value::ByteBuffer(crate::common::value::ByteBuffer::from_vec(content)),
             Err(err_msg) => {
-                use crate::websocket::set_native_error;
+                use crate::infra::runtime_state::set_native_error;
                 set_native_error(err_msg);
                 Value::Null
             }

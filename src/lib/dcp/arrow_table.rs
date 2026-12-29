@@ -1,15 +1,15 @@
-//! Arrow IPC → DataCode `Table` conversion and strict column selection for `ws.source_table`.
+//! Arrow IPC → DataCode `Table` conversion and strict column selection for `dcp.source_table`.
 
 use std::io::Cursor;
 
-use arrow::array::{Array, AsArray, StringArray};
+use arrow::array::{Array, AsArray};
 use arrow::datatypes::{DataType, TimeUnit};
 use arrow::ipc::reader::{FileReader, StreamReader};
 use arrow::record_batch::RecordBatch;
 
 use crate::common::table::Table;
 use crate::common::value::Value;
-use crate::sqlite_export::type_map::coerce_utf8_to_value;
+use crate::sqlite_export::type_map::{coerce_utf8_cell, infer_utf8_column_type};
 use chrono::{FixedOffset, TimeZone, Utc};
 
 pub fn arrow_ipc_to_table(bytes: &[u8]) -> Result<Table, String> {
@@ -19,11 +19,7 @@ pub fn arrow_ipc_to_table(bytes: &[u8]) -> Result<Table, String> {
     }
 
     let schema = batches[0].schema();
-    let headers: Vec<String> = schema
-        .fields()
-        .iter()
-        .map(|f| f.name().clone())
-        .collect();
+    let headers: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
 
     let mut rows: Vec<Vec<Value>> = Vec::new();
     for batch in &batches {
@@ -156,19 +152,8 @@ fn array_to_values(array: &dyn Array) -> Result<Vec<Value>, String> {
                 })
                 .collect())
         }
-        DataType::Utf8 => string_array_to_values(array.as_string::<i32>()),
-        DataType::LargeUtf8 => {
-            let arr = array.as_string::<i64>();
-            Ok((0..arr.len())
-                .map(|i| {
-                    if arr.is_null(i) {
-                        Value::Null
-                    } else {
-                        coerce_utf8_to_value(arr.value(i))
-                    }
-                })
-                .collect())
-        }
+        DataType::Utf8 => Ok(string_array_to_values(array.as_string::<i32>())),
+        DataType::LargeUtf8 => Ok(string_array_to_values(array.as_string::<i64>())),
         DataType::Date32 => {
             let arr = array.as_primitive::<arrow::datatypes::Date32Type>();
             Ok((0..arr.len())
@@ -199,22 +184,26 @@ fn array_to_values(array: &dyn Array) -> Result<Vec<Value>, String> {
                 // Fallback: stringify unsupported types row-by-row via display
             }
             Err(format!(
-                "Unsupported Arrow column type for ws.source_table: {other:?}"
+                "Unsupported Arrow column type for dcp.source_table: {other:?}"
             ))
         }
     }
 }
 
-fn string_array_to_values(arr: &StringArray) -> Result<Vec<Value>, String> {
-    Ok((0..arr.len())
-        .map(|i| {
-            if arr.is_null(i) {
-                Value::Null
-            } else {
-                coerce_utf8_to_value(arr.value(i))
-            }
+/// Utf8 columns: the type is decided for the whole column, so numbers sent as
+/// text (`"12"`, `"2.5"`) still arrive as numbers while a column holding any
+/// identifier-like value (`"007"`, `"+7916…"`) stays text in every row.
+fn string_array_to_values<O: arrow::array::OffsetSizeTrait>(
+    arr: &arrow::array::GenericStringArray<O>,
+) -> Vec<Value> {
+    let cell = |i: usize| (!arr.is_null(i)).then(|| arr.value(i));
+    let column_type = infer_utf8_column_type((0..arr.len()).map(cell));
+    (0..arr.len())
+        .map(|i| match cell(i) {
+            Some(text) => coerce_utf8_cell(text, column_type),
+            None => Value::Null,
         })
-        .collect())
+        .collect()
 }
 
 fn epoch_nanos_to_date_value(nanos: i64) -> Value {
@@ -281,7 +270,7 @@ fn timestamp_array_to_values(array: &dyn Array, unit: TimeUnit) -> Result<Vec<Va
     }
 }
 
-/// Strict column filter for `ws.source_table` (errors on missing columns; object = select + rename).
+/// Strict column filter for `dcp.source_table` (errors on missing columns; object = select + rename).
 pub fn apply_source_table_columns(table: Table, columns: Option<&Value>) -> Result<Table, String> {
     let Some(columns) = columns else {
         return Ok(table);
@@ -375,9 +364,11 @@ pub fn apply_source_table_columns(table: Table, columns: Option<&Value>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sqlite_export::type_map::coerce_utf8_to_value;
+    use arrow::array::{LargeStringArray, StringArray};
+    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
-    use std::cell::RefCell;
 
     fn sample_table() -> Table {
         Table::from_data(
@@ -393,7 +384,11 @@ mod tests {
                     Value::Number(20.0),
                 ],
             ],
-            Some(vec!["id".to_string(), "date".to_string(), "value".to_string()]),
+            Some(vec![
+                "id".to_string(),
+                "date".to_string(),
+                "value".to_string(),
+            ]),
         )
     }
 
@@ -459,10 +454,7 @@ mod tests {
             Value::Number(n) if (n - 233.4).abs() < 1e-9
         ));
         assert!(matches!(coerce_utf8_to_value("42"), Value::Number(n) if n == 42.0));
-        assert!(matches!(
-            coerce_utf8_to_value("2024-01-15"),
-            Value::Date(_)
-        ));
+        assert!(matches!(coerce_utf8_to_value("2024-01-15"), Value::Date(_)));
         assert!(matches!(
             coerce_utf8_to_value("2026-08-02T13:20:21.571Z"),
             Value::Date(_)
@@ -471,5 +463,24 @@ mod tests {
             coerce_utf8_to_value("bf96:power"),
             Value::String(s) if s == "bf96:power"
         ));
+        assert!(matches!(coerce_utf8_to_value("007"), Value::String(s) if s == "007"));
+    }
+
+    #[test]
+    fn utf8_column_with_identifier_stays_text_in_every_row() {
+        let arr = StringArray::from(vec![Some("007"), Some("12"), None]);
+        let values = string_array_to_values(&arr);
+        assert!(matches!(&values[0], Value::String(s) if s == "007"));
+        assert!(matches!(&values[1], Value::String(s) if s == "12"));
+        assert!(matches!(values[2], Value::Null));
+    }
+
+    #[test]
+    fn utf8_numeric_column_becomes_numbers() {
+        let arr = LargeStringArray::from(vec![Some("12"), Some("2.5"), Some("")]);
+        let values = string_array_to_values(&arr);
+        assert!(matches!(values[0], Value::Number(n) if n == 12.0));
+        assert!(matches!(values[1], Value::Number(n) if n == 2.5));
+        assert!(matches!(values[2], Value::Null));
     }
 }

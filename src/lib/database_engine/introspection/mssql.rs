@@ -4,7 +4,7 @@ use super::types::{
     append_fk_column, append_index_column, ColumnInfo, ForeignKeyInfo, IndexInfo, RelationKind,
     SchemaInfo, TableInfo,
 };
-use crate::web::browser::runtime::block_on;
+use crate::async_bridge::block_on;
 use tiberius::{Client as MssqlClient, Query};
 use tokio::net::TcpStream;
 use tokio_util::compat::Compat;
@@ -155,7 +155,11 @@ pub fn columns(
                 .unwrap_or("nvarchar")
                 .to_ascii_uppercase();
             let nullable = row.try_get::<bool, _>(2).ok().flatten().unwrap_or(true);
-            let default = row.try_get::<&str, _>(3).ok().flatten().map(|s| s.to_string());
+            let default = row
+                .try_get::<&str, _>(3)
+                .ok()
+                .flatten()
+                .map(|s| s.to_string());
             out.push(ColumnInfo {
                 name,
                 sql_type,
@@ -326,7 +330,11 @@ pub fn foreign_keys(
                 .flatten()
                 .unwrap_or("")
                 .to_string();
-            let ref_schema = row.try_get::<&str, _>(2).ok().flatten().map(|s| s.to_string());
+            let ref_schema = row
+                .try_get::<&str, _>(2)
+                .ok()
+                .flatten()
+                .map(|s| s.to_string());
             let ref_table = row
                 .try_get::<&str, _>(3)
                 .ok()

@@ -20,7 +20,7 @@ use crate::vm::heavy_store::HeavyStore;
 use crate::vm::host::HostEntry;
 use crate::vm::module_cache::CachedModule;
 use crate::vm::module_object::ModuleObject;
-use crate::vm::native_loader::{PluginHookNames, ResolvedNativeParamMeta};
+use crate::vm::native_loader::{PluginHookNames, ResolvedNativeParamMeta, ResolvedOpaqueType};
 use crate::vm::permission_policy::PermissionPolicy;
 use crate::vm::store_convert::load_value;
 use crate::vm::store_convert::tagged_to_value_id;
@@ -32,7 +32,24 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(crate) use crate::vm::execution_context::{current_vm_ptr, VmExecutionContext, VM_CALL_CONTEXT};
+pub(crate) use crate::vm::execution_context::{
+    current_vm_ptr, VmExecutionContext, VM_CALL_CONTEXT,
+};
+
+/// Returns `true` when the Cargo build feature `feature` (lowercase, `-`
+/// preserved, e.g. `archive-rar`) is enabled for the current build.
+///
+/// Cargo exposes enabled features to build scripts and proc-macros via
+/// `CARGO_FEATURE_<UPPER_SNAKE>` environment variables; the lookup below maps a
+/// feature name to that variable. Because runtime binaries do not embed
+/// `CARGO_FEATURE_*` variables, this is only consulted for modules declared in
+/// [`crate::vm::modules::FEATURE_GATED_MODULES`] (empty today). When a module
+/// is added there, the gating should also be reflected with a compile-time
+/// `cfg(feature = "...")` in the registration table.
+pub(crate) fn cfg_feature_enabled(feature: &str) -> bool {
+    let key = format!("CARGO_FEATURE_{}", feature.to_uppercase().replace('-', "_"));
+    std::env::var_os(&key).is_some()
+}
 
 /// Legacy function pointer type for native functions. Host layer uses HostEntry (Builtin/Extended).
 pub type NativeFn = fn(&[Value]) -> Value;
@@ -56,7 +73,7 @@ struct StepVmCallContextGuard {
 impl Drop for StepVmCallContextGuard {
     fn drop(&mut self) {
         VM_CALL_CONTEXT.with(|ctx| {
-            *ctx.borrow_mut() = self.previous;
+            ctx.replace(self.previous);
         });
     }
 }
@@ -92,8 +109,18 @@ pub struct Vm {
     base_path: Option<PathBuf>,
     /// Root directory of the project (entry script dir). Never overwritten; used for absolute imports.
     project_root: Option<PathBuf>,
-    /// Set when native `ml` module loads: ABI indices for callable opaque values (`import ml` dylib).
+    /// Set when a native module exports `native_plugin_call` **without** declaring
+    /// `opaque_types`: legacy single-slot dispatch (used by `ml`).
     pub(crate) plugin_call_native: Option<usize>,
+    /// Per-tag `native_plugin_call` for modules that declare `opaque_types` (ABI 1.5+).
+    ///
+    /// Several modules can own different [`Value::PluginOpaque`] tags at once; tag
+    /// routing takes precedence over [`Self::plugin_call_native`].
+    pub(crate) plugin_opaque_calls: std::collections::HashMap<u8, usize>,
+    /// Per-tag `typeof` / `isinstance` names declared by `opaque_types`.
+    pub(crate) plugin_opaque_type_names: std::collections::HashMap<u8, String>,
+    /// Native indices of module `cleanup` hooks, called on run teardown.
+    pub(crate) plugin_cleanup_hooks: Vec<usize>,
     /// Set when native plugin exports `opaque_type_name` for `typeof()` on `PluginOpaque`.
     pub(crate) plugin_typeof_opaque: Option<usize>,
     /// `ml.opaque_display` — короткая строка для `print` на `PluginOpaque` (например `<tensor tag=0 id=4>`).
@@ -118,14 +145,18 @@ pub struct Vm {
     pub(crate) pending_primary_keys: Vec<(Rc<RefCell<Table>>, String)>,
     /// Runtime module cache: canonical path -> compiled (chunk + functions). Shared with child VMs so modules are singletons.
     module_cache: Rc<RefCell<HashMap<PathBuf, CachedModule>>>,
-    /// Modules already executed once this run: canonical path -> saved namespace. Shared with child VMs so core.config etc. are singletons.
-    executed_modules: Rc<RefCell<HashMap<PathBuf, Value>>>,
-    /// Functions from each executed module. Shared with child VMs for cache hit remapping.
-    executed_module_functions: Rc<RefCell<HashMap<PathBuf, Vec<crate::bytecode::Function>>>>,
-    /// Dependency graph: canonical path -> list of canonical paths of imported modules. Shared with child VMs.
-    module_deps: Rc<RefCell<HashMap<PathBuf, Vec<PathBuf>>>>,
     /// Cache of loaded modules by canonical name (e.g. "core.config") or path. Each module has its own namespace.
     modules: RefCell<HashMap<String, Rc<RefCell<ModuleObject>>>>,
+    /// `.dc` modules of this run (see [`crate::vm::program_modules`]). Entry 0 is the main script.
+    /// The table of `current_module` is checked out into `globals` / `global_names` /
+    /// `explicit_global_names` / `loaded_modules`; the others stay in their entries.
+    pub(crate) program_modules: Vec<crate::vm::program_modules::ProgramModule>,
+    /// Canonical module path -> index in `program_modules` (each module runs once per VM).
+    pub(crate) module_by_path: HashMap<PathBuf, u32>,
+    /// Program module whose global table is checked out (module of the executing frame).
+    pub(crate) current_module: u32,
+    /// Namespace object id (bound by `import m`) -> program module id.
+    pub(crate) namespace_objects: HashMap<ValueId, u32>,
     /// When set (e.g. from run_with_vm_internal_with_args), update_chunk_indices_from_names will always map "argv" to this slot,
     /// so ImportFrom re-patch does not remap LoadGlobal(argv) to load_settings (slot 79) after merge.
     argv_slot_index: Option<usize>,
@@ -136,6 +167,8 @@ pub struct Vm {
     current_argv_value_id: Option<ValueId>,
     /// Registry of merged modules: module_uid -> ModuleInfo. Resolves ModuleFunction { module_uid, local_index } -> functions[offset + local_index].
     module_registry: RefCell<HashMap<u64, ModuleInfo>>,
+    /// Runtime registry of modules actually registered in this VM (introspection source of truth).
+    registered_modules: crate::vm::module_registry::ModuleRegistry,
     /// True for the script VM; false for child VMs. Child VMs have wrong registry for shared modules, so we must not remap there.
     is_root: bool,
     /// Policy for the built-in `system` module (`fs`, `process.exec`, `set_env`).
@@ -149,8 +182,13 @@ pub struct Vm {
     pub(crate) yield_await_resume_value: Option<Value>,
     /// Перед `Explicit`: RHS yield-await — возвращается из `send()`, сам следующий `Yield` идёт в `pending_deferred_yield`.
     pub(crate) pending_send_rhs_return: Option<Value>,
+    /// Set by CallVariadic for a constructor whose arguments it already bound (`*args` packed):
+    /// the closure call must not pack them again. Consumed by the next closure call.
+    pub(crate) prebound_call_args: bool,
     /// CPU/GPU compute runtime (`system.process` device selection and numeric kernels).
     compute: crate::compute::runtime::ComputeRuntime,
+    /// Web framework registry (`net.api` / `net.schema`), preserved across stateless resets.
+    pub(crate) web_registry: RefCell<crate::vm::web_registry::WebRegistry>,
 }
 
 /// Preallocated capacities for hot-path Vecs to reduce resize in loop-heavy runs.
@@ -168,8 +206,7 @@ where
 {
     VM_CALL_CONTEXT.with(|ctx| {
         let ptr = ctx
-            .borrow()
-            .as_ref()
+            .get()
             .expect("with_current_stores: VM context not set")
             .vm;
         unsafe { (*ptr).with_stores(f) }
@@ -208,6 +245,9 @@ impl Vm {
             base_path: None,
             project_root: None,
             plugin_call_native: None,
+            plugin_opaque_calls: std::collections::HashMap::new(),
+            plugin_opaque_type_names: std::collections::HashMap::new(),
+            plugin_cleanup_hooks: Vec::new(),
             plugin_typeof_opaque: None,
             plugin_opaque_display: None,
             plugin_dataset_len_native: None,
@@ -221,79 +261,25 @@ impl Vm {
             pending_relations: Vec::new(),
             pending_primary_keys: Vec::new(),
             module_cache: Rc::new(RefCell::new(HashMap::new())),
-            executed_modules: Rc::new(RefCell::new(HashMap::new())),
-            executed_module_functions: Rc::new(RefCell::new(HashMap::new())),
-            module_deps: Rc::new(RefCell::new(HashMap::new())),
             modules: RefCell::new(HashMap::new()),
+            program_modules: vec![crate::vm::program_modules::ProgramModule::main()],
+            module_by_path: HashMap::new(),
+            current_module: 0,
+            namespace_objects: HashMap::new(),
             argv_slot_index: None,
             argv_old_indices: None,
             current_argv_value_id: None,
             module_registry: RefCell::new(HashMap::new()),
+            registered_modules: crate::vm::module_registry::ModuleRegistry::new(),
             is_root: true,
             permission_policy: PermissionPolicy::default(),
             operator_registry_snapshot: None,
             pending_generator_send: None,
             yield_await_resume_value: None,
             pending_send_rhs_return: None,
+            prebound_call_args: false,
             compute: crate::compute::runtime::ComputeRuntime::new(),
-        };
-        vm.register_natives();
-        vm
-    }
-
-    /// Creates a child VM that shares module_cache, executed_modules, executed_module_functions, and module_deps with the parent.
-    /// Ensures module singletons: when engine imports core.config, it gets the same namespace as main (e.g. load_settings mutates shared state).
-    pub(crate) fn new_child(parent: &Self) -> Self {
-        let mut vm = Self {
-            stack: Vec::with_capacity(DEFAULT_STACK_CAPACITY),
-            stack_sp: 0,
-            frames: Vec::with_capacity(DEFAULT_FRAMES_CAPACITY),
-            builtins: Vec::with_capacity(BUILTIN_END),
-            globals: Vec::with_capacity(DEFAULT_GLOBALS_CAPACITY),
-            functions: Vec::new(),
-            natives: Vec::new(),
-            exception_handlers: Vec::new(),
-            error_type_table: Vec::new(),
-            global_names: std::collections::BTreeMap::new(),
-            explicit_global_names: std::collections::BTreeMap::new(),
-            explicit_relations: Vec::new(),
-            explicit_primary_keys: Vec::new(),
-            loaded_modules: std::collections::HashSet::new(),
-            abi_natives: Vec::new(),
-            abi_native_export_names: Vec::new(),
-            abi_export_param_meta: parent.abi_export_param_meta.clone(),
-            loaded_native_libraries: Vec::new(),
-            base_path: None,
-            project_root: parent.project_root.clone(),
-            plugin_call_native: parent.plugin_call_native,
-            plugin_typeof_opaque: parent.plugin_typeof_opaque,
-            plugin_opaque_display: parent.plugin_opaque_display,
-            plugin_dataset_len_native: parent.plugin_dataset_len_native,
-            plugin_opaque_binop: parent.plugin_opaque_binop,
-            plot_context: Some(crate::plot::PlotContext::new()),
-            value_store: ValueStore::new(),
-            heavy_store: HeavyStore::new(),
-            native_args_buffer: Vec::with_capacity(DEFAULT_NATIVE_BUF_CAPACITY),
-            reusable_native_arg_ids: Vec::with_capacity(DEFAULT_NATIVE_BUF_CAPACITY),
-            reusable_all_popped: Vec::with_capacity(DEFAULT_NATIVE_BUF_CAPACITY),
-            pending_relations: Vec::new(),
-            pending_primary_keys: Vec::new(),
-            module_cache: parent.module_cache.clone(),
-            executed_modules: parent.executed_modules.clone(),
-            executed_module_functions: parent.executed_module_functions.clone(),
-            module_deps: parent.module_deps.clone(),
-            modules: RefCell::new(HashMap::new()),
-            argv_slot_index: None,
-            argv_old_indices: None,
-            current_argv_value_id: None,
-            module_registry: RefCell::new(HashMap::new()),
-            is_root: false,
-            permission_policy: parent.permission_policy,
-            operator_registry_snapshot: parent.operator_registry_snapshot.clone(),
-            pending_generator_send: None,
-            yield_await_resume_value: None,
-            pending_send_rhs_return: None,
-            compute: crate::compute::runtime::ComputeRuntime::new(),
+            web_registry: RefCell::new(crate::vm::web_registry::WebRegistry::new()),
         };
         vm.register_natives();
         vm
@@ -356,6 +342,161 @@ impl Vm {
         v
     }
 
+    /// Snapshot of the runtime module registry (modules actually registered in
+    /// this VM, sorted by name).
+    pub fn registered_modules(&self) -> Vec<crate::vm::module_registry::ModuleMetadata> {
+        self.registered_modules.snapshot()
+    }
+
+    /// Metadata of one registered module, if it was actually registered.
+    pub fn registered_module(
+        &self,
+        name: &str,
+    ) -> Option<crate::vm::module_registry::ModuleMetadata> {
+        self.registered_modules.get(name).cloned()
+    }
+
+    /// Immutable view of the runtime module registry.
+    pub fn module_registry(&self) -> &crate::vm::module_registry::ModuleRegistry {
+        &self.registered_modules
+    }
+
+    /// Record metadata for a module that was successfully registered at runtime.
+    /// Duplicate registrations are ignored (first one wins).
+    pub(crate) fn record_registered_module(
+        &mut self,
+        meta: crate::vm::module_registry::ModuleMetadata,
+    ) {
+        let _ = self.registered_modules.register(meta);
+    }
+
+    /// Record built-in module metadata if it is not registered yet.
+    pub(crate) fn record_builtin_module(&mut self, name: &str) {
+        if self.registered_modules.contains(name) {
+            return;
+        }
+        if let Some(meta) = crate::vm::modules::builtin_module_metadata(name) {
+            let _ = self.registered_modules.register(meta);
+        }
+    }
+
+    /// Record a native / external module loaded through `try_load_native_module`.
+    pub(crate) fn record_native_module(
+        &mut self,
+        name: &str,
+        exports: &std::collections::HashMap<String, Value>,
+        sidecar: &crate::vm::native_loader::AbiModuleLoadSidecar,
+        source: crate::vm::module_registry::ModuleSource,
+    ) {
+        let meta =
+            crate::vm::module_registry::native_module_metadata(name, exports, sidecar, source);
+        self.registered_modules.upsert(meta);
+    }
+
+    /// Try to load a native module (`<name>.dcmodule`, DPM package, `--lib`
+    /// override, executable directory, …) and register it in the runtime module
+    /// registry so introspection commands can discover it.
+    ///
+    /// Returns `false` when no native library for `name` is available or the
+    /// library cannot be loaded; optional native modules (like `dataweb`) are
+    /// skipped quietly.
+    /// Public so the CLI binary (`main.rs`, a separate crate) can probe native
+    /// modules during introspection; it is additive and returns `false` when
+    /// the library is absent.
+    pub fn try_register_native_module(&mut self, name: &str) -> bool {
+        if self.registered_modules.contains(name) {
+            return true;
+        }
+        let loaded = crate::vm::native_loader::try_load_native_module(
+            name,
+            self.base_path.as_deref(),
+            self.natives.len(),
+            &mut self.abi_natives,
+            &mut self.loaded_native_libraries,
+            Some(&mut self.abi_native_export_names),
+        );
+        let (module_object, mut sidecar) = match loaded {
+            Ok(v) => v,
+            Err(_) => return false,
+        };
+        // Defensive: a descriptor loaded under a candidate name may declare a
+        // different module name (e.g. a `.dcmodule` archive). Never record the
+        // same module twice and never collide with an already-registered name.
+        let registered_name = sidecar
+            .declared_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name)
+            .to_string();
+        if self.registered_modules.contains(&registered_name) {
+            return true;
+        }
+        self.register_plugin_native_indices_from_module(
+            &registered_name,
+            &module_object,
+            sidecar.plugin_hooks.as_ref(),
+            &sidecar.opaque_types,
+        );
+        self.merge_abi_export_param_meta(std::mem::take(&mut sidecar.export_param_meta));
+        self.record_native_module(
+            &registered_name,
+            &module_object,
+            &sidecar,
+            crate::vm::module_registry::ModuleSource::Native,
+        );
+        // `.dcmodule` manifest fallback: when the native descriptor carries no
+        // ABI 1.17 `description`/`category`, use the optional manifest fields.
+        if let Some((desc, cat)) = self.dcmodule_manifest_metadata(name) {
+            self.registered_modules.fill_missing_metadata(
+                &registered_name,
+                desc.as_deref(),
+                cat.as_deref(),
+            );
+        }
+        self.loaded_modules.insert(registered_name);
+        true
+    }
+
+    /// Optional `description`/`category` from a `name.dcmodule` archive manifest.
+    fn dcmodule_manifest_metadata(&self, name: &str) -> Option<(Option<String>, Option<String>)> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(p) = self.base_path.as_deref() {
+            candidates.push(p.join(format!("{}.dcmodule", name)));
+        }
+        for pkg_root in crate::vm::file_import::get_dpm_package_paths() {
+            candidates.push(crate::dpm::path_in_packages_directory(&pkg_root, name));
+        }
+        candidates.push(
+            std::env::current_dir()
+                .unwrap_or_default()
+                .join(format!("{}.dcmodule", name)),
+        );
+        for zip_path in candidates {
+            if !zip_path.is_file() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&zip_path) else {
+                continue;
+            };
+            let Ok(manifest) = crate::dcmodule::manifest_from_zip_bytes(&bytes) else {
+                continue;
+            };
+            return Some((manifest.description, manifest.category));
+        }
+        None
+    }
+
+    /// Whether the main table has loaded `name`, even while a program module's
+    /// table is active. Used to prebind optional external modules (`web`) into
+    /// `.dc` module tables.
+    pub(crate) fn main_table_loaded_module(&self, name: &str) -> bool {
+        if self.current_module == 0 {
+            self.loaded_modules.contains(name)
+        } else {
+            self.program_modules[0].table.loaded_modules.contains(name)
+        }
+    }
+
     /// Set the slot index used for argv so update_chunk_indices_from_names (e.g. after ImportFrom) always maps "argv" to this slot.
     pub fn set_argv_slot_index(&mut self, slot: Option<usize>) {
         self.argv_slot_index = slot;
@@ -363,6 +504,10 @@ impl Vm {
 
     /// Get the argv slot index if set.
     pub fn get_argv_slot_index(&self) -> Option<usize> {
+        // The argv slot index belongs to the main script's global table.
+        if self.current_module != 0 {
+            return None;
+        }
         self.argv_slot_index
     }
 
@@ -373,7 +518,51 @@ impl Vm {
 
     /// Get the bytecode indices that mean "argv" for this run.
     pub(crate) fn get_argv_old_indices(&self) -> Option<&[usize]> {
+        if self.current_module != 0 {
+            return None;
+        }
         self.argv_old_indices.as_deref()
+    }
+
+    /// Check out the global table of program module `to` (see `program_modules`). O(1): swaps vectors.
+    pub(crate) fn switch_module_table(&mut self, to: u32) {
+        if to == self.current_module || to as usize >= self.program_modules.len() {
+            return;
+        }
+        let cur = self.current_module as usize;
+        {
+            let t = &mut self.program_modules[cur].table;
+            std::mem::swap(&mut self.globals, &mut t.globals);
+            std::mem::swap(&mut self.global_names, &mut t.global_names);
+            std::mem::swap(
+                &mut self.explicit_global_names,
+                &mut t.explicit_global_names,
+            );
+            std::mem::swap(&mut self.loaded_modules, &mut t.loaded_modules);
+        }
+        {
+            let t = &mut self.program_modules[to as usize].table;
+            std::mem::swap(&mut self.globals, &mut t.globals);
+            std::mem::swap(&mut self.global_names, &mut t.global_names);
+            std::mem::swap(
+                &mut self.explicit_global_names,
+                &mut t.explicit_global_names,
+            );
+            std::mem::swap(&mut self.loaded_modules, &mut t.loaded_modules);
+        }
+        self.current_module = to;
+    }
+
+    /// Make the checked-out table match the executing frame (after a nested run loop returns).
+    pub(crate) fn sync_module_table(&mut self) {
+        let m = self
+            .frames
+            .last()
+            .map(|f| f.function.module_id)
+            .unwrap_or(0);
+        if m != self.current_module {
+            self.switch_module_table(m);
+        }
     }
 
     /// Set the canonical argv value id for this run so LoadGlobal(argv_slot) always loads it.
@@ -390,19 +579,50 @@ impl Vm {
     pub(crate) fn get_base_path_mut_ptr(&mut self) -> *mut Option<PathBuf> {
         &mut self.base_path as *mut _
     }
-    /// Called when a native module is loaded; wires `import ml` callable handles for Layer / models.
+    /// Called when a native module is loaded; wires callable opaque handles.
+    ///
+    /// Modules that declare `opaque_types` (ABI 1.5+) are routed **per tag**, so a
+    /// second module can own page/element handles without replacing `ml`. Modules
+    /// without declarations keep the historical single-slot hooks.
     pub(crate) fn register_plugin_native_indices_from_module(
         &mut self,
         _module_name: &str,
         module_object: &std::collections::HashMap<String, Value>,
         hook_names: Option<&PluginHookNames>,
+        opaque_types: &[ResolvedOpaqueType],
     ) {
+        let call_export = hook_names
+            .and_then(|h| h.native_plugin_call.as_deref())
+            .unwrap_or("native_plugin_call");
+        if let Some(Value::NativeFunction(i)) = module_object.get(call_export) {
+            if opaque_types.is_empty() {
+                self.plugin_call_native = Some(*i);
+            } else {
+                for declared in opaque_types {
+                    self.plugin_opaque_calls.insert(declared.tag, *i);
+                }
+            }
+        }
+        for declared in opaque_types {
+            self.plugin_opaque_type_names
+                .insert(declared.tag, declared.type_name.clone());
+        }
+        // Teardown hooks are independent of opaque-type ownership and may be
+        // provided by several modules at once.
         if let Some(Value::NativeFunction(i)) = module_object.get(
             hook_names
-                .and_then(|h| h.native_plugin_call.as_deref())
-                .unwrap_or("native_plugin_call"),
+                .and_then(|h| h.cleanup.as_deref())
+                .unwrap_or("cleanup"),
         ) {
-            self.plugin_call_native = Some(*i);
+            if !self.plugin_cleanup_hooks.contains(i) {
+                self.plugin_cleanup_hooks.push(*i);
+            }
+        }
+        // Legacy hooks stay single-slot and are only taken from modules that do
+        // not declare opaque types. Otherwise a later module would steal
+        // `typeof(tensor)` / `len(dataset)` from `ml`.
+        if !opaque_types.is_empty() {
+            return;
         }
         if let Some(Value::NativeFunction(i)) = module_object.get(
             hook_names
@@ -441,6 +661,49 @@ impl Vm {
         self.abi_export_param_meta.extend(meta);
     }
 
+    /// `native_plugin_call` index that owns `tag`, falling back to the legacy
+    /// single-slot hook for modules that do not declare `opaque_types`.
+    pub(crate) fn plugin_call_native_for_tag(&self, tag: u8) -> Option<usize> {
+        self.plugin_opaque_calls
+            .get(&tag)
+            .copied()
+            .or(self.plugin_call_native)
+    }
+
+    /// Declared `typeof` / `isinstance` name for a `PluginOpaque` tag.
+    pub(crate) fn plugin_opaque_type_name(&self, tag: u8) -> Option<&str> {
+        self.plugin_opaque_type_names
+            .get(&tag)
+            .map(|name| name.as_str())
+    }
+
+    /// Call every registered module teardown hook (idempotent for well-behaved modules).
+    ///
+    /// Runs on the thread that owns the VM, so module thread-local state is valid.
+    pub(crate) fn run_native_cleanup_hooks(&mut self) {
+        // Keep the hooks: a VM can be reused for another run, and the module
+        // contract says repeated cleanup must be safe.
+        let hooks = self.plugin_cleanup_hooks.clone();
+        if hooks.is_empty() {
+            return;
+        }
+        let builtin_count = self.builtin_natives_count();
+        for idx in hooks {
+            let Some(offset) = idx.checked_sub(builtin_count) else {
+                continue;
+            };
+            let Some(func) = self.get_abi_natives().get(offset).copied() else {
+                continue;
+            };
+            crate::vm::native_loader::clear_last_abi_error();
+            let _ = crate::vm::native_loader::call_abi_native(
+                func,
+                &[],
+                Some((&mut self.value_store, &mut self.heavy_store)),
+            );
+        }
+    }
+
     pub(crate) fn take_plot_context(&mut self) -> Option<crate::plot::PlotContext> {
         self.plot_context.take()
     }
@@ -455,6 +718,21 @@ impl Vm {
             &chunk.explicit_global_names,
         );
     }
+    /// Before running a script chunk: globals it assigns but has not assigned yet read as
+    /// "used before assignment" (see [`crate::vm::global_slot::mark_unassigned_globals`]).
+    pub(crate) fn mark_unassigned_globals(&mut self, chunk: &Chunk) {
+        let functions = self
+            .functions
+            .iter()
+            .filter(|f| f.module_id == 0)
+            .map(|f| &f.chunk);
+        crate::vm::global_slot::mark_unassigned_globals(
+            &mut self.globals,
+            &self.global_names,
+            std::iter::once(chunk).chain(functions),
+        );
+    }
+
     pub(crate) fn global_names_contains(&self, name: &str) -> bool {
         self.global_names.values().any(|n| n == name)
     }
@@ -529,23 +807,6 @@ impl Vm {
     /// Mutable borrow of the runtime module cache (canonical path -> CachedModule). Used by file_import.
     pub fn get_module_cache_mut(&self) -> std::cell::RefMut<'_, HashMap<PathBuf, CachedModule>> {
         self.module_cache.borrow_mut()
-    }
-
-    /// Mutable borrow of executed modules (canonical path -> module namespace). Used by file_import.
-    pub fn get_executed_modules_mut(&self) -> std::cell::RefMut<'_, HashMap<PathBuf, Value>> {
-        self.executed_modules.borrow_mut()
-    }
-
-    /// Mutable borrow of executed module functions (canonical path -> functions). Used by file_import on cache hit to add and remap.
-    pub fn get_executed_module_functions_mut(
-        &self,
-    ) -> std::cell::RefMut<'_, HashMap<PathBuf, Vec<crate::bytecode::Function>>> {
-        self.executed_module_functions.borrow_mut()
-    }
-
-    /// Mutable borrow of module dependency graph (path -> deps). Used by file_import to register edges after compile.
-    pub fn get_module_deps_mut(&self) -> std::cell::RefMut<'_, HashMap<PathBuf, Vec<PathBuf>>> {
-        self.module_deps.borrow_mut()
     }
 
     /// Immutable borrow of module registry (for executor to read loaded module's submodules).
@@ -625,9 +886,8 @@ impl Vm {
     /// Перед патчем добавляет в VM.global_names все имена из chunk, которых там ещё нет,
     /// чтобы не получать "no match" и не оставлять LoadGlobal/StoreGlobal без ремаппинга.
     pub fn update_chunk_indices(&mut self, chunk: &mut crate::bytecode::Chunk) {
-        const UNDEFINED_GLOBAL_SENTINEL: usize = usize::MAX;
         for (idx, name) in &chunk.global_names.clone() {
-            if *idx == UNDEFINED_GLOBAL_SENTINEL || name.as_str() == "argv" {
+            if crate::bytecode::is_undefined_global_sentinel(*idx) || name.as_str() == "argv" {
                 continue;
             }
             if !self.global_names.values().any(|n| n == name) {
@@ -702,7 +962,11 @@ impl Vm {
     ) -> usize {
         let start_index = self.functions.len();
         for f in &mut functions {
-            f.module_name = Some(module_name.clone());
+            // Functions of modules the imported module itself imported keep their own module:
+            // their globals (e.g. `mathx` used inside `wrapper`) live in that module's namespace.
+            if f.module_name.is_none() {
+                f.module_name = Some(module_name.clone());
+            }
         }
         self.functions.extend(functions);
         start_index
@@ -723,6 +987,16 @@ impl Vm {
         &mut self.functions
     }
 
+    /// Immutable access to the web framework registry (`net.api` / `net.schema`).
+    pub fn web_registry(&self) -> std::cell::Ref<'_, crate::vm::web_registry::WebRegistry> {
+        self.web_registry.borrow()
+    }
+
+    /// Mutable access to the web framework registry.
+    pub fn web_registry_mut(&self) -> std::cell::RefMut<'_, crate::vm::web_registry::WebRegistry> {
+        self.web_registry.borrow_mut()
+    }
+
     pub fn register_native_globals(&mut self) {
         globals::register_native_globals(
             &mut self.globals,
@@ -736,119 +1010,145 @@ impl Vm {
         }
     }
 
-    /// Register all built-in modules (plot, settings_env, uuid, database_engine) so native indices are consistent
+    /// Register all built-in modules (plot, settings_env, uuid, database_engine, …) so native indices are consistent
     /// across all VMs (main and sub-VMs used for module loading).
+    ///
+    /// The registration order comes from [`modules::BUILTIN_MODULE_NAMES`] (plus
+    /// [`modules::FEATURE_GATED_MODULES`] enabled at build time); every module
+    /// that registers successfully is recorded in the runtime module registry.
     /// The `ml` module is not registered here: it loads from a native `.dylib`/`.so` when present (`import ml`).
     pub fn register_all_builtin_modules(&mut self) -> Result<(), LangError> {
         use crate::vm::modules;
-        modules::register_module(
-            "plot",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "settings_env",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "uuid",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "crypto",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "database_engine",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "system",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "debug",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "heapq",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "pathfind",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "grid",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "websocket",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "ws",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
-        modules::register_module(
-            "web",
-            &mut self.natives,
-            &mut self.globals,
-            &mut self.global_names,
-            &mut self.value_store,
-            &mut self.heavy_store,
-        )?;
+        let mut names: Vec<&'static str> = modules::BUILTIN_MODULE_NAMES.to_vec();
+        for name in modules::feature_gated_modules(cfg_feature_enabled) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        for name in &names {
+            modules::register_module(
+                name,
+                &mut self.natives,
+                &mut self.globals,
+                &mut self.global_names,
+                &mut self.value_store,
+                &mut self.heavy_store,
+            )?;
+            self.record_builtin_module(name);
+        }
+        // `web.browser` is provided by the optional external `dataweb` native
+        // module. If it is not installed no `web` module is registered, so
+        // `from web import browser` reports a missing optional module while
+        // built-in `net` keeps working.
+        self.attach_optional_web_module()?;
         // So `import plot` / `ensure_module_loaded` does not call register_module again and shift natives.len(),
         // which would desync ml native indices (builtin_count) from abi_natives indexing.
-        for name in modules::BUILTIN_MODULE_NAMES {
+        for name in &names {
             self.loaded_modules.insert((*name).to_string());
+        }
+        Ok(())
+    }
+
+    /// Load the optional `dataweb` native module and expose its `browser`
+    /// namespace through the external `web` module.
+    ///
+    /// The built-in `net` module is never touched: DataWeb only backs
+    /// `web.browser`. A missing module is not an error; importing `web` later
+    /// produces a missing-optional-module message.
+    fn attach_optional_web_module(&mut self) -> Result<(), LangError> {
+        use crate::vm::modules;
+
+        if self.loaded_modules.contains(modules::DATAWEB_NATIVE_MODULE) {
+            return Ok(());
+        }
+        let builtin_count = self.natives.len();
+        let loaded = crate::vm::native_loader::try_load_native_module(
+            modules::DATAWEB_NATIVE_MODULE,
+            self.base_path.as_deref(),
+            builtin_count,
+            &mut self.abi_natives,
+            &mut self.loaded_native_libraries,
+            Some(&mut self.abi_native_export_names),
+        );
+        let (module_object, mut sidecar) = match loaded {
+            Ok(v) => v,
+            // Optional module: any load failure (missing file, ABI mismatch,
+            // broken install) leaves `web.browser` absent instead of failing
+            // every DataCode run.
+            Err(_) => return Ok(()),
+        };
+        self.register_plugin_native_indices_from_module(
+            modules::DATAWEB_NATIVE_MODULE,
+            &module_object,
+            sidecar.plugin_hooks.as_ref(),
+            &sidecar.opaque_types,
+        );
+        self.merge_abi_export_param_meta(std::mem::take(&mut sidecar.export_param_meta));
+
+        let browser = module_object.get("browser").cloned();
+        let had_browser = browser.is_some();
+        let module_exports = module_object.clone();
+        let module_value = Value::legacy_object(module_object);
+        let module_id = crate::vm::store_convert::store_value(
+            module_value,
+            &mut self.value_store,
+            &mut self.heavy_store,
+        );
+        if let Some(idx) =
+            executor::global_index_by_name(&self.global_names, modules::DATAWEB_NATIVE_MODULE)
+        {
+            if idx < self.globals.len() {
+                self.globals[idx] = GlobalSlot::Heap(module_id);
+            } else {
+                self.globals
+                    .resize(idx + 1, global_slot::default_global_slot());
+                self.globals[idx] = GlobalSlot::Heap(module_id);
+            }
+        } else {
+            let idx = self.globals.len();
+            self.globals.push(GlobalSlot::Heap(module_id));
+            self.global_names
+                .insert(idx, modules::DATAWEB_NATIVE_MODULE.to_string());
+        }
+
+        // Only register the external `web` module when DataWeb actually
+        // provides `browser`. There is deliberately no built-in fallback.
+        if let Some(browser) = browser {
+            modules::register_external_web_module(
+                browser,
+                &mut self.globals,
+                &mut self.global_names,
+                &mut self.value_store,
+                &mut self.heavy_store,
+            );
+            self.loaded_modules
+                .insert(modules::OPTIONAL_WEB_MODULE.to_string());
+        }
+        self.loaded_modules
+            .insert(modules::DATAWEB_NATIVE_MODULE.to_string());
+        self.record_native_module(
+            modules::DATAWEB_NATIVE_MODULE,
+            &module_exports,
+            &sidecar,
+            crate::vm::module_registry::ModuleSource::Native,
+        );
+        if had_browser {
+            let version = self
+                .registered_module(modules::DATAWEB_NATIVE_MODULE)
+                .map(|m| m.version)
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+            let web_meta = crate::vm::module_registry::ModuleMetadata::new(
+                modules::OPTIONAL_WEB_MODULE,
+                version,
+                crate::vm::module_registry::ModuleSource::Extension,
+            )
+            .with_description("Browser automation via the external DataWeb module (web.browser)")
+            .with_category("automation")
+            .with_exports(vec![crate::vm::module_registry::ModuleExport::new(
+                "browser",
+                crate::vm::module_registry::ExportKind::Namespace,
+            )]);
+            self.record_registered_module(web_meta);
         }
         Ok(())
     }
@@ -872,42 +1172,99 @@ impl Vm {
         let vm_ptr = self as *mut Vm;
         let _vm_call_ctx = {
             let previous = VM_CALL_CONTEXT.with(|ctx| {
-                let p = *ctx.borrow();
-                *ctx.borrow_mut() = Some(VmExecutionContext { vm: vm_ptr });
-                p
+                let prev = ctx.get();
+                // Preserve an enclosing nested run's boundary: `step` runs inside a host->VM
+                // call (nested_depth = frames below the active call) and must not reset it.
+                ctx.replace(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }))
             });
             StepVmCallContextGuard { previous }
         };
-        let (instruction, line) = {
-            match executor::step(&mut self.frames)? {
-                Some((inst, ln)) => (inst, ln),
-                None => return Ok(VMStatus::FrameEnded),
+        // Keep executing while instructions just continue in the same frame: callers only act
+        // on a non-`Continue` status or a change of frame depth (call / return / unwind), so
+        // returning to them after every instruction only added per-instruction overhead.
+        let depth = self.frames.len();
+        loop {
+            // A nested run (host->VM call, generator resume) starts a fresh frame whose
+            // `stack_start` is the *logical* top. If an earlier unwind left dead slots in
+            // the backing `Vec` while the watermark sits at 0, a push at index 0 would
+            // overwrite a slot that is still referenced as the frame's `stack_start`
+            // (present for every frame below it). Normalize the backing storage to the
+            // watermark when it is below this frame's base.
+            if let Some(frame) = self.frames.last() {
+                if self.stack_sp < frame.stack_start && self.stack.len() > self.stack_sp {
+                    self.stack.truncate(self.stack_sp);
+                }
             }
-        };
-        executor::execute_instruction(
-            instruction,
-            line,
-            &mut self.stack,
-            &mut self.frames,
-            &mut self.globals,
-            &mut self.global_names,
-            &self.explicit_global_names,
-            &mut self.functions,
-            &mut self.natives,
-            &mut self.exception_handlers,
-            &mut self.error_type_table,
-            &mut self.explicit_relations,
-            &mut self.explicit_primary_keys,
-            &mut self.loaded_modules,
-            &mut self.abi_natives,
-            &mut self.loaded_native_libraries,
-            &mut self.value_store,
-            &mut self.heavy_store,
-            &mut self.native_args_buffer,
-            &mut self.reusable_native_arg_ids,
-            &mut self.reusable_all_popped,
-            vm_ptr,
-        )
+            // Simple opcodes on immediates run inline; the general path below picks up at the
+            // first instruction the fast path does not handle.
+            #[cfg(not(feature = "profile"))]
+            crate::vm::fast_ops::run_fast_ops(
+                &mut self.stack,
+                &mut self.stack_sp,
+                &mut self.frames,
+                &mut self.value_store,
+            );
+            // Fetch inline; `executor::step` only for the rare exhausted-frame case.
+            let fetched = self.frames.last_mut().and_then(|frame| {
+                let ip = frame.ip;
+                let op = frame.function.chunk.code.get(ip)?.clone();
+                frame.ip = ip + 1;
+                Some((op, frame.function.chunk.get_line(ip)))
+            });
+            let (instruction, line) = match fetched {
+                Some(fetched) => fetched,
+                None => match executor::step(&mut self.frames)? {
+                    Some((inst, ln)) => (inst, ln),
+                    None => return Ok(VMStatus::FrameEnded),
+                },
+            };
+            // Each program module has its own global table: use the one of the executing frame.
+            if let Some(f) = self.frames.last() {
+                if f.function.module_id != self.current_module {
+                    self.switch_module_table(f.function.module_id);
+                }
+            }
+            let status = executor::execute_instruction(
+                instruction,
+                line,
+                &mut self.stack,
+                &mut self.frames,
+                &mut self.globals,
+                &mut self.global_names,
+                &self.explicit_global_names,
+                &mut self.functions,
+                &mut self.natives,
+                &mut self.exception_handlers,
+                &mut self.error_type_table,
+                &mut self.explicit_relations,
+                &mut self.explicit_primary_keys,
+                &mut self.loaded_modules,
+                &mut self.abi_natives,
+                &mut self.loaded_native_libraries,
+                &mut self.value_store,
+                &mut self.heavy_store,
+                &mut self.native_args_buffer,
+                &mut self.reusable_native_arg_ids,
+                &mut self.reusable_all_popped,
+                vm_ptr,
+            )?;
+            if !matches!(status, VMStatus::Continue) || self.frames.len() != depth {
+                return Ok(status);
+            }
+            // A nested run inside a native may have left another VM as the active context.
+            VM_CALL_CONTEXT.with(|ctx| {
+                let prev = ctx.get();
+                ctx.set(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }));
+            });
+        }
     }
 
     // execute_instruction moved to executor.rs
@@ -975,7 +1332,10 @@ impl Vm {
     }
 
     /// `[class_name, parent, …]` for a class instance (used by isinstance and param type checks).
-    pub(crate) fn superclass_chain_for_instance_value(&mut self, value: &Value) -> Option<Vec<String>> {
+    pub(crate) fn superclass_chain_for_instance_value(
+        &mut self,
+        value: &Value,
+    ) -> Option<Vec<String>> {
         let cn = crate::vm::type_compat::instance_class_name(value)?;
         let global_names = self.global_names.clone();
         Some(crate::vm::global_utils::get_superclass_chain(
@@ -1022,7 +1382,7 @@ impl Vm {
                 continue;
             };
             let value_id = slot.resolve_to_value_id(&mut self.value_store);
-            let value = load_value(value_id, &mut self.value_store, &self.heavy_store);
+            let value = load_value(value_id, &self.value_store, &self.heavy_store);
             if let Value::Table(table) = value {
                 named_tables.push((var_name.clone(), table));
             }
@@ -1031,8 +1391,7 @@ impl Vm {
         let resolve = |target: &Rc<RefCell<crate::common::table::Table>>| -> Option<String> {
             let mut matched: Vec<&str> = Vec::new();
             for (name, table) in &named_tables {
-                if Rc::ptr_eq(table, target)
-                    || table.borrow().same_schema_binding(&target.borrow())
+                if Rc::ptr_eq(table, target) || table.borrow().same_schema_binding(&target.borrow())
                 {
                     matched.push(name.as_str());
                 }
@@ -1083,11 +1442,59 @@ impl Vm {
     /// Use when reusing the same VM for stateless runs (e.g. HTTP request handlers). Non-function
     /// globals (config, tables, etc.) are dropped; global state is not preserved between calls.
     pub fn reset_stores_and_globals_for_stateless(&mut self) {
+        // Stateless request reset: no frame or operand may survive from the previous request.
+        // The live global table must be `<main>`'s before anything below touches it.
+        self.frames.clear();
+        self.stack.clear();
+        self.stack_sp = 0;
+        self.exception_handlers.clear();
+        self.error_type_table.clear();
+        self.value_store.reset_ephemeral_scope();
+        // Module state survives requests (as it did when modules lived in their own VMs): move
+        // every program-module slot out of the store as a Value and back in after the clear.
+        self.switch_module_table(0);
+        // NOTE: the *live* table (`current_module`, normally 0) is handled below: every slot
+        // whose cell is not a plain `Function` snapshot (native functions, module namespace
+        // objects, etc.) is moved out as a `Value` and stored back after the clear. Only
+        // `Function` cells are re-allocated by function index.
+        let module_snapshots: Vec<Vec<Value>> = (1..self.program_modules.len())
+            .map(|m| {
+                let mut slots = std::mem::take(&mut self.program_modules[m].table.globals);
+                let values = slots
+                    .iter_mut()
+                    .map(|slot| {
+                        let id = slot.resolve_to_value_id(&mut self.value_store);
+                        load_value(id, &self.value_store, &self.heavy_store)
+                    })
+                    .collect();
+                values
+            })
+            .collect();
+        for m in &mut self.program_modules {
+            m.namespace_object = None;
+        }
+        self.namespace_objects.clear();
         let mut function_globals: Vec<(usize, usize)> = Vec::new();
+        let mut native_globals: Vec<(usize, usize)> = Vec::new();
+        let mut value_globals: Vec<(usize, Value)> = Vec::new();
         for (idx, slot) in self.globals.iter_mut().enumerate() {
             let id = slot.resolve_to_value_id(&mut self.value_store);
-            if let Some(ValueCell::Function(fn_idx)) = self.value_store.get(id) {
-                function_globals.push((idx, *fn_idx));
+            match self.value_store.get(id) {
+                Some(ValueCell::Function(fn_idx)) => function_globals.push((idx, *fn_idx)),
+                // Builtin native functions (`print`, …) are re-allocated by index after the clear.
+                Some(ValueCell::NativeFunction(native_idx)) => {
+                    native_globals.push((idx, *native_idx))
+                }
+                // Module namespace objects (`net`, `settings_env`, …) would be lost by
+                // `value_store.clear()` unless snapshotted as Values and re-stored; plain
+                // null/unset slots stay null.
+                Some(ValueCell::Null) | None => {}
+                _ => {
+                    let v = load_value(id, &self.value_store, &self.heavy_store);
+                    if !matches!(v, Value::Null) {
+                        value_globals.push((idx, v));
+                    }
+                }
             }
         }
         self.value_store.clear();
@@ -1100,6 +1507,37 @@ impl Vm {
                 self.globals[global_idx] =
                     GlobalSlot::Heap(self.value_store.allocate_arena(ValueCell::Function(fn_idx)));
             }
+        }
+        for (global_idx, native_idx) in native_globals {
+            if global_idx < self.globals.len() {
+                self.globals[global_idx] = GlobalSlot::Heap(
+                    self.value_store
+                        .allocate_arena(ValueCell::NativeFunction(native_idx)),
+                );
+            }
+        }
+        for (global_idx, v) in value_globals {
+            if global_idx < self.globals.len() {
+                let id = crate::vm::store_convert::store_value(
+                    v,
+                    &mut self.value_store,
+                    &mut self.heavy_store,
+                );
+                self.globals[global_idx] = GlobalSlot::Heap(id);
+            }
+        }
+        for (m, values) in module_snapshots.into_iter().enumerate() {
+            let slots: Vec<GlobalSlot> = values
+                .into_iter()
+                .map(|v| {
+                    GlobalSlot::Heap(crate::vm::store_convert::store_value(
+                        v,
+                        &mut self.value_store,
+                        &mut self.heavy_store,
+                    ))
+                })
+                .collect();
+            self.program_modules[m + 1].table.globals = slots;
         }
     }
 
@@ -1296,8 +1734,52 @@ impl Vm {
             return Ok(cached_result);
         }
 
-        // Execute the function using step()
-        let initial_stack_size = self.stack_sp;
+        // Execute the nested run: every frame the called function spawns runs here, and
+        // the active VM context records the depth below this call so an error escaping
+        // every frame of the nested run stops unwinding here instead of propagating into
+        // the host-embedded frames underneath (e.g. `<main>` of a server app).
+        let nested_depth = self.frames.len() - 1;
+        let nested_handlers_depth = self.exception_handlers.len();
+        let vm_ptr = self as *mut Vm;
+        let previous_ctx = VM_CALL_CONTEXT.with(|ctx| {
+            ctx.replace(Some(VmExecutionContext {
+                vm: vm_ptr,
+                nested_depth,
+                nested_handlers_depth,
+            }))
+        });
+        let result = self.run_nested_call_loop();
+        // Restore the context that was active before this nested run (an enclosing nested
+        // run's boundary, or none): follow-up host calls such as `@app.exception_handler`
+        // must not keep pointing at this run's frame depth.
+        VM_CALL_CONTEXT.with(|ctx| ctx.set(previous_ctx));
+        // The nested run may leave another module's table checked out.
+        self.sync_module_table();
+        if result.is_err() {
+            // The structured error payload may live in the ephemeral call arena the nested
+            // run just left; promote it out so it stays readable while the handler / `catch`
+            // inspects the error object.
+            self.promote_pending_error_value();
+            // If the nested run escaped a frame belonging to a *program module* (e.g. a
+            // function imported from another file), the live table is that module's, not
+            // `<main>`'s. Stateless reset snapshots module tables and clears the live global
+            // table, so switch back first or the main app globals would be snapshotted into
+            // the module's slot and wiped.
+            self.switch_module_table(0);
+        }
+        result
+    }
+
+    /// Interpreter loop for one nested run (`call_function_by_index`): runs until the
+    /// called function returns, its frame ends, or an error escapes every frame of the
+    /// nested run (already unwound with stack/ephemeral state restored by
+    /// `ExceptionHandler::handle_exception`).
+    fn run_nested_call_loop(&mut self) -> Result<Value, LangError> {
+        let initial_stack_size = self
+            .frames
+            .last()
+            .map(|f| f.stack_start)
+            .unwrap_or(self.stack_sp);
         let initial_frames_count = self.frames.len();
 
         loop {
@@ -1326,8 +1808,8 @@ impl Vm {
 
         if let Some(frame) = self.frames.last() {
             if self.stack_sp > frame.stack_start {
-                let tv = crate::vm::stack::pop_direct(&mut self.stack)
-                    .unwrap_or(TaggedValue::null());
+                let tv =
+                    crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
                 let id = tagged_to_value_id(tv, &mut self.value_store);
                 Ok(load_value(id, &self.value_store, &self.heavy_store))
             } else {
@@ -1337,24 +1819,66 @@ impl Vm {
                     &self.heavy_store,
                 ))
             }
+        } else if self.stack_sp > initial_stack_size {
+            let tv = crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
+            let id = tagged_to_value_id(tv, &mut self.value_store);
+            Ok(load_value(id, &self.value_store, &self.heavy_store))
         } else {
-            if self.stack_sp > initial_stack_size {
-                let tv = crate::vm::stack::pop_direct(&mut self.stack)
-                    .unwrap_or(TaggedValue::null());
-                let id = tagged_to_value_id(tv, &mut self.value_store);
-                Ok(load_value(id, &self.value_store, &self.heavy_store))
-            } else {
-                Ok(load_value(
-                    NULL_VALUE_ID,
-                    &self.value_store,
-                    &self.heavy_store,
-                ))
-            }
+            Ok(load_value(
+                NULL_VALUE_ID,
+                &self.value_store,
+                &self.heavy_store,
+            ))
+        }
+    }
+
+    /// Restore VM bookkeeping after an error escaped a nested run (`call_function_by_index`)
+    /// without being caught: the nested run's frames are gone, its ephemeral scopes are
+    /// left behind and the error type table is stale.
+    /// Restore the active error-type table from the enclosing frame when it was cleared by an
+    /// unwind (e.g. a nested run unwind), so later typed `catch` in that frame still resolves.
+    pub(crate) fn restore_error_type_table_if_empty(&mut self, table: &[String]) {
+        if self.error_type_table.is_empty() && !table.is_empty() {
+            self.error_type_table = table.to_vec();
+        }
+    }
+
+    pub(crate) fn restore_after_nested_unwind(&mut self, nested_handlers_depth: usize) {
+        if self.exception_handlers.len() > nested_handlers_depth {
+            self.exception_handlers.truncate(nested_handlers_depth);
+        }
+        self.error_type_table.clear();
+        self.value_store.reset_ephemeral_scope();
+    }
+
+    /// Promote a structured error payload (`net.error` host object) that may live in the
+    /// ephemeral call arena: store it in the main arena and swap the promoted copy into the
+    /// pending native error, so the escaping `LangError` carries a readable object.
+    pub fn promote_pending_error_value(&mut self) {
+        let promoted = crate::infra::runtime_state::take_native_error_value().map(|v| {
+            let id =
+                crate::vm::memory::store_value(v, &mut self.value_store, &mut self.heavy_store);
+            let promoted_id = self.value_store.promote_from_call_arena(id);
+            load_value(promoted_id, &self.value_store, &self.heavy_store)
+        });
+        if let Some(v) = promoted {
+            crate::infra::runtime_state::set_native_error_value_only(v);
         }
     }
 
     /// Like [`call_function_by_index`], but binds canonical [`ValueId`] arguments (special-method `this`).
     pub fn call_function_by_index_with_arg_ids(
+        &mut self,
+        function_index: usize,
+        arg_ids: &[crate::common::value_store::ValueId],
+    ) -> Result<Value, LangError> {
+        let result = self.call_function_by_index_with_arg_ids_inner(function_index, arg_ids);
+        // The nested run loop may leave another module's table checked out.
+        self.sync_module_table();
+        result
+    }
+
+    fn call_function_by_index_with_arg_ids_inner(
         &mut self,
         function_index: usize,
         arg_ids: &[crate::common::value_store::ValueId],
@@ -1404,8 +1928,8 @@ impl Vm {
 
         if let Some(frame) = self.frames.last() {
             if self.stack_sp > frame.stack_start {
-                let tv = crate::vm::stack::pop_direct(&mut self.stack)
-                    .unwrap_or(TaggedValue::null());
+                let tv =
+                    crate::vm::stack::pop_direct(&mut self.stack).unwrap_or(TaggedValue::null());
                 let id = tagged_to_value_id(tv, &mut self.value_store);
                 Ok(load_value(id, &self.value_store, &self.heavy_store))
             } else {

@@ -56,11 +56,8 @@ pub fn compile_try_catch(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<()
 
         // Создаем метки для try/catch блоков
         let after_try_label = ctx.labels.create_label();
-        let after_catch_label = if else_block.is_some() {
-            Some(ctx.labels.create_label())
-        } else {
-            None
-        };
+        // Каждый catch завершается прыжком сюда: без него тело catch проваливалось в следующий catch.
+        let after_catch_label = Some(ctx.labels.create_label());
 
         // Если есть finally, переходим к нему после успешного try
         // Иначе переходим к метке после try (начало catch блоков)
@@ -99,6 +96,16 @@ pub fn compile_try_catch(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<()
             ctx.chunk
                 .write_with_line(OpCode::Catch(error_type_index), catch_block.line);
 
+            // Uncaught path: after `try` finished normally, control jumps over every catch body
+            // and lands right here, on the first `CATCH` opcode. `CATCH` only runs when an
+            // exception was actually dispatched (it is a no-op for `ip`), so it must not fall
+            // through into the catch body: jump over it to the next catch / after-catch label.
+            let over_catch_label = ctx.labels.create_label();
+            ctx.labels
+                .emit_jump(ctx.chunk, *ctx.current_line, false, over_catch_label)?;
+            ctx.labels
+                .mark_label(over_catch_label, ctx.chunk.code.len());
+
             // Компилируем тело catch блока
             for stmt in &catch_block.body {
                 stmt::compile_stmt(ctx, stmt, true)?;
@@ -126,6 +133,12 @@ pub fn compile_try_catch(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<()
 
         // Помечаем метку после try (начало catch блоков)
         ctx.labels.mark_label(after_try_label, ctx.chunk.code.len());
+        if else_block.is_none() {
+            if let Some(ref after_catch_label) = after_catch_label {
+                ctx.labels
+                    .mark_label(*after_catch_label, ctx.chunk.code.len());
+            }
+        }
 
         // Компилируем else блок (если есть)
         if let Some(else_block) = else_block {
@@ -185,20 +198,30 @@ pub fn compile_try_catch(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<()
         };
         ctx.chunk.exception_handlers.push(handler_info);
 
-        // Копируем таблицу типов ошибок в chunk (если еще не скопирована)
-        if ctx.chunk.error_type_table.is_empty() {
-            ctx.chunk.error_type_table = ctx.error_type_table.clone();
-        }
+        // Таблица типов ошибок chunk: каждый try может добавить новые типы, поэтому синхронизируем
+        // её целиком (копия только при первом try теряла типы последующих catch).
+        ctx.chunk.error_type_table = ctx.error_type_table.clone();
 
         // Патчим BeginTry с правильным индексом обработчика
         if let Some(OpCode::BeginTry(_)) = ctx.chunk.code.get_mut(begin_try_ip) {
             *ctx.chunk.code.get_mut(begin_try_ip).unwrap() = OpCode::BeginTry(handler_index);
         }
 
-        // Генерируем PopExceptionHandler в конце
+        // Нормальный выход из try-блока прыгает на `end_label` (после POP_EXCEPTION_HANDLER),
+        // т.к. END_TRY уже снял обработчик. Путь через catch/else/finally попадает на
+        // POP_EXCEPTION_HANDLER, который снимает обработчик, оставшийся после исключения.
+        let end_label = ctx.labels.create_label();
         ctx.chunk
             .write_with_line(OpCode::PopExceptionHandler, *line);
-
+        ctx.labels.mark_label(end_label, ctx.chunk.code.len());
+        for (_, lbl, _) in ctx.labels.pending_jumps.iter_mut() {
+            if *lbl == after_try_label {
+                *lbl = end_label;
+            }
+        }
+        // The finally body is entered by every path (normal, catch, else) and falls through
+        // into the single POP_EXCEPTION_HANDLER; END_TRY keeps the handler on the stack when
+        // a finally block exists so this POP is the one that removes it.
         Ok(())
     } else {
         Err(LangError::ParseError {

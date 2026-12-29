@@ -3,8 +3,8 @@
 #[cfg(feature = "deferred_stack_gc")]
 use std::collections::HashSet;
 
-use crate::common::TaggedValue;
 use crate::common::value_store::ValueStore;
+use crate::common::TaggedValue;
 use crate::vm::frame::CallFrame;
 
 /// Recycle recyclable heap-pair ids found only in `stack[dead_from..dead_to)` and not in live VM roots.

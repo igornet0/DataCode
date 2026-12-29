@@ -8,10 +8,7 @@ use std::rc::Rc;
 
 /// Number of fixed (non-variadic) parameters before `*args` or `**kwargs`.
 pub fn fixed_param_count(function: &Function) -> usize {
-    match (
-        function.variadic_pos_index,
-        function.variadic_kw_index,
-    ) {
+    match (function.variadic_pos_index, function.variadic_kw_index) {
         (Some(i), _) | (None, Some(i)) => i,
         (None, None) => function.arity,
     }
@@ -65,9 +62,8 @@ pub fn bind_function_args(
     }
 
     for obj in starstar_objects {
-        let entries = object_str_entries(obj).map_err(|_| {
-            "** unpacking requires an object with string keys".to_string()
-        })?;
+        let entries = object_str_entries(obj)
+            .map_err(|_| "** unpacking requires an object with string keys".to_string())?;
         for (k, v) in entries {
             if named.contains_key(&k) {
                 return Err(format!("got multiple values for argument '{}'", k));
@@ -100,6 +96,16 @@ pub fn bind_function_args(
             "Function '{}' got an unexpected keyword argument '{}'",
             function.name, unknown
         ));
+    }
+
+    // Positional arguments take the leading fixed slots; one also named is a conflict (`f(1, a = 2)`).
+    for i in 0..fixed_n.min(positional.len()) {
+        if filled[i] {
+            return Err(format!(
+                "Function '{}' got multiple values for argument '{}'",
+                function.name, function.param_names[i]
+            ));
+        }
     }
 
     // Positional → unfilled fixed slots

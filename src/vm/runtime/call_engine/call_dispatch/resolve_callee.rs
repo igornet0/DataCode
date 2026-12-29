@@ -61,12 +61,8 @@ fn find_constructor_with_default_params(
         if m < call_arity {
             continue;
         }
-        let ok = (call_arity..m).all(|i| {
-            f.default_values
-                .get(i)
-                .and_then(|v| v.as_ref())
-                .is_some()
-        });
+        let ok =
+            (call_arity..m).all(|i| f.default_values.get(i).and_then(|v| v.as_ref()).is_some());
         if !ok {
             continue;
         }
@@ -83,6 +79,56 @@ fn find_constructor_with_default_params(
 
 /// Under-arity ctor from class object keys `new_M` (M >= call_arity). Prefers smallest M.
 /// Returns `(callee, total_arity, host_function_index)` for padding defaults.
+/// Constructor with `*args` / `**kwargs` (`new_v<k>`) taking `call_arity` arguments: k regular
+/// parameters, k <= call_arity; the one with the most regular parameters wins. Class object keys
+/// first (the class's own functions), then functions named `Class::new_v<k>`.
+fn find_variadic_constructor(
+    class_obj: &crate::common::value::ObjectKind,
+    class_name: Option<&str>,
+    call_arity: usize,
+    functions: &[crate::bytecode::Function],
+    vm_ptr: *mut crate::vm::vm::Vm,
+) -> Option<usize> {
+    let fixed_of = |suffix: &str| {
+        suffix
+            .strip_prefix('v')
+            .and_then(|k| k.parse::<usize>().ok())
+    };
+    let mut best: Option<(usize, usize)> = None;
+    let consider = |best: &mut Option<(usize, usize)>, fixed: usize, idx: usize| {
+        let takes = functions[idx].variadic_pos_index.is_some() || fixed == call_arity;
+        if fixed <= call_arity && takes && best.is_none_or(|(f, _)| fixed > f) {
+            *best = Some((fixed, idx));
+        }
+    };
+    for (key, val) in class_obj.str_key_pairs() {
+        let Some(fixed) = key.strip_prefix("new_").and_then(fixed_of) else {
+            continue;
+        };
+        let idx = match val {
+            Value::Function(i) if *i < functions.len() => *i,
+            Value::ModuleFunction {
+                module_uid,
+                local_index,
+            } => match unsafe { (*vm_ptr).get_module_function_index(*module_uid, *local_index) } {
+                Some(i) => i,
+                None => continue,
+            },
+            _ => continue,
+        };
+        consider(&mut best, fixed, idx);
+    }
+    if best.is_none() {
+        let prefix = format!("{}::new_", class_name?);
+        for (idx, f) in functions.iter().enumerate() {
+            if let Some(fixed) = f.name.strip_prefix(&prefix).and_then(fixed_of) {
+                consider(&mut best, fixed, idx);
+            }
+        }
+    }
+    best.map(|(_, idx)| idx)
+}
+
 fn find_constructor_with_defaults_from_class_keys(
     class_obj: &crate::common::value::ObjectKind,
     call_arity: usize,
@@ -166,20 +212,19 @@ fn find_typed_constructor_by_stack_args(
     };
     let mut inferred = Vec::with_capacity(call_arity);
     for tv in &stack[arg_start..arg_start.saturating_add(call_arity).min(stack.len())] {
-        let v = load_value(tagged_to_value_id(*tv, value_store), value_store, heavy_store);
-        inferred.push(
-            crate::vm::type_compat::primitive_display_value_type(&v).to_string(),
+        let v = load_value(
+            tagged_to_value_id(*tv, value_store),
+            value_store,
+            heavy_store,
         );
+        inferred.push(crate::vm::type_compat::primitive_display_value_type(&v).to_string());
     }
     if call_arity == 1 {
         let inferred = &inferred[0];
         let matched: Vec<_> = candidates
             .iter()
             .filter(|(_, suffix)| {
-                crate::common::constructor_overload::ctor_suffix_matches_inferred(
-                    suffix,
-                    inferred,
-                )
+                crate::common::constructor_overload::ctor_suffix_matches_inferred(suffix, inferred)
             })
             .collect();
         if let Some((idx, _)) = matched.first() {
@@ -289,7 +334,7 @@ fn load_class_object_for_name(
         }
     }
     let modules = unsafe { (*vm_ptr).get_modules() };
-    for (_mod_key, rc) in modules.iter() {
+    for rc in modules.values() {
         if let Some(v) = rc.borrow().get_export(class_name) {
             if let Value::Object(obj_rc) = &v {
                 let o = obj_rc.borrow();
@@ -340,12 +385,7 @@ fn try_resolve_missing_constructor_call(
         heavy_store,
         vm_ptr,
     );
-    Some((
-        Value::Function(ctor_idx),
-        m,
-        ctor_idx,
-        constructing_class,
-    ))
+    Some((Value::Function(ctor_idx), m, ctor_idx, constructing_class))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -396,6 +436,10 @@ pub(super) fn resolve_call_callee(
             }
         }
     }
+    // Host-callable plain object (`__dc_host__` + `__call__`): the receiver must be
+    // inserted as the first argument and effective_arity incremented (analogous to a
+    // class-instance `@call`), so the native sees `(receiver, ...args)`.
+    let mut host_call_receiver = false;
     let mut actual_callee: Value = if function_index_opt.is_none() {
         let frame = frames.last().unwrap();
         debug_println!(
@@ -426,64 +470,42 @@ pub(super) fn resolve_call_callee(
                 line
             );
         }
+        // Host-callable plain object (`__dc_host__` + `__call__`): the receiver must be
+        // inserted as the first argument and effective_arity incremented (analogous to a
+        // class-instance `@call`), so the native sees `(receiver, ...args)`.
         let ac: Value = {
             if let Value::Object(obj_rc) = &function_value {
-                let (class_name_opt, is_abstract, method_new, call_opt) = {
+                let (class_name_opt, is_abstract, method_new, call_opt, is_host_callable) = {
                     let obj_ref = obj_rc.borrow();
                     let class_name = obj_ref.str_key_get("__class_name").cloned();
                     let abstract_val = obj_ref.str_key_get("__abstract").cloned();
                     let method_key = format!("new_{}", arity);
                     let method_new = obj_ref.str_key_get(method_key.as_str()).cloned();
                     let call_ = obj_ref.str_key_get("__call__").cloned();
-                    (class_name, abstract_val, method_new, call_)
+                    // `net.error` class constructors (`error.HTTPException(...)`) are host-callable
+                    // stubs whose native expects the plain argument list (no receiver).
+                    let tag = obj_ref.str_key_get("__dc_host__").and_then(|v| match v {
+                        Value::String(s) => Some(s.clone()),
+                        _ => None,
+                    });
+                    let is_net_error_ctor = tag
+                        .as_deref()
+                        .map(|t| t.starts_with("net.error."))
+                        .unwrap_or(false);
+                    let host = obj_ref.str_key_contains("__dc_host__")
+                        && !is_net_error_ctor
+                        && matches!(
+                            call_.as_ref(),
+                            Some(Value::Function(_)) | Some(Value::NativeFunction(_))
+                        );
+                    (class_name, abstract_val, method_new, call_, host)
                 };
                 if let Some(Value::String(ref class_name)) = class_name_opt {
                     if !crate::vm::special_methods::is_class_instance(&function_value) {
-                    if matches!(is_abstract.as_ref(), Some(Value::Bool(true))) {
-                        let error = ExceptionHandler::runtime_error(
-                            &frames,
-                            format!("Cannot instantiate abstract class '{}'", class_name),
-                            line,
-                        );
-                        return Ok(CalleeResolveOutcome::EarlyReturn(
-                            ExceptionHandler::handle_exception_vm(
-                                stack,
-                                frames,
-                                exception_handlers,
-                                error,
-                                value_store,
-                                heavy_store,
-                            )?,
-                        ));
-                    }
-                    let typed_prefix = format!("{}::new_{}_", class_name, arity);
-                    let typed_overload_count = functions
-                        .iter()
-                        .filter(|f| f.name.starts_with(&typed_prefix))
-                        .count();
-                    if typed_overload_count > 1 {
-                        if let Some(typed_idx) = find_typed_constructor_by_stack_args(
-                            class_name,
-                            arity,
-                            stack,
-                            functions,
-                            value_store,
-                            heavy_store,
-                        ) {
-                            debug_println!(
-                                "[DEBUG executor OpCode::Call] Class object '{}' resolved to typed constructor '{}'",
-                                class_name,
-                                functions[typed_idx].name
-                            );
-                            constructing_class_opt = Some(function_value.clone());
-                            Value::Function(typed_idx)
-                        } else {
+                        if matches!(is_abstract.as_ref(), Some(Value::Bool(true))) {
                             let error = ExceptionHandler::runtime_error(
                                 &frames,
-                                format!(
-                                    "Ambiguous constructor call for class '{}': cannot pick overload for {} argument(s) at runtime",
-                                    class_name, arity
-                                ),
+                                format!("Cannot instantiate abstract class '{}'", class_name),
                                 line,
                             );
                             return Ok(CalleeResolveOutcome::EarlyReturn(
@@ -497,110 +519,153 @@ pub(super) fn resolve_call_callee(
                                 )?,
                             ));
                         }
-                    } else {
-                    let constructor_name = format!("{}::new_{}", class_name, arity);
-                    let constructor_value = global_names
-                        .iter()
-                        .find(|(_, n)| *n == &constructor_name)
-                        .and_then(|(idx, _)| {
-                            if *idx < globals.len() {
-                                let id = globals[*idx].resolve_to_value_id(value_store);
-                                Some(load_value(id, value_store, heavy_store))
+                        let typed_prefix = format!("{}::new_{}_", class_name, arity);
+                        let typed_overload_count = functions
+                            .iter()
+                            .filter(|f| f.name.starts_with(&typed_prefix))
+                            .count();
+                        if typed_overload_count > 1 {
+                            if let Some(typed_idx) = find_typed_constructor_by_stack_args(
+                                class_name,
+                                arity,
+                                stack,
+                                functions,
+                                value_store,
+                                heavy_store,
+                            ) {
+                                debug_println!(
+                                "[DEBUG executor OpCode::Call] Class object '{}' resolved to typed constructor '{}'",
+                                class_name,
+                                functions[typed_idx].name
+                            );
+                                constructing_class_opt = Some(function_value.clone());
+                                Value::Function(typed_idx)
                             } else {
-                                None
+                                let error = ExceptionHandler::runtime_error(
+                                &frames,
+                                format!(
+                                    "Ambiguous constructor call for class '{}': cannot pick overload for {} argument(s) at runtime",
+                                    class_name, arity
+                                ),
+                                line,
+                            );
+                                return Ok(CalleeResolveOutcome::EarlyReturn(
+                                    ExceptionHandler::handle_exception_vm(
+                                        stack,
+                                        frames,
+                                        exception_handlers,
+                                        error,
+                                        value_store,
+                                        heavy_store,
+                                    )?,
+                                ));
                             }
-                        });
-                    if let Some(Value::Function(constructor_fn_idx)) = constructor_value.as_ref() {
-                        debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to constructor '{}'", class_name, constructor_name);
-                        constructing_class_opt = Some(function_value.clone());
-                        Value::Function(*constructor_fn_idx)
-                    } else if let Some(Value::ModuleFunction {
-                        module_uid,
-                        local_index,
-                    }) = constructor_value.as_ref()
-                    {
-                        debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to module constructor '{}'", class_name, constructor_name);
-                        constructing_class_opt = Some(function_value.clone());
-                        Value::ModuleFunction {
-                            module_uid: *module_uid,
-                            local_index: *local_index,
-                        }
-                    } else if let Some(Value::Function(constructor_fn_idx)) = method_new {
-                        debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to constructor from class key '{}'", class_name, format!("new_{}", arity));
-                        constructing_class_opt = Some(function_value.clone());
-                        Value::Function(constructor_fn_idx)
-                    } else if let Some(Value::ModuleFunction {
-                        module_uid,
-                        local_index,
-                    }) = method_new
-                    {
-                        debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to module constructor from class key '{}'", class_name, format!("new_{}", arity));
-                        constructing_class_opt = Some(function_value.clone());
-                        Value::ModuleFunction {
-                            module_uid,
-                            local_index,
-                        }
-                    } else if let Some((callee, m, host_idx)) = {
-                        let obj_ref = obj_rc.borrow();
-                        find_constructor_with_defaults_from_class_keys(
-                            &obj_ref,
-                            arity,
-                            functions,
-                            vm_ptr,
-                        )
-                    } {
-                        debug_println!(
+                        } else {
+                            let constructor_name = format!("{}::new_{}", class_name, arity);
+                            let constructor_value = global_names
+                                .iter()
+                                .find(|(_, n)| *n == &constructor_name)
+                                .and_then(|(idx, _)| {
+                                    if *idx < globals.len() {
+                                        let id = globals[*idx].resolve_to_value_id(value_store);
+                                        Some(load_value(id, value_store, heavy_store))
+                                    } else {
+                                        None
+                                    }
+                                });
+                            if let Some(Value::Function(constructor_fn_idx)) =
+                                constructor_value.as_ref()
+                            {
+                                debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to constructor '{}'", class_name, constructor_name);
+                                constructing_class_opt = Some(function_value.clone());
+                                Value::Function(*constructor_fn_idx)
+                            } else if let Some(Value::ModuleFunction {
+                                module_uid,
+                                local_index,
+                            }) = constructor_value.as_ref()
+                            {
+                                debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to module constructor '{}'", class_name, constructor_name);
+                                constructing_class_opt = Some(function_value.clone());
+                                Value::ModuleFunction {
+                                    module_uid: *module_uid,
+                                    local_index: *local_index,
+                                }
+                            } else if let Some(Value::Function(constructor_fn_idx)) = method_new {
+                                debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to constructor from class key '{}'", class_name, format!("new_{}", arity));
+                                constructing_class_opt = Some(function_value.clone());
+                                Value::Function(constructor_fn_idx)
+                            } else if let Some(Value::ModuleFunction {
+                                module_uid,
+                                local_index,
+                            }) = method_new
+                            {
+                                debug_println!("[DEBUG executor OpCode::Call] Class object '{}' resolved to module constructor from class key '{}'", class_name, format!("new_{}", arity));
+                                constructing_class_opt = Some(function_value.clone());
+                                Value::ModuleFunction {
+                                    module_uid,
+                                    local_index,
+                                }
+                            } else if let Some((callee, m, host_idx)) = {
+                                let obj_ref = obj_rc.borrow();
+                                find_constructor_with_defaults_from_class_keys(
+                                    &obj_ref, arity, functions, vm_ptr,
+                                )
+                            } {
+                                debug_println!(
                             "[DEBUG executor OpCode::Call] Class object '{}' resolved to constructor via class key defaults (call arity {} -> {})",
                             class_name,
                             arity,
                             m
                         );
-                        if m > arity {
-                            push_constructor_default_args(
-                                stack,
-                                &functions[host_idx],
-                                arity,
-                                m,
-                                value_store,
-                                heavy_store,
-                            );
-                            effective_arity = m;
-                        }
-                        constructing_class_opt = Some(function_value.clone());
-                        callee
-                    } else if let Some((ctor_idx, m)) =
-                        find_constructor_with_default_params(class_name, arity, functions)
-                    {
-                        debug_println!(
+                                if m > arity {
+                                    push_constructor_default_args(
+                                        stack,
+                                        &functions[host_idx],
+                                        arity,
+                                        m,
+                                        value_store,
+                                        heavy_store,
+                                    );
+                                    effective_arity = m;
+                                }
+                                constructing_class_opt = Some(function_value.clone());
+                                callee
+                            } else if let Some((ctor_idx, m)) =
+                                find_constructor_with_default_params(class_name, arity, functions)
+                            {
+                                debug_println!(
                             "[DEBUG executor OpCode::Call] Class object '{}' resolved to constructor '{}' via default parameters (call arity {} -> {})",
                             class_name,
                             functions[ctor_idx].name,
                             arity,
                             m
                         );
-                        if m > arity {
-                            push_constructor_default_args(
-                                stack,
-                                &functions[ctor_idx],
-                                arity,
-                                m,
-                                value_store,
-                                heavy_store,
-                            );
-                            effective_arity = m;
+                                if m > arity {
+                                    push_constructor_default_args(
+                                        stack,
+                                        &functions[ctor_idx],
+                                        arity,
+                                        m,
+                                        value_store,
+                                        heavy_store,
+                                    );
+                                    effective_arity = m;
+                                }
+                                constructing_class_opt = Some(function_value.clone());
+                                Value::Function(ctor_idx)
+                            } else {
+                                function_value
+                            }
                         }
-                        constructing_class_opt = Some(function_value.clone());
-                        Value::Function(ctor_idx)
-                    } else {
-                        function_value
-                    }
-                    }
                     } else {
                         function_value.clone()
                     }
                 } else if let Some(Value::Function(_)) | Some(Value::NativeFunction(_)) =
                     call_opt.as_ref()
                 {
+                    if is_host_callable {
+                        host_call_receiver = true;
+                    }
                     call_opt.unwrap()
                 } else {
                     function_value
@@ -653,6 +718,17 @@ pub(super) fn resolve_call_callee(
                 function_index_opt = Some(*i);
             }
         }
+    }
+    // Host-callable plain object (`__dc_host__` + `__call__`): insert the receiver as arg 0.
+    if host_call_receiver {
+        let frame = frames.last().unwrap();
+        let receiver_id = tagged_to_value_id(callee_tv, value_store);
+        stack::insert_at_frame_start(
+            stack,
+            frame.stack_start,
+            TaggedValue::from_heap(receiver_id),
+        );
+        effective_arity += 1;
     }
     if let Some(load_name) = load_global_name_before_call(frames, current_ip) {
         if load_name.contains("::new_") {
@@ -881,7 +957,7 @@ pub(super) fn resolve_call_callee(
             let cname = constructor_name.clone();
             let modules = unsafe { (*vm_ptr).get_modules() };
             let found: Option<Value> = cname.as_ref().and_then(|name| {
-                for (_mod_key, rc) in modules.iter() {
+                for rc in modules.values() {
                     if let Some(exp) = rc.borrow().get_export(name) {
                         return Some(exp);
                     }
@@ -903,12 +979,7 @@ pub(super) fn resolve_call_callee(
         match by_name.or(from_module).or_else(|| {
             {
                 let obj_ref = class_rc.borrow();
-                find_constructor_with_defaults_from_class_keys(
-                    &obj_ref,
-                    arity,
-                    functions,
-                    vm_ptr,
-                )
+                find_constructor_with_defaults_from_class_keys(&obj_ref, arity, functions, vm_ptr)
             }
             .map(|(_, m, host_idx)| {
                 if m > arity {
@@ -942,6 +1013,22 @@ pub(super) fn resolve_call_callee(
                         constructing_class_opt = Some(Value::Object(class_rc.clone()));
                         idx
                     })
+                })
+            })
+            .or_else(|| {
+                // `new Class(a, *rest)`: no exact overload for this many arguments.
+                let found = {
+                    let obj_ref = class_rc.borrow();
+                    find_variadic_constructor(
+                        &obj_ref,
+                        class_name.as_deref(),
+                        arity,
+                        functions,
+                        vm_ptr,
+                    )
+                };
+                found.inspect(|_| {
+                    constructing_class_opt = Some(Value::Object(class_rc.clone()));
                 })
             })
         }) {

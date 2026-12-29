@@ -67,6 +67,12 @@ When the executor runs code that belongs to a module (frame.module_name = Some(.
 
 ---
 
+### Runtime module registry (introspection)
+
+Separate from the bytecode-level `module_registry` (loaded `.dc` modules with function ids) described below, every `Vm` keeps a **runtime module registry** (`src/vm/module_registry.rs`, `Vm::registered_modules()`). It records modules that were **actually registered** in the VM — the built-ins registered by `register_all_builtin_modules`, lazily loaded built-ins, the optional external `web` extension (only when `dataweb` is loaded), and native libraries loaded through the ABI loader (`ModuleSource::{Builtin, Extension, Native}`). Re-registering a name is rejected (`DuplicateModuleError`). Each entry carries `ModuleMetadata { name, version, description, category, source, exports }`; native modules supply `description`/`version`/`category` through ABI 1.17 `AbiModuleDescriptor::metadata` (or the `.dcmodule` manifest fallback). The CLI introspection commands `--info`, `--list-modules` and `--module-info <name>` (with `--json` variants) only render this registry — they never keep their own list of modules.
+
+---
+
 ## Executor: Import / ImportFrom
 
 **OpCode::Import(module_index):**

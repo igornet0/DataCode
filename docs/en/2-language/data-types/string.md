@@ -27,6 +27,27 @@ print(typeof("$10.00"))          # money
 
 ---
 
+## String concatenation
+
+The `+` operator concatenates strings. When at least one operand is a string, the other is also converted to its textual form (numbers, `bool`, `null`, arrays, tuples, dicts, objects with `@string()`, etc.):
+
+```dc
+fn hello(name = "мир") {
+    return "Привет, " + name + "!"
+}
+
+print(hello())              # Привет, мир!
+print(hello("Игорь"))       # Привет, Игорь!
+print("n = " + 42)          # n = 42
+print("ok = " + true)       # ok = true
+print("x = " + null)        # x = null
+
+s = "abc"
+s += "def"                  # s == "abcdef"
+```
+
+---
+
 ## Index: character and methods
 
 ### Character by index `s[i]`

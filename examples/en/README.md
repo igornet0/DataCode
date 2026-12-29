@@ -29,6 +29,7 @@ Practical `.dc` files organized **as a course**: folder numbering matches [`docs
 | 14 | [14-modules](14-modules/) | packages, `__lib__.dc` |
 | 15 | [15-datasource](15-datasource/) | HTTP / file / SQLite DataSource |
 | 16 | [16-crypto](16-crypto/) | `sha256`, `random`, `crypto` module |
+| 16 | [16-web](16-web/) | `net.http` / `net.data`, `web.browser` via DataWeb |
 | 17 | [17-process-gpu](17-process-gpu/) | `system`: GPU, benchmarks |
 | 18 | [18-debug](18-debug/) | `debug.operators()` |
 

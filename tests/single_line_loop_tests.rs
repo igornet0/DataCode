@@ -17,7 +17,11 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
         let mut parser = Parser::new(tokens);
-        assert!(parser.parse().is_err(), "Expected parse error for: {}", source);
+        assert!(
+            parser.parse().is_err(),
+            "Expected parse error for: {}",
+            source
+        );
     }
 
     fn assert_number(source: &str, expected: f64) {

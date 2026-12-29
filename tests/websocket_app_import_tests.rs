@@ -7,14 +7,15 @@
 mod common;
 
 use common::dcp::run_session;
-use data_code::websocket::app::{bootstrap_app, route_handler_index};
+use data_code::infra::websocket::app::{bootstrap_app, route_handler_index};
 
 #[test]
 fn session_does_not_import_modules_from_the_app_directory() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("ws_app.dc"),
-        r#"from app_helper import greeting
+        r#"from websocket import ws_route
+from app_helper import greeting
 
 @ws_route("hello")
 fn hello(req) {
@@ -32,7 +33,10 @@ fn hello(req) {
 
     let responses = std::thread::spawn(|| {
         // Load ws_app.dc on this client thread, as the first routed message does.
-        assert!(route_handler_index("hello").is_some(), "@ws_route not loaded on the client thread");
+        assert!(
+            route_handler_index("hello").is_some(),
+            "@ws_route not loaded on the client thread"
+        );
         [
             run_session("import app_helper\nprint(app_helper.SECRET)", &[]),
             run_session("from app_helper import SECRET\nprint(SECRET)", &[]),

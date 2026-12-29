@@ -321,6 +321,8 @@ pub struct ValueStore {
     whole_i64_cache: IdMap<i64, ValueId>,
     /// Non-whole `f64` bit patterns (`inf`, `nan`, …) → one cell each (A* `float(inf)` defaults).
     f64_bits_cache: IdMap<u64, ValueId>,
+    /// Function index → one immutable `Function` cell, shared by every call frame's constant table.
+    function_const_cache: IdMap<usize, ValueId>,
     /// Recycled 2-slot heap items (`Array` len 2 / compacted tuple pairs) for `heapq`.
     heap_pair_free_list: Vec<ValueId>,
     /// Single reused 2-slot cell for `heappop` → tuple-unpack (`current_f, current = …`) hot path.
@@ -354,6 +356,7 @@ impl ValueStore {
             ephemeral_depth: 0,
             whole_i64_cache: IdMap::default(),
             f64_bits_cache: IdMap::default(),
+            function_const_cache: IdMap::default(),
             heap_pair_free_list: Vec::new(),
             scratch_heap_pair: None,
             flat_heap_ids: IdSet::default(),
@@ -527,6 +530,13 @@ impl ValueStore {
         self.ephemeral_depth = self.ephemeral_depth.saturating_add(1);
     }
 
+    /// Discard all call-arena allocations and reset the ephemeral scope depth (stateless reset /
+    /// error unwind).
+    pub fn reset_ephemeral_scope(&mut self) {
+        self.ephemeral_depth = 0;
+        self.call_arena.clear();
+    }
+
     #[inline]
     pub fn in_ephemeral_scope(&self) -> bool {
         self.ephemeral_depth > 0
@@ -562,7 +572,7 @@ impl ValueStore {
         CALL_ARENA_BASE.saturating_add(inner.saturating_sub(ARENA_BASE))
     }
 
-    fn cell_contains_call_arena_refs(&self, cell: &ValueCell) -> bool {
+    pub(crate) fn cell_contains_call_arena_refs(&self, cell: &ValueCell) -> bool {
         use crate::common::integral_map::IntegralSlot;
         match cell {
             ValueCell::Object(omap) => {
@@ -655,8 +665,7 @@ impl ValueStore {
                 ValueCell::Tuple(vec![a, b])
             }
             ValueCell::Tuple(ids) => ValueCell::Tuple(
-                ids
-                    .into_iter()
+                ids.into_iter()
                     .map(|id| self.promote_from_call_arena(id))
                     .collect(),
             ),
@@ -671,9 +680,7 @@ impl ValueStore {
     #[inline]
     pub fn get_mut(&mut self, id: ValueId) -> Option<&mut ValueCell> {
         if id >= CALL_ARENA_BASE {
-            return self
-                .call_arena
-                .get_mut(Self::call_arena_storage_id(id));
+            return self.call_arena.get_mut(Self::call_arena_storage_id(id));
         }
         if id >= ARENA_BASE {
             return self.arena.get_mut(id);
@@ -712,6 +719,7 @@ impl ValueStore {
         self.ephemeral_depth = 0;
         self.whole_i64_cache.clear();
         self.f64_bits_cache.clear();
+        self.function_const_cache.clear();
         self.heap_pair_free_list.clear();
         self.scratch_heap_pair = None;
         self.flat_heap_ids.clear();
@@ -792,6 +800,17 @@ impl ValueStore {
         }
         let id = self.allocate(ValueCell::Number(n));
         self.f64_bits_cache.insert(bits, id);
+        id
+    }
+
+    /// One main-store cell per function index for `Value::Function` chunk constants
+    /// (function cells are never mutated in place; main chunks live until [`Self::clear`]).
+    pub fn intern_function_constant(&mut self, fn_index: usize) -> ValueId {
+        if let Some(&id) = self.function_const_cache.get(&fn_index) {
+            return id;
+        }
+        let id = self.allocate(ValueCell::Function(fn_index));
+        self.function_const_cache.insert(fn_index, id);
         id
     }
 
@@ -877,7 +896,10 @@ impl ValueStore {
 
     /// Return a compact heap-pair cell to the free list (best-effort).
     pub fn recycle_heap_pair(&mut self, id: ValueId) {
-        if id == NULL_VALUE_ID || self.scratch_heap_pair == Some(id) || !self.is_heapq_owned_pair(id) {
+        if id == NULL_VALUE_ID
+            || self.scratch_heap_pair == Some(id)
+            || !self.is_heapq_owned_pair(id)
+        {
             return;
         }
         let Some(ValueCell::Array(v)) = self.get_mut(id) else {

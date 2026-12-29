@@ -32,7 +32,8 @@ mod tests {
         zip.start_file("README.md", opts).unwrap();
         zip.write_all(b"# Hello Archive\n").unwrap();
         zip.start_file("config/settings.json", opts).unwrap();
-        zip.write_all(b"{\"enabled\": true, \"name\": \"demo\"}").unwrap();
+        zip.write_all(b"{\"enabled\": true, \"name\": \"demo\"}")
+            .unwrap();
         zip.start_file("data/sample.csv", opts).unwrap();
         zip.write_all(b"id,name\n1,alpha\n2,beta\n").unwrap();
         zip.finish().unwrap();
@@ -83,16 +84,10 @@ mod tests {
         create_test_zip(&zip_path);
         let p = escape_path(&zip_path);
 
-        let json_src = format!(
-            r#"typeof(archive("{}").read("config/settings.json"))"#,
-            p
-        );
+        let json_src = format!(r#"typeof(archive("{}").read("config/settings.json"))"#, p);
         assert_eq!(run_ok(&json_src), Value::String("object".into()));
 
-        let csv_src = format!(
-            r#"typeof(archive("{}").read("data/sample.csv"))"#,
-            p
-        );
+        let csv_src = format!(r#"typeof(archive("{}").read("data/sample.csv"))"#, p);
         assert_eq!(run_ok(&csv_src), Value::String("table".into()));
     }
 
@@ -143,10 +138,7 @@ mod tests {
         create_test_zip(&zip_path);
         let p = escape_path(&zip_path);
 
-        let src = format!(
-            r#"archive("{}").read("missing.txt")"#,
-            p
-        );
+        let src = format!(r#"archive("{}").read("missing.txt")"#, p);
         let err = run_err(&src);
         assert!(err.contains("not found") || err.contains("missing.txt"));
     }

@@ -1,7 +1,8 @@
 // Table manipulation native functions
 
-use crate::common::table::Table;
 use crate::common::range_args::range_len;
+use crate::common::table::Table;
+use crate::common::typed_column::{ColumnBuilder, TypedColumn};
 use crate::common::value::{IterableInner, Value};
 use std::cell::RefCell;
 use std::fs;
@@ -18,11 +19,7 @@ fn column_source_len(v: &Value) -> Option<usize> {
     match v {
         Value::Array(a) => Some(a.borrow().len()),
         Value::Iterable(rc) => match &*rc.borrow() {
-            IterableInner::Range {
-                current,
-                end,
-                step,
-            } => Some(range_len(*current, *end, *step)),
+            IterableInner::Range { current, end, step } => Some(range_len(*current, *end, *step)),
             _ => None,
         },
         _ => None,
@@ -31,17 +28,9 @@ fn column_source_len(v: &Value) -> Option<usize> {
 
 fn column_source_get(v: &Value, row: usize) -> Value {
     match v {
-        Value::Array(a) => a
-            .borrow()
-            .get(row)
-            .cloned()
-            .unwrap_or(Value::Null),
+        Value::Array(a) => a.borrow().get(row).cloned().unwrap_or(Value::Null),
         Value::Iterable(rc) => match &*rc.borrow() {
-            IterableInner::Range {
-                current,
-                end,
-                step,
-            } => {
+            IterableInner::Range { current, end, step } => {
                 let val = current + row as i64 * step;
                 if (*step > 0 && val >= *end) || (*step < 0 && val <= *end) {
                     Value::Null
@@ -60,7 +49,7 @@ pub fn native_table_add_row(args: &[Value]) -> Value {
     use crate::vm::vm::with_current_stores;
 
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "TypeError: add_row() expects (table, array)".to_string(),
         );
         return Value::Null;
@@ -69,7 +58,7 @@ pub fn native_table_add_row(args: &[Value]) -> Value {
     let table_rc = match &args[0] {
         Value::Table(t) => Rc::clone(t),
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "TypeError: add_row() expects (table, array)".to_string(),
             );
             return Value::Null;
@@ -79,7 +68,7 @@ pub fn native_table_add_row(args: &[Value]) -> Value {
     let row = match &args[1] {
         Value::Array(arr) => arr.borrow().clone(),
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "TypeError: add_row() expects (table, array)".to_string(),
             );
             return Value::Null;
@@ -99,7 +88,7 @@ pub fn native_table_add_row(args: &[Value]) -> Value {
     match result {
         Ok(()) => Value::Table(table_rc),
         Err(msg) => {
-            crate::websocket::set_native_error(msg);
+            crate::infra::runtime_state::set_native_error(msg);
             Value::Null
         }
     }
@@ -350,7 +339,7 @@ pub fn native_read_file(args: &[Value]) -> Value {
     match crate::file_io::read_value(args) {
         Ok(v) => v,
         Err(msg) => {
-            crate::websocket::set_native_error(msg);
+            crate::infra::runtime_state::set_native_error(msg);
             Value::Null
         }
     }
@@ -376,16 +365,15 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
 
     // Проверяем, является ли это SMB путем (lib://)
     if file_path_str.starts_with("lib://") {
-        let (share_name, file_path_on_share) = match crate::file_io::parse_lib_smb_path(
-            &file_path_str,
-        ) {
-            Ok(parts) => parts,
-            Err(err_msg) => {
-                use crate::websocket::set_native_error;
-                set_native_error(err_msg);
-                return Value::Null;
-            }
-        };
+        let (share_name, file_path_on_share) =
+            match crate::file_io::parse_lib_smb_path(&file_path_str) {
+                Ok(parts) => parts,
+                Err(err_msg) => {
+                    use crate::infra::runtime_state::set_native_error;
+                    set_native_error(err_msg);
+                    return Value::Null;
+                }
+            };
 
         // Получаем SmbManager из thread-local storage; hold lock only for read_file, then release before processing content.
         if let Some(smb_manager) = crate::vm::file_ops::get_smb_manager() {
@@ -414,7 +402,9 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
                                         Ok(table) => {
                                             let _ = fs::remove_file(&temp_file);
                                             let filtered_table =
-                                                crate::file_io::apply_header_filter(table, header_arg);
+                                                crate::file_io::apply_header_filter(
+                                                    table, header_arg,
+                                                );
                                             return Value::Table(Rc::new(RefCell::new(
                                                 filtered_table,
                                             )));
@@ -442,7 +432,9 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
                                         Ok(table) => {
                                             let _ = fs::remove_file(&temp_file);
                                             let filtered_table =
-                                                crate::file_io::apply_header_filter(table, header_arg);
+                                                crate::file_io::apply_header_filter(
+                                                    table, header_arg,
+                                                );
                                             return Value::Table(Rc::new(RefCell::new(
                                                 filtered_table,
                                             )));
@@ -480,7 +472,7 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
             Ok(p) => p,
             Err(err_msg) => {
                 // При ошибке безопасности сохраняем сообщение об ошибке
-                use crate::websocket::set_native_error;
+                use crate::infra::runtime_state::set_native_error;
                 set_native_error(format!("Path resolution error: {}", err_msg));
                 return Value::Null;
             }
@@ -488,7 +480,7 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
 
         // Проверяем существование файла перед чтением
         if !resolved_path.exists() {
-            use crate::websocket::set_native_error;
+            use crate::infra::runtime_state::set_native_error;
             set_native_error(format!(
                 "File does not exist: {}",
                 format_path_for_error(&resolved_path)
@@ -497,7 +489,7 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
         }
 
         if !resolved_path.is_file() {
-            use crate::websocket::set_native_error;
+            use crate::infra::runtime_state::set_native_error;
             set_native_error(format!(
                 "Path is not a file: {}",
                 format_path_for_error(&resolved_path)
@@ -517,12 +509,11 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
                 // Читаем CSV файл
                 match read_csv_file(&resolved_path) {
                     Ok(table) => {
-                        let filtered_table =
-                            crate::file_io::apply_header_filter(table, header_arg);
+                        let filtered_table = crate::file_io::apply_header_filter(table, header_arg);
                         Value::Table(Rc::new(RefCell::new(filtered_table)))
                     }
                     Err(e) => {
-                        use crate::websocket::set_native_error;
+                        use crate::infra::runtime_state::set_native_error;
                         set_native_error(format!("Error reading CSV file: {}", e));
                         Value::Null
                     }
@@ -532,12 +523,11 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
                 // Читаем XLSX файл
                 match read_xlsx_file(&resolved_path, header_row, sheet_name.as_deref()) {
                     Ok(table) => {
-                        let filtered_table =
-                            crate::file_io::apply_header_filter(table, header_arg);
+                        let filtered_table = crate::file_io::apply_header_filter(table, header_arg);
                         Value::Table(Rc::new(RefCell::new(filtered_table)))
                     }
                     Err(e) => {
-                        use crate::websocket::set_native_error;
+                        use crate::infra::runtime_state::set_native_error;
                         set_native_error(format!("Error reading XLSX file: {}", e));
                         Value::Null
                     }
@@ -548,7 +538,7 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
                 match fs::read_to_string(&resolved_path) {
                     Ok(content) => Value::String(content),
                     Err(e) => {
-                        use crate::websocket::set_native_error;
+                        use crate::infra::runtime_state::set_native_error;
                         set_native_error(format!("Error reading text file: {}", e));
                         Value::Null
                     }
@@ -559,7 +549,7 @@ fn native_read_file_legacy(args: &[Value]) -> Value {
                 match fs::read_to_string(&resolved_path) {
                     Ok(content) => Value::String(content),
                     Err(e) => {
-                        use crate::websocket::set_native_error;
+                        use crate::infra::runtime_state::set_native_error;
                         set_native_error(format!("Error reading file: {}", e));
                         Value::Null
                     }
@@ -755,7 +745,7 @@ pub fn native_table_tail(args: &[Value]) -> Value {
 }
 
 fn table_col_error(msg: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(msg.into());
+    crate::infra::runtime_state::set_native_error(msg.into());
     Value::Null
 }
 
@@ -861,7 +851,11 @@ pub fn table_select_impl(table: &Table, columns: Vec<String>) -> Result<Table, V
 }
 
 /// Rename columns via object map or single old/new pair.
-pub fn table_rename_impl(table: &Table, rename_arg: &Value, new_name: Option<&str>) -> Result<Table, Value> {
+pub fn table_rename_impl(
+    table: &Table,
+    rename_arg: &Value,
+    new_name: Option<&str>,
+) -> Result<Table, Value> {
     let headers = table.headers().clone();
 
     if let Some(new) = new_name {
@@ -897,10 +891,7 @@ pub fn table_rename_impl(table: &Table, rename_arg: &Value, new_name: Option<&st
     match rename_arg {
         Value::Object(_) => {
             let owned = Table::from_data(rows, Some(headers));
-            Ok(crate::file_io::apply_header_filter(
-                owned,
-                Some(rename_arg),
-            ))
+            Ok(crate::file_io::apply_header_filter(owned, Some(rename_arg)))
         }
         _ => Err(table_col_error(
             "TypeError: table_rename() expects an object map or two string column names",
@@ -925,6 +916,29 @@ pub fn table_drop_column_impl(table: &Table, drop_arg: &Value) -> Result<Table, 
     table_select_impl(table, remaining)
 }
 
+/// Columnar source: the new table shares its buffers and gets `column` as one more column.
+/// Owned source: falls back to the row-major copy.
+fn append_column_shared(table: &Table, name: &str, column: TypedColumn) -> Option<Table> {
+    table
+        .with_extra_typed(name, column.clone())
+        .or_else(|| table.append_column_owned(name, column.values()))
+}
+
+/// `table_add_column` on a heap table: the source's rows become an immutable shared base
+/// (same contents and headers), so the new table reuses them instead of copying every row.
+fn table_add_column_rc(
+    table: &Rc<RefCell<Table>>,
+    name: &str,
+    values_arg: Option<&Value>,
+) -> Result<Table, Value> {
+    if let Ok(mut t) = table.try_borrow_mut() {
+        if !t.is_view() && !t.headers().iter().any(|h| h == name) {
+            t.share_as_base();
+        }
+    }
+    table_add_column_impl(&table.borrow(), name, values_arg)
+}
+
 /// Append a column with a scalar value or per-row array.
 pub fn table_add_column_impl(
     table: &Table,
@@ -940,6 +954,35 @@ pub fn table_add_column_impl(
     }
 
     let n_rows = table.len();
+    // Массив на owned-таблице: клонируем значения прямо в новый буфер, без промежуточного Vec.
+    if let (Some(Value::Array(arr)), false) = (values_arg, table.is_view()) {
+        let arr = arr.borrow();
+        if arr.len() == n_rows {
+            let column = ColumnBuilder::from_values(arr.iter(), n_rows);
+            if let Some(t) = append_column_shared(table, name, column) {
+                return Ok(t);
+            }
+        }
+    }
+    // Результат арифметики над колонками или дописанная колонка: её буфер разделяется без копии.
+    if let (
+        Some(Value::ColumnReference {
+            table: src,
+            column_name,
+        }),
+        false,
+    ) = (values_arg, table.is_view())
+    {
+        if let Ok(src) = src.try_borrow() {
+            if let Some(col) = src.shared_typed_column(column_name) {
+                if col.len() == n_rows {
+                    if let Some(t) = append_column_shared(table, name, col) {
+                        return Ok(t);
+                    }
+                }
+            }
+        }
+    }
     let column_values: Vec<Value> = match values_arg {
         None => vec![Value::Null; n_rows],
         Some(Value::Array(arr)) => {
@@ -953,11 +996,48 @@ pub fn table_add_column_impl(
             }
             vals
         }
+        Some(Value::ColumnReference {
+            table: src,
+            column_name,
+        }) => {
+            let src = src.borrow();
+            let vals = if src.is_view() {
+                // Колонка отфильтрованной таблицы: ячейки живут в сторах VM.
+                src.headers()
+                    .iter()
+                    .position(|h| h == column_name)
+                    .map(|col| {
+                        crate::vm::vm::with_current_stores(|store, heap| {
+                            (0..src.len())
+                                .map(|i| {
+                                    crate::vm::table_ops::get_row(&src, i, store, heap)
+                                        .and_then(|mut row| {
+                                            (col < row.len()).then(|| row.swap_remove(col))
+                                        })
+                                        .unwrap_or(Value::Null)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+            } else {
+                src.column_values_owned(column_name)
+            }
+            .ok_or_else(|| table_col_error(format!("Column '{}' not found", column_name)))?;
+            if vals.len() != n_rows {
+                return Err(table_col_error(format!(
+                    "ValueError: column length {} does not match table row count {}",
+                    vals.len(),
+                    n_rows
+                )));
+            }
+            vals
+        }
         Some(scalar) => vec![scalar.clone(); n_rows],
     };
 
     if !table.is_view() {
-        if let Some(t) = table.append_column_owned(name, &column_values) {
+        let column = ColumnBuilder::from_values(column_values.iter(), n_rows);
+        if let Some(t) = append_column_shared(table, name, column) {
             return Ok(t);
         }
     }
@@ -1139,7 +1219,14 @@ pub fn table_map_impl(table: &Table, column: &str, func: &Value) -> Result<Table
                 let cell = out[idx].clone();
                 if let Some(vm_ptr) = vm_ptr {
                     VM_CALL_CONTEXT.with(|ctx| {
-                        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                        let prev = ctx.get();
+                        ctx.set(Some(VmExecutionContext {
+                            vm: vm_ptr,
+                            nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                            nested_handlers_depth: prev
+                                .map(|p| p.nested_handlers_depth)
+                                .unwrap_or(0),
+                        }));
                     });
                 }
                 let new_val = match invoke_value_callable(func, &[cell]) {
@@ -1167,7 +1254,12 @@ pub fn table_map_impl(table: &Table, column: &str, func: &Value) -> Result<Table
         let cell = row[col_idx].clone();
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get();
+                ctx.set(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }));
             });
         }
         let new_val = match invoke_value_callable(func, &[cell]) {
@@ -1222,7 +1314,12 @@ pub fn column_map_impl(
         let cell = row[col_idx].clone();
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get();
+                ctx.set(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }));
             });
         }
         let new_val = match invoke_value_callable(func, &[cell]) {
@@ -1299,7 +1396,12 @@ pub fn columns_map_impl(
         })?;
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get();
+                ctx.set(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }));
             });
         }
         let new_val = match invoke_value_callable(func, &args) {
@@ -1330,9 +1432,7 @@ pub fn native_columns_map(args: &[Value]) -> Value {
         column_names,
     } = &args[0]
     else {
-        return table_col_error(
-            "TypeError: columns.map() expects a columns reference as receiver",
-        );
+        return table_col_error("TypeError: columns.map() expects a columns reference as receiver");
     };
     match columns_map_impl(&table.borrow(), column_names, &args[1]) {
         Ok(vals) => Value::Array(Rc::new(RefCell::new(vals))),
@@ -1486,7 +1586,12 @@ pub fn table_split_column_impl(
         let cell = row[col_idx].clone();
         if let Some(vm_ptr) = vm_ptr {
             VM_CALL_CONTEXT.with(|ctx| {
-                ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                let prev = ctx.get();
+                ctx.set(Some(VmExecutionContext {
+                    vm: vm_ptr,
+                    nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                    nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+                }));
             });
         }
         let parts_val = match invoke_value_callable(iter_fn, &[cell]) {
@@ -1580,10 +1685,7 @@ pub fn table_join_columns_impl(
     let merged: Vec<Value> = rows
         .iter()
         .map(|row| {
-            let parts: Vec<String> = col_indices
-                .iter()
-                .map(|&i| row[i].to_string())
-                .collect();
+            let parts: Vec<String> = col_indices.iter().map(|&i| row[i].to_string()).collect();
             Value::String(parts.join(delimiter))
         })
         .collect();
@@ -1683,7 +1785,7 @@ pub fn native_table_add_column(args: &[Value]) -> Value {
         return table_col_error("TypeError: table_add_column() column name must be a string");
     };
     let values_arg = args.get(2);
-    match table_add_column_impl(&table.borrow(), name, values_arg) {
+    match table_add_column_rc(table, name, values_arg) {
         Ok(t) => Value::Table(Rc::new(RefCell::new(t))),
         Err(v) => v,
     }
@@ -1715,7 +1817,9 @@ pub fn native_table_value_map(args: &[Value]) -> Value {
         );
     }
     let Value::Table(table) = &args[0] else {
-        return table_col_error("TypeError: table_value_map() expects a table as the first argument");
+        return table_col_error(
+            "TypeError: table_value_map() expects a table as the first argument",
+        );
     };
     let Value::String(column) = &args[1] else {
         return table_col_error("TypeError: table_value_map() column name must be a string");
@@ -1820,15 +1924,109 @@ pub fn native_table_join_columns(args: &[Value]) -> Value {
     let Value::String(delimiter) = &args[3] else {
         return table_col_error("TypeError: table_join_columns() delimiter must be a string");
     };
-    match table_join_columns_impl(
-        &table.borrow(),
-        &source_columns,
-        new_name,
-        delimiter,
-    ) {
+    match table_join_columns_impl(&table.borrow(), &source_columns, new_name, delimiter) {
         Ok(t) => Value::Table(Rc::new(RefCell::new(t))),
         Err(v) => v,
     }
+}
+
+/// Sort key of a null cell: below every number.
+const SORT_KEY_NULL: u64 = 0;
+
+/// One u64 per numeric cell, ordered like `compare_values`: Null < -inf < finite < +inf < NaN,
+/// finite by value (-0.0 == 0.0). `rank`/`x` are `numeric_sort_key`'s output.
+#[inline]
+fn rank_sort_key(rank: u8, x: f64) -> u64 {
+    match rank {
+        0 => f64_order_bits(f64::NEG_INFINITY),
+        1 => f64_order_bits(x),
+        2 => f64_order_bits(f64::INFINITY),
+        _ => u64::MAX,
+    }
+}
+
+/// Monotone map of a non-NaN f64 into u64; never 0 or u64::MAX (those are Null and NaN).
+#[inline]
+fn f64_order_bits(x: f64) -> u64 {
+    let x = if x == 0.0 { 0.0 } else { x };
+    let b = x.to_bits();
+    if b >> 63 == 1 {
+        !b
+    } else {
+        b | (1 << 63)
+    }
+}
+
+/// Raw typed buffer → sort keys; `to_f64` matches the cell's sort atom (Int compares as f64).
+fn typed_sort_keys<T: Copy>(
+    data: &[T],
+    nulls: Option<&[bool]>,
+    to_f64: impl Fn(T) -> f64,
+) -> Vec<u64> {
+    let key = |v: T| {
+        let x = to_f64(v);
+        if x.is_nan() {
+            u64::MAX
+        } else {
+            f64_order_bits(x)
+        }
+    };
+    match nulls {
+        None => data.iter().map(|&v| key(v)).collect(),
+        Some(n) => data
+            .iter()
+            .zip(n)
+            .map(|(&v, &null)| if null { SORT_KEY_NULL } else { key(v) })
+            .collect(),
+    }
+}
+
+/// Row order by key; ties keep row order in both directions (stable LSD radix sort).
+fn sorted_indices_by_key(keys: Vec<u64>, ascending: bool) -> Vec<usize> {
+    let n = keys.len();
+    let mut cur: Vec<(u64, u32)> = if n <= u32::MAX as usize {
+        keys.into_iter()
+            .zip(0u32..)
+            .map(|(k, i)| (if ascending { k } else { !k }, i))
+            .collect()
+    } else {
+        let mut keyed: Vec<(u64, usize)> = keys
+            .into_iter()
+            .enumerate()
+            .map(|(i, k)| (if ascending { k } else { !k }, i))
+            .collect();
+        keyed.sort_unstable();
+        return keyed.into_iter().map(|(_, i)| i).collect();
+    };
+    const BITS: u32 = 11;
+    const BUCKETS: usize = 1 << BITS;
+    let mut tmp: Vec<(u64, u32)> = vec![(0, 0); n];
+    let mut shift = 0u32;
+    while shift < 64 {
+        let mut counts = vec![0usize; BUCKETS];
+        for &(k, _) in &cur {
+            counts[((k >> shift) as usize) & (BUCKETS - 1)] += 1;
+        }
+        // All keys share this digit: the pass would not move anything.
+        if counts.contains(&n) {
+            shift += BITS;
+            continue;
+        }
+        let mut sum = 0;
+        for c in counts.iter_mut() {
+            let v = *c;
+            *c = sum;
+            sum += v;
+        }
+        for &e in &cur {
+            let d = ((e.0 >> shift) as usize) & (BUCKETS - 1);
+            tmp[counts[d]] = e;
+            counts[d] += 1;
+        }
+        std::mem::swap(&mut cur, &mut tmp);
+        shift += BITS;
+    }
+    cur.into_iter().map(|(_, i)| i as usize).collect()
 }
 
 pub fn native_table_sort(args: &[Value]) -> Value {
@@ -1857,36 +2055,72 @@ pub fn native_table_sort(args: &[Value]) -> Value {
             let headers = table.borrow().headers().clone();
             let is_view = table.borrow().is_view();
 
-            let sort_column: Vec<Value> = if is_view {
-                crate::vm::vm::with_current_stores(|store, heap| {
-                    let mut t = table.borrow_mut();
-                    crate::vm::table_ops::get_column(&mut *t, &column_name, store, heap)
-                })
-                .unwrap_or_default()
-            } else if let Some(cv) = table.borrow().column_view(&column_name) {
-                (0..cv.len())
-                    .filter_map(|i| cv.get_owned(i))
-                    .collect()
+            // Typed column: keys straight from the raw buffer, no `Value` per cell.
+            let typed_keys: Option<Vec<u64>> = if is_view {
+                None
             } else {
-                table
-                    .borrow_mut()
-                    .get_column(&column_name)
-                    .map(|c| c.clone())
-                    .unwrap_or_default()
-            };
-            if sort_column.len() != n_rows {
-                return Value::Null;
-            }
-
-            let mut indices: Vec<usize> = (0..n_rows).collect();
-            indices.sort_by(|&a, &b| {
-                let cmp = compare_values(&sort_column[a], &sort_column[b]);
-                if ascending {
-                    cmp
-                } else {
-                    cmp.reverse()
+                let t = table.borrow();
+                match t.typed_column(&column_name) {
+                    Some(TypedColumn::F64 { data, nulls, .. }) => {
+                        Some(typed_sort_keys(data, nulls.as_deref(), |x| x))
+                    }
+                    Some(TypedColumn::I64 { data, nulls, .. }) => {
+                        Some(typed_sort_keys(data, nulls.as_deref(), |n| n as f64))
+                    }
+                    _ => None,
                 }
-            });
+            };
+
+            let mut indices: Vec<usize>;
+            if let Some(keys) = typed_keys {
+                if keys.len() != n_rows {
+                    return Value::Null;
+                }
+                indices = sorted_indices_by_key(keys, ascending);
+            } else {
+                let sort_column: Vec<Value> = if is_view {
+                    crate::vm::vm::with_current_stores(|store, heap| {
+                        let mut t = table.borrow_mut();
+                        crate::vm::table_ops::get_column(&mut *t, &column_name, store, heap)
+                    })
+                    .unwrap_or_default()
+                } else if let Some(col) = table.borrow().column_values_owned(&column_name) {
+                    col
+                } else {
+                    table
+                        .borrow_mut()
+                        .get_column(&column_name)
+                        .map(|c| c.clone())
+                        .unwrap_or_default()
+                };
+                if sort_column.len() != n_rows {
+                    return Value::Null;
+                }
+
+                // Fast path: all numeric/null → sort precomputed keys (same order as compare_values:
+                // Null < numbers; numbers by rank then value). Ties keep row order, like the generic stable sort.
+                let numeric_keys: Option<Vec<u64>> = sort_column
+                    .iter()
+                    .map(|v| match v {
+                        Value::Null => Some(SORT_KEY_NULL),
+                        _ => crate::common::numeric::numeric_sort_key(v)
+                            .map(|(r, x)| rank_sort_key(r, x)),
+                    })
+                    .collect();
+                if let Some(keys) = numeric_keys {
+                    indices = sorted_indices_by_key(keys, ascending);
+                } else {
+                    indices = (0..n_rows).collect();
+                    indices.sort_by(|&a, &b| {
+                        let cmp = compare_values(&sort_column[a], &sort_column[b]);
+                        if ascending {
+                            cmp
+                        } else {
+                            cmp.reverse()
+                        }
+                    });
+                }
+            }
 
             if !is_view {
                 let table_ref = table.borrow();
@@ -1934,10 +2168,8 @@ pub fn table_where_impl(
             crate::vm::table_ops::get_column(&mut *t, column_name, store, heap)
         })
         .unwrap_or_default()
-    } else if let Some(cv) = table.borrow().column_view(column_name) {
-        (0..cv.len())
-            .filter_map(|i| cv.get_owned(i))
-            .collect()
+    } else if let Some(col) = table.borrow().column_values_owned(column_name) {
+        col
     } else {
         table
             .borrow_mut()
@@ -1995,17 +2227,17 @@ pub fn table_where_impl(
 }
 
 fn drop_nulls_error(msg: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(msg.into());
+    crate::infra::runtime_state::set_native_error(msg.into());
     Value::Null
 }
 
 fn replace_nulls_error(msg: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(msg.into());
+    crate::infra::runtime_state::set_native_error(msg.into());
     Value::Null
 }
 
 fn aggregate_error(msg: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(msg.into());
+    crate::infra::runtime_state::set_native_error(msg.into());
     Value::Null
 }
 
@@ -2163,7 +2395,9 @@ fn parse_agg_spec_entries(
 
 fn parse_agg_spec(spec: &Value) -> Result<Vec<AggregateSpecItem>, Value> {
     let Value::Object(spec_obj) = spec else {
-        return Err(aggregate_error("TypeError: table.aggregate() spec must be an object"));
+        return Err(aggregate_error(
+            "TypeError: table.aggregate() spec must be an object",
+        ));
     };
     parse_agg_spec_entries(
         spec_obj.borrow().str_key_entries_cloned(),
@@ -2231,10 +2465,8 @@ fn parse_aggregate_group_spec(
         }
     }
 
-    let agg_entries: Vec<(String, Value)> = entries
-        .into_iter()
-        .filter(|(k, _)| k != "group")
-        .collect();
+    let agg_entries: Vec<(String, Value)> =
+        entries.into_iter().filter(|(k, _)| k != "group").collect();
     let agg_items = parse_agg_spec_entries(
         agg_entries,
         "TypeError: table.aggregate_group() spec must contain at least one aggregation",
@@ -2264,7 +2496,8 @@ fn aggregate_mode(values: &[Value]) -> Value {
     if values.is_empty() {
         return Value::Null;
     }
-    let mut counts: std::collections::HashMap<String, (usize, Value)> = std::collections::HashMap::new();
+    let mut counts: std::collections::HashMap<String, (usize, Value)> =
+        std::collections::HashMap::new();
     for v in values {
         let key = v.to_string();
         counts
@@ -2298,7 +2531,9 @@ fn aggregate_stddev(values: &[Value]) -> Value {
 
 fn aggregate_percentile(values: &[Value], p: f64) -> Result<Value, Value> {
     if !(0.0..=1.0).contains(&p) {
-        return Err(aggregate_error("TypeError: percentile 'p' must be between 0 and 1"));
+        return Err(aggregate_error(
+            "TypeError: percentile 'p' must be between 0 and 1",
+        ));
     }
     let mut nums = numbers_from_values(values);
     if nums.is_empty() {
@@ -2346,16 +2581,104 @@ fn aggregate_column_values_from_table(
     if let Some(idxs) = row_indices {
         Ok(idxs
             .iter()
-            .filter_map(|&ri| {
-                table
-                    .get_row(ri)
-                    .and_then(|r| r.get(col_idx).cloned())
-            })
+            .filter_map(|&ri| table.get_row(ri).and_then(|r| r.get(col_idx).cloned()))
             .collect())
-    } else if let Some(cv) = table.column_view(column) {
-        Ok((0..cv.len()).filter_map(|i| cv.get_owned(i)).collect())
+    } else if let Some(col) = table.column_values_owned(column) {
+        Ok(col)
     } else {
         Ok(Vec::new())
+    }
+}
+
+/// Simple ops folded straight over the column, without cloning every cell into a Vec.
+/// Results match the Vec-based path; None means "use the generic path".
+fn aggregate_streaming(
+    op: &str,
+    table: &Table,
+    column: &str,
+    row_indices: Option<&[usize]>,
+    row_count: usize,
+) -> Option<Value> {
+    use std::borrow::Borrow;
+    fn fold<V: Borrow<Value>>(
+        op: &str,
+        mut it: impl Iterator<Item = V>,
+        row_count: usize,
+    ) -> Option<Value> {
+        let owned = |v: Option<V>| v.map(|v| v.borrow().clone()).unwrap_or(Value::Null);
+        Some(match op {
+            "count" => Value::Number(row_count as f64),
+            "sum" => Value::Number(it.filter_map(|v| v.borrow().as_ieee_f64()).sum::<f64>()),
+            "avg" => {
+                let mut n = 0usize;
+                let sum = it
+                    .filter_map(|v| v.borrow().as_ieee_f64())
+                    .inspect(|_| n += 1)
+                    .sum::<f64>();
+                Value::Number(if n == 0 { 0.0 } else { sum / n as f64 })
+            }
+            "min" => owned(it.min_by(|a, b| compare_values(a.borrow(), b.borrow()))),
+            "max" => owned(it.max_by(|a, b| compare_values(a.borrow(), b.borrow()))),
+            "first" => owned(it.next()),
+            "last" => owned(it.last()),
+            _ => return None,
+        })
+    }
+
+    if !matches!(
+        op,
+        "count" | "sum" | "avg" | "min" | "max" | "first" | "last"
+    ) {
+        return None;
+    }
+    // Typed columns are read cell by cell: column_view would fill (and keep)
+    // the column's Vec<Value> cache, a full copy of the column.
+    if let Some(col) = table
+        .typed_column(column)
+        .filter(|c| c.as_mixed().is_none())
+    {
+        // sum/avg of numeric columns straight from the data: as_ieee_f64 of a
+        // non-null cell is data[i] (F64) or data[i] as f64 (I64).
+        let num: Option<Box<dyn Fn(usize) -> Option<f64> + '_>> = match col {
+            TypedColumn::F64 { data, nulls, .. } => Some(Box::new(move |i| {
+                (!nulls.as_ref().is_some_and(|n| n[i])).then(|| data[i])
+            })),
+            TypedColumn::I64 { data, nulls, .. } => Some(Box::new(move |i| {
+                (!nulls.as_ref().is_some_and(|n| n[i])).then(|| data[i] as f64)
+            })),
+            _ => None,
+        };
+        if let (Some(num), "sum" | "avg") = (num, op) {
+            // -0.0 like Iterator::sum: an all-null group sums to -0.
+            let (mut sum, mut n) = (-0.0f64, 0usize);
+            let mut add = |i| {
+                if let Some(x) = num(i) {
+                    sum += x;
+                    n += 1;
+                }
+            };
+            match row_indices {
+                Some(idxs) => idxs.iter().for_each(|&i| add(i)),
+                None => (0..col.len()).for_each(add),
+            }
+            return Some(Value::Number(match op {
+                "avg" if n == 0 => 0.0,
+                "avg" => sum / n as f64,
+                _ => sum,
+            }));
+        }
+        return match row_indices {
+            Some(idxs) => fold(op, idxs.iter().map(|&i| col.cell(i)), row_count),
+            None => fold(op, (0..col.len()).map(|i| col.cell(i)), row_count),
+        };
+    }
+    let cv = table.column_view(column)?;
+    if !matches!(cv, crate::common::table::ColumnView::Owned { .. }) {
+        return None;
+    }
+    match row_indices {
+        Some(idxs) => fold(op, idxs.iter().filter_map(|&i| cv.get_ref(i)), row_count),
+        None => fold(op, (0..cv.len()).filter_map(|i| cv.get_ref(i)), row_count),
     }
 }
 
@@ -2370,6 +2693,11 @@ fn apply_aggregate_op_on_table(
     use crate::vm::vm::{VmExecutionContext, VM_CALL_CONTEXT};
 
     let row_count = row_indices.map(|i| i.len()).unwrap_or_else(|| table.len());
+    if let Some(col) = item.column.as_deref() {
+        if let Some(v) = aggregate_streaming(&item.op, table, col, row_indices, row_count) {
+            return Ok(v);
+        }
+    }
     let col_values = if let Some(col) = item.column.as_deref() {
         aggregate_column_values_from_table(table, col, row_indices)?
     } else {
@@ -2422,21 +2750,29 @@ fn apply_aggregate_op_on_table(
             for v in &col_values {
                 if let Some(vm_ptr) = vm_ptr {
                     VM_CALL_CONTEXT.with(|ctx| {
-                        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                        let prev = ctx.get();
+                        ctx.set(Some(VmExecutionContext {
+                            vm: vm_ptr,
+                            nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                            nested_handlers_depth: prev
+                                .map(|p| p.nested_handlers_depth)
+                                .unwrap_or(0),
+                        }));
                     });
                 }
-                let pred_res = invoke_value_callable(where_fn, std::slice::from_ref(v)).map_err(|e| {
-                    let message = match e {
-                        LangError::LexError { message, .. }
-                        | LangError::ParseError { message, .. }
-                        | LangError::SemanticError { message, .. }
-                        | LangError::RuntimeError { message, .. } => message,
-                    };
-                    aggregate_error(format!(
-                        "TypeError: aggregate any(where) callback failed: {}",
-                        message
-                    ))
-                })?;
+                let pred_res =
+                    invoke_value_callable(where_fn, std::slice::from_ref(v)).map_err(|e| {
+                        let message = match e {
+                            LangError::LexError { message, .. }
+                            | LangError::ParseError { message, .. }
+                            | LangError::SemanticError { message, .. }
+                            | LangError::RuntimeError { message, .. } => message,
+                        };
+                        aggregate_error(format!(
+                            "TypeError: aggregate any(where) callback failed: {}",
+                            message
+                        ))
+                    })?;
                 if pred_res.is_truthy() {
                     ok = true;
                     break;
@@ -2513,21 +2849,29 @@ fn apply_aggregate_op(
             for v in &col_values {
                 if let Some(vm_ptr) = vm_ptr {
                     VM_CALL_CONTEXT.with(|ctx| {
-                        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                        let prev = ctx.get();
+                        ctx.set(Some(VmExecutionContext {
+                            vm: vm_ptr,
+                            nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                            nested_handlers_depth: prev
+                                .map(|p| p.nested_handlers_depth)
+                                .unwrap_or(0),
+                        }));
                     });
                 }
-                let pred_res = invoke_value_callable(where_fn, std::slice::from_ref(v)).map_err(|e| {
-                    let message = match e {
-                        LangError::LexError { message, .. }
-                        | LangError::ParseError { message, .. }
-                        | LangError::SemanticError { message, .. }
-                        | LangError::RuntimeError { message, .. } => message,
-                    };
-                    aggregate_error(format!(
-                        "TypeError: aggregate any(where) callback failed: {}",
-                        message
-                    ))
-                })?;
+                let pred_res =
+                    invoke_value_callable(where_fn, std::slice::from_ref(v)).map_err(|e| {
+                        let message = match e {
+                            LangError::LexError { message, .. }
+                            | LangError::ParseError { message, .. }
+                            | LangError::SemanticError { message, .. }
+                            | LangError::RuntimeError { message, .. } => message,
+                        };
+                        aggregate_error(format!(
+                            "TypeError: aggregate any(where) callback failed: {}",
+                            message
+                        ))
+                    })?;
                 if pred_res.is_truthy() {
                     ok = true;
                     break;
@@ -2554,12 +2898,7 @@ pub fn table_aggregate_impl(table: &Table, spec: &Value) -> Result<Table, Value>
     if !table.is_view() {
         for item in parsed {
             out_headers.push(item.output.clone());
-            out_row.push(apply_aggregate_op_on_table(
-                &item,
-                table,
-                None,
-                vm_ptr,
-            )?);
+            out_row.push(apply_aggregate_op_on_table(&item, table, None, vm_ptr)?);
         }
         return Ok(Table::from_data(vec![out_row], Some(out_headers)));
     }
@@ -2596,31 +2935,62 @@ pub fn table_aggregate_group_impl(table: &Table, spec: &Value) -> Result<Table, 
     let mut buckets: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
     let mut bucket_index: HashMap<String, usize> = HashMap::new();
 
-    if !table.is_view() {
+    let typed_key = table.typed_columns().and_then(|cols| {
+        let key_cols: Vec<&TypedColumn> = group_indices.iter().map(|&c| cols[c]).collect();
+        typed_group_buckets(&key_cols)
+    });
+    if let Some(typed) = typed_key {
+        buckets = typed;
+    } else if !table.is_view() {
+        // Read key cells through column views: no row materialization, and the
+        // lookup key (to_string of each value joined by \x1f) is only allocated
+        // for single string keys when a new group appears.
+        let key_cols: Vec<_> = group_columns
+            .iter()
+            .map(|name| table.column_view(name).expect("group column validated"))
+            .collect();
+        let null = Value::Null;
+        let mut key_buf = String::new();
         for row_idx in 0..table.len() {
-            let key_values: Vec<Value> = group_indices
-                .iter()
-                .map(|&idx| {
-                    table
-                        .get_row(row_idx)
-                        .and_then(|r| r.get(idx).cloned())
-                        .unwrap_or(Value::Null)
-                })
-                .collect();
-            let key = key_values
-                .iter()
-                .map(|v| v.to_string())
-                .collect::<Vec<_>>()
-                .join("\x1f");
-            if let Some(&bucket_idx) = bucket_index.get(&key) {
+            fn cell_at<'v>(
+                cv: &crate::common::table::ColumnView<'v>,
+                row: usize,
+                null: &'v Value,
+            ) -> &'v Value {
+                cv.get_ref(row).unwrap_or(null)
+            }
+            let cell = |cv| cell_at(cv, row_idx, &null);
+            let key: &str = match key_cols.as_slice() {
+                [cv] => match cell(cv) {
+                    Value::String(s) => s.as_str(),
+                    v => {
+                        key_buf = v.to_string();
+                        &key_buf
+                    }
+                },
+                cols => {
+                    key_buf.clear();
+                    for (i, cv) in cols.iter().enumerate() {
+                        if i > 0 {
+                            key_buf.push('\x1f');
+                        }
+                        key_buf.push_str(&cell(cv).to_string());
+                    }
+                    &key_buf
+                }
+            };
+            if let Some(&bucket_idx) = bucket_index.get(key) {
                 buckets[bucket_idx].1.push(row_idx);
             } else {
                 let bucket_idx = buckets.len();
-                bucket_index.insert(key, bucket_idx);
+                bucket_index.insert(key.to_string(), bucket_idx);
+                let key_values = key_cols.iter().map(|cv| cell(cv).clone()).collect();
                 buckets.push((key_values, vec![row_idx]));
             }
         }
+    }
 
+    if !table.is_view() {
         let mut out_headers = group_columns.clone();
         out_headers.extend(agg_items.iter().map(|item| item.output.clone()));
         let mut out_rows: Vec<Vec<Value>> = Vec::with_capacity(buckets.len());
@@ -2667,10 +3037,8 @@ pub fn table_aggregate_group_impl(table: &Table, spec: &Value) -> Result<Table, 
     let mut out_rows: Vec<Vec<Value>> = Vec::with_capacity(buckets.len());
 
     for (key_values, row_indices) in buckets {
-        let group_rows: Vec<Vec<Value>> = row_indices
-            .iter()
-            .map(|&idx| rows[idx].clone())
-            .collect();
+        let group_rows: Vec<Vec<Value>> =
+            row_indices.iter().map(|&idx| rows[idx].clone()).collect();
         let mut out_row = key_values;
         for item in &agg_items {
             out_row.push(apply_aggregate_op(item, &headers, &group_rows, vm_ptr)?);
@@ -2681,13 +3049,121 @@ pub fn table_aggregate_group_impl(table: &Table, spec: &Value) -> Result<Table, 
     Ok(Table::from_data(out_rows, Some(out_headers)))
 }
 
+/// Dense per-row group ids of a typed key column: equal ids exactly when the
+/// cells' `to_string` is equal (as the string-key path groups). A string is
+/// built once per distinct Dict entry or F64 value, never per row. None for Mixed.
+fn typed_key_ids(col: &TypedColumn) -> Option<(Vec<u32>, usize)> {
+    use std::collections::HashMap;
+
+    let mut by_text: HashMap<String, u32> = HashMap::new();
+    let mut text_id = |v: &Value| {
+        let n = by_text.len() as u32;
+        *by_text.entry(v.to_string()).or_insert(n)
+    };
+    let ids: Vec<u32> = if let Some((codes, dict, _)) = col.as_dict() {
+        // Dict entries with the same to_string (null and "null") share a group.
+        let entry: Vec<u32> = dict.iter().map(&mut text_id).collect();
+        codes.iter().map(|&c| entry[c as usize]).collect()
+    } else {
+        match col {
+            TypedColumn::I64 { data, nulls, .. } => {
+                // Distinct i64 values never share a to_string; null gets its own id.
+                let mut by_int: HashMap<i64, u32> = HashMap::new();
+                let mut null_id = None;
+                let mut next = 0u32;
+                let mut fresh = || {
+                    next += 1;
+                    next - 1
+                };
+                let ids = (0..data.len())
+                    .map(|row| {
+                        if nulls.as_ref().is_some_and(|n| n[row]) {
+                            *null_id.get_or_insert_with(&mut fresh)
+                        } else {
+                            *by_int.entry(data[row]).or_insert_with(&mut fresh)
+                        }
+                    })
+                    .collect();
+                return Some((ids, next as usize));
+            }
+            TypedColumn::F64 { data, nulls, .. } => {
+                // Bits first; texts merge equal-printing values (e.g. NaN payloads).
+                let mut by_bits: HashMap<u64, u32> = HashMap::new();
+                let mut null_id = None;
+                (0..data.len())
+                    .map(|row| {
+                        if nulls.as_ref().is_some_and(|n| n[row]) {
+                            *null_id.get_or_insert_with(|| text_id(&Value::Null))
+                        } else {
+                            *by_bits
+                                .entry(data[row].to_bits())
+                                .or_insert_with(|| text_id(&col.cell(row)))
+                        }
+                    })
+                    .collect()
+            }
+            _ => return None,
+        }
+    };
+    Some((ids, by_text.len()))
+}
+
+/// Buckets for typed key columns (Dict, I64, F64) without per-row key strings.
+/// Composite keys combine per-column ids pairwise. Groups keep first-appearance
+/// order and the key is the first row's values, as in the string-key path.
+fn typed_group_buckets(cols: &[&TypedColumn]) -> Option<Vec<(Vec<Value>, Vec<usize>)>> {
+    use std::collections::HashMap;
+
+    let (mut ids, mut n) = typed_key_ids(cols.first()?)?;
+    for col in &cols[1..] {
+        let (col_ids, col_n) = typed_key_ids(col)?;
+        if n.checked_mul(col_n)
+            .is_some_and(|m| m <= ids.len().max(1 << 16))
+        {
+            // Small product space: direct index, no hashing.
+            let mut slot: Vec<u32> = vec![u32::MAX; n * col_n];
+            let mut next = 0u32;
+            for (id, &c) in ids.iter_mut().zip(&col_ids) {
+                let s = &mut slot[*id as usize * col_n + c as usize];
+                if *s == u32::MAX {
+                    *s = next;
+                    next += 1;
+                }
+                *id = *s;
+            }
+            n = next as usize;
+        } else {
+            let mut map: HashMap<u64, u32> = HashMap::new();
+            for (id, &c) in ids.iter_mut().zip(&col_ids) {
+                let len = map.len() as u32;
+                *id = *map.entry(((*id as u64) << 32) | c as u64).or_insert(len);
+            }
+            n = map.len();
+        }
+    }
+
+    let mut slots: Vec<u32> = vec![u32::MAX; n];
+    let mut buckets: Vec<(Vec<Value>, Vec<usize>)> = Vec::new();
+    for (row, &id) in ids.iter().enumerate() {
+        let s = &mut slots[id as usize];
+        if *s == u32::MAX {
+            *s = buckets.len() as u32;
+            buckets.push((cols.iter().map(|c| c.cell(row)).collect(), Vec::new()));
+        }
+        buckets[*s as usize].1.push(row);
+    }
+    Some(buckets)
+}
+
 /// `table_aggregate(table, spec)` / `table.aggregate(spec)`
 pub fn native_table_aggregate(args: &[Value]) -> Value {
     if args.len() != 2 {
         return aggregate_error("TypeError: table_aggregate() expects 2 arguments (table, spec)");
     }
     let Value::Table(table) = &args[0] else {
-        return aggregate_error("TypeError: table_aggregate() expects a table as the first argument");
+        return aggregate_error(
+            "TypeError: table_aggregate() expects a table as the first argument",
+        );
     };
 
     match table_aggregate_impl(&table.borrow(), &args[1]) {
@@ -2804,7 +3280,9 @@ fn validate_replace_nulls_callback(func: &Value) -> Result<(), Value> {
         Value::NativeFunction(_) => Ok(()),
         Value::Function(fn_idx) => {
             let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() else {
-                return Err(replace_nulls_error("replace_nulls: VM context not available"));
+                return Err(replace_nulls_error(
+                    "replace_nulls: VM context not available",
+                ));
             };
             unsafe {
                 let vm = &*vm_ptr;
@@ -2839,13 +3317,47 @@ fn row_has_null_in_columns(row: &[Value], col_indices: Option<&[usize]>) -> bool
 }
 
 /// Drop rows with `null` in `columns` (or any column when `columns` is `None`).
-pub fn table_drop_nulls_impl(
-    table: &Rc<RefCell<Table>>,
-    columns: Option<Vec<usize>>,
-) -> Value {
+pub fn table_drop_nulls_impl(table: &Rc<RefCell<Table>>, columns: Option<Vec<usize>>) -> Value {
     let headers = table.borrow().headers().clone();
     let n_rows = table.borrow().len();
     let is_view = table.borrow().is_view();
+
+    // Типизированные колонки: маска null по битмапам, строки не материализуются.
+    if !is_view {
+        let t = table.borrow();
+        if let Some(cols) = t.typed_columns() {
+            let mut keep = vec![true; n_rows];
+            let all: Vec<usize>;
+            let selected = match columns.as_deref() {
+                Some(c) => c,
+                None => {
+                    all = (0..cols.len()).collect();
+                    &all
+                }
+            };
+            for col in selected.iter().filter_map(|&c| cols.get(c)) {
+                if let Some((codes, _, null_code)) = col.as_dict() {
+                    if let Some(nc) = null_code {
+                        for (k, &c) in keep.iter_mut().zip(codes) {
+                            *k = *k && c != nc;
+                        }
+                    }
+                } else if let Some(mask) = col.null_mask() {
+                    for (k, &n) in keep.iter_mut().zip(mask) {
+                        *k = *k && !n;
+                    }
+                } else if col.may_have_nulls() {
+                    for (i, k) in keep.iter_mut().enumerate() {
+                        *k = *k && !col.is_null(i);
+                    }
+                }
+            }
+            let indices: Vec<usize> = (0..n_rows).filter(|&i| keep[i]).collect();
+            if let Some(out) = t.gather_rows_owned(&indices) {
+                return Value::Table(Rc::new(RefCell::new(out)));
+            }
+        }
+    }
 
     let matching_indices: Vec<usize> = if is_view {
         crate::vm::vm::with_current_stores(|store, heap| {
@@ -2932,10 +3444,6 @@ pub fn table_replace_nulls_impl(
     use std::collections::HashMap;
 
     let headers = table.borrow().headers().clone();
-    let rows = {
-        let table_ref = table.borrow();
-        materialize_table_rows(&table_ref)
-    };
     let target_columns: Vec<usize> = columns.unwrap_or_else(|| (0..headers.len()).collect());
     let callback_mode = matches!(
         replacement,
@@ -2945,28 +3453,50 @@ pub fn table_replace_nulls_impl(
         if let Err(v) = validate_replace_nulls_callback(replacement) {
             return v;
         }
+    } else if let Some(new_table) = table
+        .borrow()
+        .replace_nulls_owned(&target_columns, replacement)
+    {
+        // Scalar replacement on owned storage: one flat clone, no row objects.
+        return Value::Table(Rc::new(RefCell::new(new_table)));
     }
+    let rows = {
+        let table_ref = table.borrow();
+        materialize_table_rows(&table_ref)
+    };
 
     let vm_ptr = current_vm_ptr();
     let mut out_rows = Vec::with_capacity(rows.len());
     for mut row in rows {
-        let mut row_object = HashMap::with_capacity(headers.len());
-        for (idx, header) in headers.iter().enumerate() {
-            row_object.insert(
-                header.clone(),
-                row.get(idx).cloned().unwrap_or_else(|| Value::Null),
-            );
-        }
-        let row_value = Value::legacy_object(row_object);
+        // The callback sees the row as it was before any replacement; build it
+        // only for rows that actually have a null to replace.
+        let mut row_value: Option<Value> = None;
         for &col_idx in &target_columns {
             if row.get(col_idx).is_some_and(|v| matches!(v, Value::Null)) {
                 let new_value = if callback_mode {
+                    let row_value = row_value.get_or_insert_with(|| {
+                        let mut row_object = HashMap::with_capacity(headers.len());
+                        for (idx, header) in headers.iter().enumerate() {
+                            row_object.insert(
+                                header.clone(),
+                                row.get(idx).cloned().unwrap_or_else(|| Value::Null),
+                            );
+                        }
+                        Value::legacy_object(row_object)
+                    });
                     if let Some(vm_ptr) = vm_ptr {
                         VM_CALL_CONTEXT.with(|ctx| {
-                            ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+                            let prev = ctx.get();
+                            ctx.set(Some(VmExecutionContext {
+                                vm: vm_ptr,
+                                nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+                                nested_handlers_depth: prev
+                                    .map(|p| p.nested_handlers_depth)
+                                    .unwrap_or(0),
+                            }));
                         });
                     }
-                    match invoke_value_callable(replacement, std::slice::from_ref(&row_value)) {
+                    match invoke_value_callable(replacement, std::slice::from_ref(&*row_value)) {
                         Ok(v) => v,
                         Err(e) => {
                             let message = match e {
@@ -2998,9 +3528,7 @@ pub fn table_replace_nulls_impl(
 /// `table.replace_nulls(...)`
 pub fn native_table_replace_nulls(args: &[Value]) -> Value {
     if args.len() < 2 || args.len() > 3 {
-        return replace_nulls_error(
-            "TypeError: table_replace_nulls() expects 2 or 3 arguments",
-        );
+        return replace_nulls_error("TypeError: table_replace_nulls() expects 2 or 3 arguments");
     }
 
     let table = match &args[0] {
@@ -3030,12 +3558,12 @@ pub fn native_table_replace_nulls(args: &[Value]) -> Value {
 /// `table.row_number([column_name [, start_from]])`
 pub fn native_table_row_number(args: &[Value]) -> Value {
     if args.is_empty() || args.len() > 3 {
-        return table_col_error(
-            "TypeError: table_row_number() expects 1 to 3 arguments",
-        );
+        return table_col_error("TypeError: table_row_number() expects 1 to 3 arguments");
     }
     let Value::Table(table) = &args[0] else {
-        return table_col_error("TypeError: table_row_number() expects a table as the first argument");
+        return table_col_error(
+            "TypeError: table_row_number() expects a table as the first argument",
+        );
     };
 
     let column_name = if args.len() > 1 {
@@ -3068,7 +3596,7 @@ pub fn native_table_row_number(args: &[Value]) -> Value {
         .map(|i| Value::Number(start_from + i as f64))
         .collect();
     let values = Value::Array(Rc::new(RefCell::new(numbers)));
-    match table_add_column_impl(&table.borrow(), column_name, Some(&values)) {
+    match table_add_column_rc(table, column_name, Some(&values)) {
         Ok(t) => Value::Table(Rc::new(RefCell::new(t))),
         Err(v) => v,
     }
@@ -3082,7 +3610,9 @@ pub fn native_table_distinct(args: &[Value]) -> Value {
         return table_col_error("TypeError: table_distinct() expects 1 or 2 arguments");
     }
     let Value::Table(table) = &args[0] else {
-        return table_col_error("TypeError: table_distinct() expects a table as the first argument");
+        return table_col_error(
+            "TypeError: table_distinct() expects a table as the first argument",
+        );
     };
 
     let table_ref = table.borrow();
@@ -3141,7 +3671,10 @@ pub fn native_table_distinct(args: &[Value]) -> Value {
             out_rows.push(row);
         }
     }
-    Value::Table(Rc::new(RefCell::new(Table::from_data(out_rows, Some(headers)))))
+    Value::Table(Rc::new(RefCell::new(Table::from_data(
+        out_rows,
+        Some(headers),
+    ))))
 }
 
 pub fn native_table_where(args: &[Value]) -> Value {
@@ -3412,7 +3945,8 @@ pub fn native_merge_tables(args: &[Value]) -> Value {
         } else {
             crate::vm::vm::with_current_stores(|store, heap| {
                 for i in 0..src.len() {
-                    let row = crate::vm::table_ops::get_row(&src, i, store, heap).unwrap_or_default();
+                    let row =
+                        crate::vm::table_ops::get_row(&src, i, store, heap).unwrap_or_default();
                     for src_c in &col_map {
                         match src_c {
                             Some(si) if *si < row.len() => flat.push(row[*si].clone()),

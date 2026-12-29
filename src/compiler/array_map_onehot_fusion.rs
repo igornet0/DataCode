@@ -94,6 +94,30 @@ fn expr_needs_array_map_onehot_fusion(expr: &Expr) -> bool {
     try_match_array_map_onehot_fusion(expr).is_some()
 }
 
+fn walk_target_expr(target: &crate::parser::ast::AssignTargetExpr, f: &mut impl FnMut(&Expr)) {
+    walk_expr(&target.root, f);
+    for step in &target.steps {
+        if let crate::parser::ast::AssignStep::Index { index, .. } = step {
+            match index {
+                crate::parser::ast::IndexExpr::Scalar(e) => walk_expr(e, f),
+                crate::parser::ast::IndexExpr::Slice {
+                    start, stop, step, ..
+                } => {
+                    if let Some(e) = start {
+                        walk_expr(e, f);
+                    }
+                    if let Some(e) = stop {
+                        walk_expr(e, f);
+                    }
+                    if let Some(e) = step {
+                        walk_expr(e, f);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn walk_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
     f(expr);
     match expr {
@@ -102,9 +126,27 @@ fn walk_expr(expr: &Expr, f: &mut impl FnMut(&Expr)) {
         | Expr::Ellipsis { .. }
         | Expr::This { .. }
         | Expr::Super { .. } => {}
-        Expr::Assign { value, .. } => walk_expr(value, f),
-        Expr::AssignOp { value, .. } => walk_expr(value, f),
-        Expr::UnpackAssign { value, .. } => walk_expr(value, f),
+        Expr::Assign { target, value, .. } => {
+            walk_target_expr(target, f);
+            walk_expr(value, f)
+        }
+        Expr::AssignOp { target, value, .. } => {
+            walk_target_expr(target, f);
+            walk_expr(value, f)
+        }
+        Expr::UnpackAssign { targets, value, .. } => {
+            for t in targets {
+                match t {
+                    crate::parser::ast::AssignTarget::Name(_) => {}
+                    crate::parser::ast::AssignTarget::Index { array, index } => {
+                        walk_expr(array, f);
+                        walk_expr(index, f);
+                    }
+                    crate::parser::ast::AssignTarget::Path(path) => walk_target_expr(path, f),
+                }
+            }
+            walk_expr(value, f)
+        }
         Expr::Binary { left, right, .. } => {
             walk_expr(left, f);
             walk_expr(right, f);

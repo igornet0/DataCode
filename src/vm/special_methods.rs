@@ -53,9 +53,7 @@ fn resolve_special_fn_index(instance: &Value, method_name: &str) -> Option<usize
     let vm_ptr = current_vm_ptr()?;
     unsafe {
         let vm = &*vm_ptr;
-        vm.get_functions()
-            .iter()
-            .position(|f| f.name == fn_name)
+        vm.get_functions().iter().position(|f| f.name == fn_name)
     }
 }
 
@@ -81,9 +79,9 @@ pub fn class_has_special(instance: &Value, method_name: &str) -> bool {
         return false;
     };
     let names_ref = names.borrow();
-    names_ref.iter().any(|v| {
-        matches!(v, Value::String(s) if s.as_str() == method_name)
-    })
+    names_ref
+        .iter()
+        .any(|v| matches!(v, Value::String(s) if s.as_str() == method_name))
 }
 
 pub fn class_instance_supports_hash(instance: &Value) -> bool {
@@ -150,7 +148,7 @@ pub fn try_dispatch_binary_arithmetic(
     method_name: &str,
     other: &Value,
 ) -> Result<Option<Value>, LangError> {
-    dispatch_special(receiver, method_name, &[other.clone()])
+    dispatch_special(receiver, method_name, std::slice::from_ref(other))
 }
 
 pub fn try_dispatch_binary_compare(
@@ -158,7 +156,7 @@ pub fn try_dispatch_binary_compare(
     method_name: &str,
     other: &Value,
 ) -> Result<Option<Value>, LangError> {
-    dispatch_special(receiver, method_name, &[other.clone()])
+    dispatch_special(receiver, method_name, std::slice::from_ref(other))
 }
 
 pub fn try_dispatch_unary_special(
@@ -167,4 +165,3 @@ pub fn try_dispatch_unary_special(
 ) -> Result<Option<Value>, LangError> {
     dispatch_special(receiver, method_name, &[])
 }
-

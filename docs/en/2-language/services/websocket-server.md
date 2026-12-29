@@ -30,7 +30,7 @@ Local `save()` / file writes are **blocked** in DCP WebSocket sessions.
 | Paths | Every path a built-in returns, prints or reports in an error is relative to the session root (`./data/a.csv`). `path(...).exists`, `.is_file`, `.is_dir` check the package VFS, never the server disk |
 | Writes | `save()`, `save_csv`, `save_sqlite`, `save_tables_sqlite`, `response.save*`, archive `extract`, `system.fs.write`, file-based `sqlite:` connections are denied under **any** `execute_policy` (protects the server disk). `sqlite::memory:` is allowed. With `allow_write` they go to the session folder (below) |
 | Host details | `system.env.get_home_dir()` / `get_temp_dir()` return `"./"`; `get_username()`, `get_hostname()`, `system.env.get(...)`, `system.net.get_ip()` return `null`; `system.net.get_interfaces()` returns `[]` |
-| Permissions | `execute_policy` defaults to **`restricted`**: `system.fs.read`, `system.process.exec`, `system.env.set_env`, `web.http`, `web.browser` are denied |
+| Permissions | `execute_policy` defaults to **`restricted`**: `system.fs.read`, `system.process.exec`, `system.env.set_env`, `net.http`, `net.browser` are denied |
 
 **Session folder** (`configure({"allow_write": true, "write_quota_mb": 50})`): each client connection gets a private folder, created on the first write only and removed when the client disconnects. Paths must be relative (`out/report.csv`); absolute paths and `..` are rejected. Written files can be read back, listed and probed with `.exists`, and every returned path is `./…`. The folder is limited to `write_quota_mb` (default 50); a write that exceeds it fails and is removed.
 
@@ -43,7 +43,7 @@ Optional setup script. Runs once at startup before accepting connections.
 **Example** [`examples/en/07-websocket/dc/ws_app.dc`](../../../examples/en/07-websocket/dc/ws_app.dc):
 
 ```dc
-from websocket import configure, disable_builtin
+from websocket import configure, disable_builtin, ws_route
 
 configure({"execute_policy": "restricted"})
 
@@ -58,8 +58,9 @@ fn ping(req) {
 | `websocket.configure({...})` | `execute_policy`: `"restricted"` (default) or `"allow_all"`; `allow_write`: `false` (default) / `true` — session folder; `write_quota_mb` (default 50). Applies to every client connection |
 | `websocket.disable_builtin("type")` | Disable built-in JSON handler (e.g. `smb_connect`) |
 | `websocket.enable_builtin("type")` | Re-enable |
+| `websocket.ws_route("type")` | Decorator (imported via `from websocket import ws_route`) |
 
-**`@ws_route("type")`** — custom JSON handler. Receives the request object, returns a response object.
+**`@ws_route("type")`** — custom JSON handler. Receives the request object, returns a response object. `ws_route` is an ordinary function from the built-in `websocket` module (not a keyword), so import it first; the decorator stamps the route on the handler and returns the function itself.
 
 ## Protocol
 
@@ -163,14 +164,14 @@ Section: `__sql_table__` (`SectionType.SQL_TABLE = 8`). Applied **before** hard 
 
 See [`examples/en/07-websocket/python/test_dcp_sql.py`](../../../examples/en/07-websocket/python/test_dcp_sql.py).
 
-The DCP package must contain a `CODE` section (`__code__`). Optional `ASSET` sections (relative paths) are mounted in an in-memory VFS. Optional `ARROW_TABLE` sections are available through the built-in **`ws`** module (see below).
+The DCP package must contain a `CODE` section (`__code__`). Optional `ASSET` sections (relative paths) are mounted in an in-memory VFS. Optional `ARROW_TABLE` sections are available through the built-in **`dcp`** module (see below).
 
-### `ws` module (DCP session API)
+### `dcp` module (DCP session API)
 
-While a DCP package is executing on a WebSocket connection, code can import the built-in `ws` module for **safe** access to the current package — no server paths, host/port, or credentials are exposed.
+While a DCP package is executing on a WebSocket connection, code can import the built-in `dcp` module for **safe** access to the current package — no server paths, host/port, or credentials are exposed. The same module is available in any active DCP session.
 
 ```dc
-from ws import source_table, tables, assets, content_assets, package_info
+from dcp import source_table, tables, assets, content_assets, package_info
 
 print(tables())          # ["orders", ...] — ARROW_TABLE section names
 print(assets())          # logical asset paths, e.g. ["data/sample.csv"]
@@ -206,7 +207,7 @@ global renamed = source_table("orders", {"id": null, "value": "amount"})
 
 **Content-addressed assets:** table cells may store UTF-8 refs `asset://{sha256}`. Bytes live in ASSET sections named `assets/{sha256}` (deduped by hash). Path-based VFS assets (for `read(path(...))`) remain separate. With `--build_model`, content assets are written to SQLite table `__assets` (`id`, `kind`, `mime_type`, `filename`, `size`, `data`); business columns keep the `asset://` text.
 
-Outside an active DCP WebSocket session, `ws.*` calls fail with `ws: no active DCP session`.
+Outside an active DCP session, `dcp.*` calls fail with `dcp: no active DCP session`.
 
 Embed Arrow tables when building a package (Python):
 
@@ -221,7 +222,7 @@ DCPEncoder().code(code).table("orders", table).write(buf)
 # enc.table_with_assets("employees", rows, asset_columns={"avatar": "image"})
 ```
 
-See [`examples/en/07-websocket/dc/ws_source_table.dc`](../../../examples/en/07-websocket/dc/ws_source_table.dc).
+See [`examples/en/07-websocket/dc/dcp_source_table.dc`](../../../examples/en/07-websocket/dc/dcp_source_table.dc).
 
 ### SMB control (JSON text)
 
@@ -267,7 +268,7 @@ See [`examples/en/07-websocket/python/test_dcp_run.py`](../../../examples/en/07-
 
 1. **DCP packages** — code, metadata, Arrow tables, and files in one binary payload
 2. **In-memory VFS** — DCP assets without disk temp directories
-3. **`ws` module** — `source_table()` and safe package introspection during execution
+3. **`dcp` module** — `source_table()` and safe package introspection during execution
 4. **Output capture** — `print()` output in the `output` field
 5. **SMB** — per-client SMB connections via JSON control messages
 6. **Custom routes** — `@ws_route` in `ws_app.dc`

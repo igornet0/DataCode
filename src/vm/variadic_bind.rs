@@ -8,10 +8,7 @@ use std::rc::Rc;
 
 /// Number of fixed (non-variadic) parameters before `*args` or `**kwargs`.
 pub fn fixed_param_count(function: &Function) -> usize {
-    match (
-        function.variadic_pos_index,
-        function.variadic_kw_index,
-    ) {
+    match (function.variadic_pos_index, function.variadic_kw_index) {
         (Some(i), _) | (None, Some(i)) => i,
         (None, None) => function.arity,
     }
@@ -65,9 +62,8 @@ pub fn bind_function_args(
     }
 
     for obj in starstar_objects {
-        let entries = object_str_entries(obj).map_err(|_| {
-            "** unpacking requires an object with string keys".to_string()
-        })?;
+        let entries = object_str_entries(obj)
+            .map_err(|_| "** unpacking requires an object with string keys".to_string())?;
         for (k, v) in entries {
             if named.contains_key(&k) {
                 return Err(format!("got multiple values for argument '{}'", k));

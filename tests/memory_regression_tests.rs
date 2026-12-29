@@ -91,7 +91,10 @@ fn assert_number(source: &str, check: impl Fn(f64) -> bool) {
 fn degradation_same_vm_10_mini_astar() {
     match run(MINI_ASTAR) {
         Ok(Value::Number(ratio)) => {
-            println!("degradation_same_vm_10_mini_astar: time_ratio(last/first)={}", ratio);
+            println!(
+                "degradation_same_vm_10_mini_astar: time_ratio(last/first)={}",
+                ratio
+            );
             assert!(
                 ratio < 4.0,
                 "expected last/first time ratio < 4 (was ~50× before ephemeral arena), got {}",
@@ -411,7 +414,10 @@ s
     let (v, vm) = run_with_vm(source).expect("run");
     let _ = v;
     let len = vm.value_store_len();
-    println!("value_store_ephemeral_frees_function_locals: store_len={}", len);
+    println!(
+        "value_store_ephemeral_frees_function_locals: store_len={}",
+        len
+    );
     assert!(
         len < 1000,
         "call-arena dicts should be freed on return; main store stayed large (len={})",

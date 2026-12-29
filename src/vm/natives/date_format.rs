@@ -66,7 +66,7 @@ pub fn format_datetime(dt: &DateTime<FixedOffset>, fmt: &str) -> Result<String, 
 }
 
 fn date_format_error(msg: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(msg.into());
+    crate::infra::runtime_state::set_native_error(msg.into());
     Value::Null
 }
 
@@ -87,7 +87,9 @@ pub fn native_parse_date(args: &[Value]) -> Value {
         return date_format_error("TypeError: parse_date() first argument must be a string");
     };
     let Value::String(fmt) = &args[1] else {
-        return date_format_error("TypeError: parse_date() second argument must be a format string");
+        return date_format_error(
+            "TypeError: parse_date() second argument must be a format string",
+        );
     };
     parse_with_format(s, fmt)
         .map(Value::Date)
@@ -100,10 +102,14 @@ pub fn native_format_date(args: &[Value]) -> Value {
         return date_format_error("TypeError: format_date() expects 2 arguments (date, format)");
     }
     let Value::String(fmt) = &args[1] else {
-        return date_format_error("TypeError: format_date() second argument must be a format string");
+        return date_format_error(
+            "TypeError: format_date() second argument must be a format string",
+        );
     };
     let Some(dt) = first_arg_datetime(args) else {
-        return date_format_error("TypeError: format_date() first argument must be a date or parseable date string");
+        return date_format_error(
+            "TypeError: format_date() first argument must be a date or parseable date string",
+        );
     };
     match format_datetime(&dt, fmt) {
         Ok(s) => Value::String(s),

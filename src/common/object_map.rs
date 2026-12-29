@@ -200,11 +200,9 @@ impl ObjectMap {
 
     /// Bucket-chain entries only (non-integral keys). Integral keys: [`Self::iter_integral_entries`].
     pub fn iter_entries(&self) -> impl Iterator<Item = (KeyHash, ValueId, ValueId)> + '_ {
-        self.buckets.iter().flat_map(|(&h, bucket)| {
-            bucket
-                .iter()
-                .map(move |e| (h, e.key_id, e.value_id))
-        })
+        self.buckets
+            .iter()
+            .flat_map(|(&h, bucket)| bucket.iter().map(move |e| (h, e.key_id, e.value_id)))
     }
 
     /// Rewrite every stored [`ValueId`] (bucket entries and integral heap slots).
@@ -256,10 +254,7 @@ impl ObjectMap {
                 return;
             }
         }
-        bucket.push(ObjectEntry {
-            key_id,
-            value_id,
-        });
+        bucket.push(ObjectEntry { key_id, value_id });
     }
 
     /// Remove first entry in bucket matching `eq`. Returns removed value id if any.
@@ -367,7 +362,10 @@ mod tests {
         m.upsert_integral_tagged(2, 0, TaggedValue::from_i32(6));
         assert_eq!(m.len(), 3);
         assert_eq!(m.iter_integral_entries().count(), 2);
-        assert_eq!(m.remove(0, |_| false, Some(1)), Some(crate::common::value_store::NULL_VALUE_ID));
+        assert_eq!(
+            m.remove(0, |_| false, Some(1)),
+            Some(crate::common::value_store::NULL_VALUE_ID)
+        );
         assert_eq!(m.len(), 2);
     }
 
@@ -380,6 +378,9 @@ mod tests {
             m.upsert_integral(cell, cell as ValueId + 1, cell as ValueId + 100);
         }
         assert_eq!(m.len(), 8000);
-        assert_eq!(m.find_integral(7 * 5000 + 7), Some((7 * 5000 + 7) as ValueId + 100));
+        assert_eq!(
+            m.find_integral(7 * 5000 + 7),
+            Some((7 * 5000 + 7) as ValueId + 100)
+        );
     }
 }

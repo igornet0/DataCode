@@ -31,10 +31,7 @@ pub fn schemas(conn: &mut Conn) -> Result<Vec<SchemaInfo>, String> {
             |name: String| name,
         )
         .map_err(|e| e.to_string())?;
-    Ok(names
-        .into_iter()
-        .map(|name| SchemaInfo { name })
-        .collect())
+    Ok(names.into_iter().map(|name| SchemaInfo { name }).collect())
 }
 
 fn list_relations(

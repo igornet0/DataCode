@@ -34,10 +34,7 @@ fn push_default(
     value_store: &mut ValueStore,
     default_tv: TaggedValue,
 ) {
-    if default_tv.is_number()
-        || default_tv.is_int()
-        || default_tv.is_bool()
-        || default_tv.is_null()
+    if default_tv.is_number() || default_tv.is_int() || default_tv.is_bool() || default_tv.is_null()
     {
         stack::push(stack, default_tv);
     } else if default_tv.is_heap() {
@@ -147,7 +144,7 @@ fn try_invoke_class_instance_get(
     }
 }
 
-/// Plain / module maps with an **own callable** `get` (e.g. `web.http`, `system.env`):
+/// Plain / module maps with an **own callable** `get` (e.g. `net.http`, `system.env`):
 /// invoke it instead of treating `.get` as dict key-lookup.
 /// Args are `[key]` or `[key, default]` (no dict receiver), matching module-style Call.
 /// Returns `Ok(true)` when handled; `Ok(false)` to fall through to plain-dict semantics.

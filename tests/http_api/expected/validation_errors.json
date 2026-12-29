@@ -1,0 +1,379 @@
+{
+  "bool int /validate/bool": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid boolean",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid boolean"
+    },
+    "status": 422
+  },
+  "bool string /validate/bool": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid boolean",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid boolean"
+    },
+    "status": 422
+  },
+  "dict array /validate/dict": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid object",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid object"
+    },
+    "status": 422
+  },
+  "dict not object /validate/dict": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid object",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid object"
+    },
+    "status": 422
+  },
+  "float above max /validate/float": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value must be <= 1",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value must be <= 1"
+    },
+    "status": 422
+  },
+  "float string /validate/float": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid number",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid number"
+    },
+    "status": 422
+  },
+  "int above max /validate/int": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value must be <= 100",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value must be <= 100"
+    },
+    "status": 422
+  },
+  "int below min /validate/int": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value must be >= 1",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value must be >= 1"
+    },
+    "status": 422
+  },
+  "int float /validate/int": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid integer",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid integer"
+    },
+    "status": 422
+  },
+  "int missing /validate/int": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid integer",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid integer"
+    },
+    "status": 422
+  },
+  "int null /validate/int": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid integer",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid integer"
+    },
+    "status": 422
+  },
+  "int string /validate/int": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid integer",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid integer"
+    },
+    "status": 422
+  },
+  "list bad item /validate/list": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "item 1: value must be <= 10",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "item 1: value must be <= 10"
+    },
+    "status": 422
+  },
+  "list not list /validate/list": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid array",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid array"
+    },
+    "status": 422
+  },
+  "list string item /validate/list": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "item 1: value is not a valid integer",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "item 1: value is not a valid integer"
+    },
+    "status": 422
+  },
+  "nested bad age /validate/nested": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "field 'age': value must be <= 150",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "field 'age': value must be <= 150"
+    },
+    "status": 422
+  },
+  "nested bad zip /validate/nested": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "field 'address': field 'zip': string does not match pattern '^[0-9]{5}$'",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "field 'address': field 'zip': string does not match pattern '^[0-9]{5}$'"
+    },
+    "status": 422
+  },
+  "nested empty city /validate/nested": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "field 'address': field 'city': string too short (min 1)",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "field 'address': field 'city': string too short (min 1)"
+    },
+    "status": 422
+  },
+  "nested missing field /validate/nested": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "field 'address' is required",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "field 'address' is required"
+    },
+    "status": 422
+  },
+  "nested not object /validate/nested": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid object",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid object"
+    },
+    "status": 422
+  },
+  "optional int /validate/optional": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid string",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid string"
+    },
+    "status": 422
+  },
+  "optional short /validate/optional": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "string too short (min 2)",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "string too short (min 2)"
+    },
+    "status": 422
+  },
+  "pattern bad /validate/pattern": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "string does not match pattern '^[a-z0-9_]+$'",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "string does not match pattern '^[a-z0-9_]+$'"
+    },
+    "status": 422
+  },
+  "pattern int /validate/pattern": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid string",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid string"
+    },
+    "status": 422
+  },
+  "str int /validate/str": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid string",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid string"
+    },
+    "status": 422
+  },
+  "str long /validate/str": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "string too long (max 8)",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "string too long (max 8)"
+    },
+    "status": 422
+  },
+  "str short /validate/str": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "string too short (min 3)",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "string too short (min 3)"
+    },
+    "status": 422
+  },
+  "user bad id /validate/user": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value must be >= 1",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value must be >= 1"
+    },
+    "status": 422
+  },
+  "user missing active /validate/user": {
+    "content_type": "application/json",
+    "json": {
+      "details": {
+        "loc": [],
+        "msg": "value is not a valid boolean",
+        "type": "validation_error"
+      },
+      "handler": "validation",
+      "message": "value is not a valid boolean"
+    },
+    "status": 422
+  }
+}

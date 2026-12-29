@@ -49,7 +49,11 @@ fn try_load_ml_hashmap_roundtrip_typeof_is_module() {
         .expect("try_load ml");
     let mut vs = ValueStore::new();
     let mut hs = HeavyStore::new();
-    let id = store_value(Value::Object(Rc::new(RefCell::new(ObjectKind::Legacy(m)))), &mut vs, &mut hs);
+    let id = store_value(
+        Value::Object(Rc::new(RefCell::new(ObjectKind::Legacy(m)))),
+        &mut vs,
+        &mut hs,
+    );
     let v = load_value(id, &vs, &hs);
     let out = native_typeof(&[v]);
     assert_eq!(out, Value::String("module".to_string()));

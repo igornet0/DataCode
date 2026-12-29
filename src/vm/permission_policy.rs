@@ -16,9 +16,9 @@ impl PermissionPolicy {
     pub const FS_WRITE: &'static str = "fs.write";
     pub const PROCESS_EXEC: &'static str = "process.exec";
     pub const ENV_WRITE: &'static str = "env.write";
-    /// Outbound HTTP via built-in `web.http`.
+    /// Outbound HTTP via the built-in `net.http` namespace.
     pub const NET_HTTP: &'static str = "net.http";
-    /// Browser automation via built-in `web.browser`.
+    /// Browser automation via the external `web.browser` module (DataWeb).
     pub const NET_BROWSER: &'static str = "net.browser";
 }
 
@@ -32,6 +32,10 @@ const RESTRICTED_DENIED: &[&str] = &[
 ];
 
 /// True if `perm` is allowed under `policy` (used by [`crate::vm::Vm::can_system_permission`]).
+///
+/// Permission keys are `net.http` for built-in networking and `net.browser` for
+/// browser automation. There are no `web.*` aliases: `web` is a separate
+/// optional module and key spellings follow the single `net.*` policy.
 pub fn is_permission_allowed(policy: PermissionPolicy, perm: &str) -> bool {
     match policy {
         PermissionPolicy::AllowAll => true,

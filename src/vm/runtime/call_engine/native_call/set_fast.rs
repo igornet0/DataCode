@@ -116,8 +116,10 @@ pub(crate) fn set_mut_integral_from_stack(
     value_store: &mut ValueStore,
     heavy_store: &mut crate::vm::heavy_store::HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    let item_tv = crate::vm::stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
-    let set_tv = crate::vm::stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
+    let item_tv =
+        crate::vm::stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
+    let set_tv =
+        crate::vm::stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
 
     if !set_tv.is_heap() {
         let error = ExceptionHandler::runtime_error_with_type(

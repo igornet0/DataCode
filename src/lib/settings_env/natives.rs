@@ -69,13 +69,13 @@ fn resolve_env_path(path_str: &str) -> std::path::PathBuf {
     if let Some(base) = crate::vm::file_import::get_base_path() {
         return base.join(path);
     }
-    if let Some(base) = crate::vm::vm::current_vm_ptr()
-        .and_then(|ptr| unsafe { (*ptr).get_base_path().clone() })
+    if let Some(base) =
+        crate::vm::vm::current_vm_ptr().and_then(|ptr| unsafe { (*ptr).get_base_path().clone() })
     {
         return base.join(path);
     }
-    if let Some(base) = crate::vm::vm::current_vm_ptr()
-        .and_then(|ptr| unsafe { (*ptr).get_project_root().clone() })
+    if let Some(base) =
+        crate::vm::vm::current_vm_ptr().and_then(|ptr| unsafe { (*ptr).get_project_root().clone() })
     {
         return base.join(path);
     }
@@ -221,11 +221,14 @@ pub fn native_settings_env_load_env(args: &[Value]) -> Value {
     // Prefer model_config.env_file when present (String or Path); otherwise use path argument.
     let env_file_from_config = if args.len() >= 3 {
         if let Value::Object(config_rc) = &args[2] {
-            config_rc.borrow().str_key_get("env_file").and_then(|v| match v {
-                Value::String(s) => Some(s.clone()),
-                Value::Path(p) => Some(p.to_string_lossy().to_string()),
-                _ => None,
-            })
+            config_rc
+                .borrow()
+                .str_key_get("env_file")
+                .and_then(|v| match v {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Path(p) => Some(p.to_string_lossy().to_string()),
+                    _ => None,
+                })
         } else {
             if crate::common::debug::verbose_constructor_debug() {
                 let ty = match &args[2] {
@@ -290,11 +293,14 @@ pub fn native_settings_env_load_env(args: &[Value]) -> Value {
             // Prefer model_config.env_file when present (handles Path which env_file_from_config may miss).
             let env_file_from_model: Option<String> = if args.len() >= 3 {
                 if let Value::Object(config_rc) = &args[2] {
-                    config_rc.borrow().str_key_get("env_file").and_then(|v| match v {
-                        Value::String(s) if !s.is_empty() => Some(s.clone()),
-                        Value::Path(p) => Some(p.to_string_lossy().to_string()),
-                        _ => None,
-                    })
+                    config_rc
+                        .borrow()
+                        .str_key_get("env_file")
+                        .and_then(|v| match v {
+                            Value::String(s) if !s.is_empty() => Some(s.clone()),
+                            Value::Path(p) => Some(p.to_string_lossy().to_string()),
+                            _ => None,
+                        })
                 } else {
                     None
                 }
@@ -362,7 +368,7 @@ pub fn native_settings_env_load_env(args: &[Value]) -> Value {
                             format!("{}{}", env_prefix.to_lowercase(), first_key)
                         }
                     });
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Missing required env variable: {}",
                     display_key
                 ));
@@ -378,7 +384,7 @@ pub fn native_settings_env_load_env(args: &[Value]) -> Value {
     // resolve to cwd and cause non-deterministic behaviour. Fail explicitly.
     let path_is_relative = !Path::new(&effective_path).is_absolute();
     if path_is_relative && crate::vm::file_import::get_base_path().is_none() {
-        crate::websocket::set_native_error(format!(
+        crate::infra::runtime_state::set_native_error(format!(
             "Relative path '{}' used but base path not set (e.g. run from script file so path is resolved relative to script directory)",
             effective_path
         ));
@@ -466,7 +472,7 @@ pub fn native_settings_env_load_env(args: &[Value]) -> Value {
                             format!("{}{}", prefix_lower, key)
                         }
                     });
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Missing required env variable: {}",
                     display_key
                 ));
@@ -674,9 +680,10 @@ pub fn native_settings_env_field(args: &[Value]) -> Value {
             Value::Object(map_rc) => {
                 let obj = map_rc.borrow();
                 // If it looks like a descriptor (has known keys), use as full descriptor
-                let has_descriptor_keys = obj.str_key_pairs().iter().any(|(k, _)| {
-                    FIELD_PARAM_NAMES.contains(&k.as_str())
-                });
+                let has_descriptor_keys = obj
+                    .str_key_pairs()
+                    .iter()
+                    .any(|(k, _)| FIELD_PARAM_NAMES.contains(&k.as_str()));
                 if has_descriptor_keys {
                     for (k, v) in obj.str_key_entries_cloned() {
                         if !matches!(v, Value::Null) {
@@ -753,7 +760,7 @@ pub fn apply_field_descriptor(
     if let Some(n) = n {
         if let Some(gt) = descriptor_number(descriptor, "gt") {
             if n <= gt {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': value {} must be > {}",
                     field_name, n, gt
                 ));
@@ -762,7 +769,7 @@ pub fn apply_field_descriptor(
         }
         if let Some(ge) = descriptor_number(descriptor, "ge") {
             if n < ge {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': value {} must be >= {}",
                     field_name, n, ge
                 ));
@@ -771,7 +778,7 @@ pub fn apply_field_descriptor(
         }
         if let Some(lt) = descriptor_number(descriptor, "lt") {
             if n >= lt {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': value {} must be < {}",
                     field_name, n, lt
                 ));
@@ -780,7 +787,7 @@ pub fn apply_field_descriptor(
         }
         if let Some(le) = descriptor_number(descriptor, "le") {
             if n > le {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': value {} must be <= {}",
                     field_name, n, le
                 ));
@@ -789,7 +796,7 @@ pub fn apply_field_descriptor(
         }
         if let Some(mo) = descriptor_number(descriptor, "multiple_of") {
             if mo == 0.0 {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': multiple_of must be non-zero",
                     field_name
                 ));
@@ -797,7 +804,7 @@ pub fn apply_field_descriptor(
             }
             let remainder = (n / mo).round().mul_add(mo, -n).abs();
             if remainder > 1e-10 {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': value {} must be a multiple of {}",
                     field_name, n, mo
                 ));
@@ -816,7 +823,7 @@ pub fn apply_field_descriptor(
         if let Some(min_len) = descriptor_number(descriptor, "min_length") {
             let min_len = min_len as usize;
             if len < min_len {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': length {} must be >= {}",
                     field_name, len, min_len
                 ));
@@ -826,7 +833,7 @@ pub fn apply_field_descriptor(
         if let Some(max_len) = descriptor_number(descriptor, "max_length") {
             let max_len = max_len as usize;
             if len > max_len {
-                crate::websocket::set_native_error(format!(
+                crate::infra::runtime_state::set_native_error(format!(
                     "Field '{}': length {} must be <= {}",
                     field_name, len, max_len
                 ));
@@ -839,7 +846,7 @@ pub fn apply_field_descriptor(
         if let Value::String(s) = &value {
             if let Ok(re) = Regex::new(&pattern) {
                 if !re.is_match(s) {
-                    crate::websocket::set_native_error(format!(
+                    crate::infra::runtime_state::set_native_error(format!(
                         "Field '{}': value does not match regex '{}'",
                         field_name, pattern
                     ));

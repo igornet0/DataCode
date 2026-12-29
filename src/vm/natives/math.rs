@@ -1,25 +1,25 @@
 // Mathematical native functions
 
 use crate::common::numeric::{
-    divmod_f64, divmod_i64, FloatValue, IntValue, integer_value_as_i64_if_whole,
+    divmod_f64, divmod_i64, integer_value_as_i64_if_whole, FloatValue, IntValue,
 };
 use crate::common::value::Value;
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::iterable::coerce_to_iterable_value;
 use crate::vm::native_loader::call_abi_native;
 use crate::vm::natives::extremum::extremum_over_iterable;
-use crate::websocket::set_native_error;
 use crate::vm::vm::current_vm_ptr;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 fn plugin_opaque_min_max_via_abi(arg: &Value, op: &str) -> Option<Value> {
-    let Value::PluginOpaque { .. } = arg else {
+    let Value::PluginOpaque { tag, .. } = arg else {
         return None;
     };
     let vm_ptr = current_vm_ptr()?;
     unsafe {
         let vm = &*vm_ptr;
-        let native_idx = vm.plugin_call_native?;
+        let native_idx = vm.plugin_call_native_for_tag(*tag)?;
         let builtin_count = vm.builtin_natives_count();
         let abi = vm.get_abi_natives();
         if native_idx < builtin_count || native_idx >= builtin_count + abi.len() {
@@ -257,9 +257,7 @@ pub fn native_round(args: &[Value]) -> Value {
     }
 
     match args[0].as_ieee_f64() {
-        Some(n) if n >= 0.0 => {
-            Value::Number(n.floor() + if n.fract() >= 0.5 { 1.0 } else { 0.0 })
-        }
+        Some(n) if n >= 0.0 => Value::Number(n.floor() + if n.fract() >= 0.5 { 1.0 } else { 0.0 }),
         Some(n) => {
             let abs_fract = n.abs().fract();
             if abs_fract > 0.5 {

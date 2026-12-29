@@ -4,7 +4,7 @@ This section contains examples of language syntax constructs.
 
 ## 📋 Contents
 
-### 1. `conditionals.dc` - Conditional Constructs
+### 1. `00-conditionals.dc` - Conditional Constructs
 **Description**: Demonstrates the use of `if` and `else`.
 
 **What you'll learn**:
@@ -15,10 +15,10 @@ This section contains examples of language syntax constructs.
 
 **Run**:
 ```bash
-datacode examples/en/02-syntax/conditionals.dc
+datacode examples/en/02-syntax/00-conditionals.dc
 ```
 
-### 2. `expressions.dc` - Complex Expressions
+### 2. `01-expressions.dc` - Complex Expressions
 **Description**: Demonstrates various types of expressions.
 
 **What you'll learn**:
@@ -29,10 +29,10 @@ datacode examples/en/02-syntax/conditionals.dc
 
 **Run**:
 ```bash
-datacode examples/en/02-syntax/expressions.dc
+datacode examples/en/02-syntax/01-expressions.dc
 ```
 
-### 3. `booleans.dc` - Boolean Values
+### 3. `02-booleans.dc` - Boolean Values
 **Description**: Demonstrates working with boolean values.
 
 **What you'll learn**:
@@ -43,15 +43,15 @@ datacode examples/en/02-syntax/expressions.dc
 
 **Run**:
 ```bash
-datacode examples/en/02-syntax/booleans.dc
+datacode examples/en/02-syntax/02-booleans.dc
 ```
 
-### 4. `special-methods.dc` - Class special methods
+### 4. `03-special-methods.dc` - Class special methods
 **Description**: `@add`, `@string`, `@len` on a custom `Vector` type.
 
 **Run**:
 ```bash
-datacode examples/en/02-syntax/special-methods.dc
+datacode examples/en/02-syntax/03-special-methods.dc
 ```
 
 ## 🎯 Concepts Covered

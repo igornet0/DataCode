@@ -1,9 +1,9 @@
-# debug module — table of registered operators
+# Модуль debug — таблица зарегистрированных операторов
 
 import debug
 
 text = debug.operators()
-print("debug.operators() (first 500 characters):")
+print("debug.operators() (первые 500 символов):")
 if len(text) > 500 {
     print(str(text)[0:500] + "...")
 } else {

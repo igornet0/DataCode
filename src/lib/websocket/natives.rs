@@ -1,11 +1,14 @@
 //! Built-in `websocket` module for ws_app.dc configuration.
 
 use crate::common::value::Value;
-use crate::websocket::config::with_bootstrap_config;
+use crate::infra::runtime_state::set_native_error;
 use crate::vm::PermissionPolicy;
-use crate::websocket::set_native_error;
+use crate::websocket::config::with_bootstrap_config;
 
-fn arg_object_first(args: &[Value], fn_name: &str) -> Option<std::rc::Rc<std::cell::RefCell<crate::common::value::ObjectKind>>> {
+fn arg_object_first(
+    args: &[Value],
+    fn_name: &str,
+) -> Option<std::rc::Rc<std::cell::RefCell<crate::common::value::ObjectKind>>> {
     match args.first() {
         Some(Value::Object(rc)) => Some(rc.clone()),
         _ => {
@@ -51,9 +54,7 @@ pub fn native_websocket_configure(args: &[Value]) -> Value {
                     return;
                 }
                 _ => {
-                    set_native_error(
-                        "TypeError: execute_policy must be a string".to_string(),
-                    );
+                    set_native_error("TypeError: execute_policy must be a string".to_string());
                     return;
                 }
             };
@@ -105,4 +106,38 @@ pub fn native_websocket_enable_builtin(args: &[Value]) -> Value {
         config.disabled_builtins.remove(&name);
     });
     Value::Null
+}
+
+/// `ws_route("type")` — decorator factory exposed by the built-in `websocket` module.
+///
+/// `from websocket import ws_route` makes `ws_route` available; calling it with a message type
+/// returns a decorator that marks the decorated function's `ws_route_type` so the WebSocket
+/// server routes messages of that type to the function.
+pub fn native_websocket_ws_route(args: &[Value]) -> Value {
+    let method = match args.first() {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        Some(Value::String(_)) => {
+            crate::infra::runtime_state::set_native_error(
+                "ValueError: ws_route() message type must not be empty".to_string(),
+            );
+            return Value::Null;
+        }
+        Some(other) => {
+            crate::infra::runtime_state::set_native_error(format!(
+                "TypeError: ws_route() argument must be a string, got {}",
+                crate::common::value_ord::value_ord_type_name(other)
+            ));
+            return Value::Null;
+        }
+        None => {
+            crate::infra::runtime_state::set_native_error(
+                "TypeError: ws_route() requires a message type string".to_string(),
+            );
+            return Value::Null;
+        }
+    };
+    crate::ws_route_decorator::make_ws_route_decorator(
+        &method,
+        crate::vm::modules::ws_route_decorator_apply_native(),
+    )
 }

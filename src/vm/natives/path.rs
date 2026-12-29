@@ -46,11 +46,15 @@ pub fn safe_path_parent(path: &PathBuf) -> Option<PathBuf> {
         }
         let parent_key = key.rfind('/').map(|idx| key[..idx].to_string())?;
         return Some(crate::dcp::logical_path_to_pathbuf(
-            if parent_key.is_empty() { "." } else { &parent_key },
+            if parent_key.is_empty() {
+                "."
+            } else {
+                &parent_key
+            },
         ));
     }
 
-    use crate::websocket::{get_use_ve, get_user_session_path};
+    use crate::infra::runtime_state::{get_use_ve, get_user_session_path};
 
     if !get_use_ve() {
         return path.parent().map(|p| p.to_path_buf());

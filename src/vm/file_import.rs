@@ -179,10 +179,7 @@ pub(crate) fn compile_module(
     let import_names = import_module_names_from_stmts(&ast);
     let mut resolver = Resolver::new_with_source_name(source_name_str.as_deref());
     resolver.resolve(&ast)?;
-    let mut compiler = Compiler::for_module(
-        source_name_str.as_deref(),
-        Some(native_call_registry),
-    );
+    let mut compiler = Compiler::for_module(source_name_str.as_deref(), Some(native_call_registry));
     let chunk = compiler.compile(&ast)?;
     let functions = compiler.get_functions();
     Ok((chunk, functions, import_names))

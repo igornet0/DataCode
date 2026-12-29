@@ -163,7 +163,8 @@ pub fn compile_lambda(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), L
         *ctx.error_type_table = saved_error_type_table;
         ctx.current_function = saved_function;
         ctx.scope.local_count = saved_local_count;
-        ctx.scope.restore_method_object_temps(saved_method_object_temps);
+        ctx.scope
+            .restore_method_object_temps(saved_method_object_temps);
 
         ctx.labels.label_counter = saved_label_counter;
         ctx.labels.labels = saved_labels;

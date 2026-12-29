@@ -9,10 +9,7 @@ fn run_last(source: &str) -> Value {
 
 #[test]
 fn int_cast_pos_inf_div() {
-    assert_eq!(
-        run_last("int(1.0/0.0)"),
-        Value::Int(IntValue::PosInfinity)
-    );
+    assert_eq!(run_last("int(1.0/0.0)"), Value::Int(IntValue::PosInfinity));
 }
 
 #[test]
@@ -62,8 +59,5 @@ fn int_inf_eq_float_inf() {
 #[test]
 fn empty_int_float_returns_typed_zero() {
     assert_eq!(run_last("int()"), Value::Int(IntValue::Finite(0)));
-    assert_eq!(
-        run_last("float()"),
-        Value::Float(FloatValue::Finite(0.0))
-    );
+    assert_eq!(run_last("float()"), Value::Float(FloatValue::Finite(0.0)));
 }

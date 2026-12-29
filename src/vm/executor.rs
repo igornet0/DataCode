@@ -79,11 +79,25 @@ pub(crate) fn execute_instruction(
     #[cfg(feature = "threaded_dispatch")]
     {
         match instruction {
-            OpCode::LoadLocal(index) | OpCode::LoadLocalPair(index, _) => {
+            OpCode::LoadLocal(index) => {
                 return stack_ops::op_load_local(index, current_ip, stack, frames)
+            }
+            OpCode::LoadLocalPair(a, b) => {
+                stack_ops::op_load_local(a, current_ip, stack, frames)?;
+                return stack_ops::op_load_local(b, current_ip, stack, frames);
             }
             OpCode::StoreLocal(index) => {
                 return stack_ops::op_store_local(
+                    index,
+                    stack,
+                    frames,
+                    exception_handlers,
+                    value_store,
+                    heavy_store,
+                )
+            }
+            OpCode::StoreLocalKeepView(index) => {
+                return stack_ops::op_store_local_keep_view(
                     index,
                     stack,
                     frames,
@@ -466,7 +480,8 @@ pub(crate) fn execute_instruction(
             let val_type = match &return_value {
                 Value::Object(obj_rc) => {
                     let map = obj_rc.borrow();
-                    let keys: Vec<String> = map.str_key_pairs().into_iter().map(|(k, _)| k).collect();
+                    let keys: Vec<String> =
+                        map.str_key_pairs().into_iter().map(|(k, _)| k).collect();
                     format!("Object с ключами: {:?}", keys)
                 }
                 _ => format!("{:?}", return_value),
@@ -754,11 +769,25 @@ pub(crate) fn execute_instruction(
             )
         }
         // The pair's second load is the next instruction, so the general path runs one load.
-        OpCode::LoadLocal(index) | OpCode::LoadLocalPair(index, _) => {
+        OpCode::LoadLocal(index) => {
             return stack_ops::op_load_local(index, current_ip, stack, frames)
+        }
+        OpCode::LoadLocalPair(a, b) => {
+            stack_ops::op_load_local(a, current_ip, stack, frames)?;
+            return stack_ops::op_load_local(b, current_ip, stack, frames);
         }
         OpCode::StoreLocal(index) => {
             return stack_ops::op_store_local(
+                index,
+                stack,
+                frames,
+                exception_handlers,
+                value_store,
+                heavy_store,
+            )
+        }
+        OpCode::StoreLocalKeepView(index) => {
+            return stack_ops::op_store_local_keep_view(
                 index,
                 stack,
                 frames,
@@ -1133,17 +1162,32 @@ pub(crate) fn execute_instruction(
             )
         }
         OpCode::JumpIfLocalHeapArrayEmpty8(slot, offset) => {
-            return control_flow::op_jump_if_local_heap_array_empty8(slot, offset, frames, value_store)
+            return control_flow::op_jump_if_local_heap_array_empty8(
+                slot,
+                offset,
+                frames,
+                value_store,
+            )
         }
         OpCode::JumpIfLocalHeapArrayEmpty16(slot, offset) => {
-            return control_flow::op_jump_if_local_heap_array_empty16(slot, offset, frames, value_store)
+            return control_flow::op_jump_if_local_heap_array_empty16(
+                slot,
+                offset,
+                frames,
+                value_store,
+            )
         }
         OpCode::JumpIfLocalHeapArrayEmpty32(slot, offset) => {
-            return control_flow::op_jump_if_local_heap_array_empty32(slot, offset, frames, value_store)
+            return control_flow::op_jump_if_local_heap_array_empty32(
+                slot,
+                offset,
+                frames,
+                value_store,
+            )
         }
-        OpCode::JumpLabel(_) | OpCode::JumpIfFalseLabel(_) | OpCode::JumpIfLocalHeapArrayEmptyLabel(_, _) => {
-            return control_flow::op_jump_label(line)
-        }
+        OpCode::JumpLabel(_)
+        | OpCode::JumpIfFalseLabel(_)
+        | OpCode::JumpIfLocalHeapArrayEmptyLabel(_, _) => return control_flow::op_jump_label(line),
 
         OpCode::ForRange(var_slot, start_const, end_const, step_const, end_offset) => {
             return control_flow::op_for_range(
@@ -1260,7 +1304,23 @@ pub(crate) fn execute_instruction(
             // expression temps in [caller.stack_start .. callee.stack_start).
             let callee_stack_start = frame.stack_start;
             let return_tv = stack::pop_return_value(stack, callee_stack_start);
-            let return_value_id = tagged_to_value_id(return_tv, value_store);
+            // Immediates (small ints, floats, bools, null) go back to the caller as-is;
+            // only heap values, top-level returns and cached fns need a ValueId.
+            let keep_immediate =
+                !return_tv.is_heap() && frames.len() > 1 && !frame.function.is_cached;
+            let return_value_id = if keep_immediate {
+                NULL_VALUE_ID
+            } else {
+                // Top-level return (host->VM boundary): `tagged_to_value_id` does not promote
+                // heap values to the main arena, so an inline object/array created in this
+                // call's arena would be freed on the next ephemeral exit. Promote it now.
+                let id = tagged_to_value_id(return_tv, value_store);
+                if frames.len() <= 1 && id >= crate::common::value_store::CALL_ARENA_BASE {
+                    value_store.promote_from_call_arena(id)
+                } else {
+                    id
+                }
+            };
             if cfg!(debug_assertions) {
                 if frame.function.name.contains("::new_") && return_tv.is_heap() {
                     let key_count = match value_store.get(return_tv.get_heap_id()) {
@@ -1311,7 +1371,9 @@ pub(crate) fn execute_instruction(
                 }
                 frames.pop();
                 let return_value_id = value_store.leave_ephemeral(return_value_id);
-                let promoted_tv = if return_value_id == NULL_VALUE_ID {
+                let promoted_tv = if keep_immediate {
+                    return_tv
+                } else if return_value_id == NULL_VALUE_ID {
                     TaggedValue::null()
                 } else {
                     TaggedValue::from_heap(return_value_id)
@@ -1337,6 +1399,34 @@ pub(crate) fn execute_instruction(
                 }
                 return Ok(VMStatus::Continue);
             } else {
+                // Top-level return (nested host->VM call boundary): promote the returned value
+                // out of the call arena, including any heap values referenced by its object
+                // fields (not only direct array/tuple elements).
+                if let Some(cell) = value_store.get(return_value_id).cloned() {
+                    let promoted_id = match cell {
+                        crate::common::value_store::ValueCell::Object(omap) => {
+                            if return_value_id >= crate::common::value_store::CALL_ARENA_BASE {
+                                value_store.promote_from_call_arena(return_value_id)
+                            } else if value_store.cell_contains_call_arena_refs(
+                                &crate::common::value_store::ValueCell::Object(omap.clone()),
+                            ) {
+                                let mut omap = omap;
+                                omap.remap_stored_ids(|id| value_store.promote_from_call_arena(id));
+                                value_store
+                                    .allocate(crate::common::value_store::ValueCell::Object(omap))
+                            } else {
+                                value_store.leave_ephemeral(return_value_id)
+                            }
+                        }
+                        _ => value_store.leave_ephemeral(return_value_id),
+                    };
+                    if let Some(sp) = stack::active_sp_for(stack) {
+                        stack::truncate_to(stack, sp, 0);
+                    } else {
+                        stack.clear();
+                    }
+                    return Ok(VMStatus::Return(promoted_id));
+                }
                 let return_value_id = value_store.leave_ephemeral(return_value_id);
                 if let Some(sp) = stack::active_sp_for(stack) {
                     stack::truncate_to(stack, sp, 0);
@@ -1440,7 +1530,7 @@ pub(crate) fn execute_instruction(
             frames.pop();
             return Ok(VMStatus::GeneratorDone(Some(final_value_id)));
         }
-        OpCode::Pop => return stack_ops::op_pop(stack, frames),
+        OpCode::Pop => return stack_ops::op_pop_at_frame_base(stack, frames),
         OpCode::Dup => {
             return stack_ops::op_dup(stack, frames, exception_handlers, value_store, heavy_store)
         }

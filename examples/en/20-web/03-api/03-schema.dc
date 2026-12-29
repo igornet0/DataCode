@@ -1,0 +1,21 @@
+# net.schema — validator descriptors for parameters and bodies (runnable, no network)
+
+from net import api
+from net import schema
+from net import error
+
+# Descriptor objects: build them once, reuse as annotations or runtime validators.
+count = schema.Int(min = 1, max = 100)
+name = schema.Str(min_len = 1, max_len = 32)
+enabled = schema.Bool()
+tags = schema.List(schema.Str())
+
+print("typeof(count):", typeof(count))
+print("typeof(name):", typeof(name))
+print("typeof(tags):", typeof(tags))
+
+# HTTPException (from net.error) carries the status code the framework turns into a response.
+not_found = error.HTTPException(404, "user not found")
+print("typeof(not_found):", typeof(not_found))
+print("status_code:", not_found.status_code)
+print("isinstance NetError:", isinstance(not_found, error.NetError))

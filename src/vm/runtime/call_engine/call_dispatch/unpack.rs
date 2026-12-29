@@ -1,11 +1,6 @@
 //! `CallWithUnpack` / `CallVariadic` opcodes: kwargs and variadic function calls.
 
-use crate::common::{
-    error::LangError,
-    value::Value,
-    value_store::ValueStore,
-    TaggedValue,
-};
+use crate::common::{error::LangError, value::Value, value_store::ValueStore, TaggedValue};
 use crate::vm::calls::ancestor_frame_index_for_capture;
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
@@ -74,6 +69,21 @@ fn pop_value(
     heavy_store: &mut HeavyStore,
 ) -> Result<Value, LangError> {
     let tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
+    // Immediates: build the Value that tagged_to_value_id + load_value would yield, without a cell.
+    if tv.is_number() {
+        return Ok(Value::Number(tv.get_f64()));
+    }
+    if tv.is_int() {
+        let n = tv.get_i32() as i64;
+        return Ok(if value_store.in_ephemeral_scope() {
+            Value::Int(crate::common::numeric::IntValue::Finite(n))
+        } else {
+            Value::Number(n as f64)
+        });
+    }
+    if tv.is_bool() {
+        return Ok(Value::Bool(tv.get_bool()));
+    }
     let id = tagged_to_value_id(tv, value_store);
     Ok(load_value(id, value_store, heavy_store))
 }
@@ -211,20 +221,8 @@ pub(crate) fn execute_call_variadic(
     let mut named_order: Vec<(String, Value)> = Vec::with_capacity(n_named);
     let mut named = HashMap::new();
     for _ in 0..n_named {
-        let val = pop_value(
-            stack,
-            frames,
-            exception_handlers,
-            value_store,
-            heavy_store,
-        )?;
-        let key_val = pop_value(
-            stack,
-            frames,
-            exception_handlers,
-            value_store,
-            heavy_store,
-        )?;
+        let val = pop_value(stack, frames, exception_handlers, value_store, heavy_store)?;
+        let key_val = pop_value(stack, frames, exception_handlers, value_store, heavy_store)?;
         let Value::String(key) = key_val else {
             raise!("named argument key must be a string".to_string());
         };
@@ -338,14 +336,12 @@ pub(crate) fn execute_call_variadic(
         Value::NativeFunction(native_index) => {
             let native_index = *native_index;
             let bound = {
-                let name = crate::vm::native_indices::builtin_native_name(
-                    match &callee_val {
-                        Value::NativeFunction(i) => *i,
-                        _ => unreachable!(),
-                    },
-                );
-                let param_names = crate::compiler::natives::get_native_function_params(name)
-                    .unwrap_or_default();
+                let name = crate::vm::native_indices::builtin_native_name(match &callee_val {
+                    Value::NativeFunction(i) => *i,
+                    _ => unreachable!(),
+                });
+                let param_names =
+                    crate::compiler::natives::get_native_function_params(name).unwrap_or_default();
                 let varkw = crate::compiler::natives::get_native_varkw_param(name);
                 if param_names.is_empty()
                     && varkw.is_none()
@@ -430,7 +426,13 @@ pub(crate) fn execute_call_variadic(
             let mut last_error = None;
             let mut chosen = None;
             for idx in constructor_candidates(&class_rc.borrow(), &class_name, functions, vm_ptr) {
-                match bind_function_args(&functions[idx], positional.clone(), named.clone(), &[], &[]) {
+                match bind_function_args(
+                    &functions[idx],
+                    positional.clone(),
+                    named.clone(),
+                    &[],
+                    &[],
+                ) {
                     Ok(bound) => {
                         chosen = Some((idx, bound));
                         break;
@@ -626,7 +628,10 @@ pub(crate) fn execute_call_with_unpack(
     }
     let mut arg_tvs = Vec::with_capacity(param_names.len());
     for p in param_names {
-        let v = obj_map.str_key_get(p.as_str()).cloned().unwrap_or(Value::Null);
+        let v = obj_map
+            .str_key_get(p.as_str())
+            .cloned()
+            .unwrap_or(Value::Null);
         let id = store_value(v, value_store, heavy_store);
         arg_tvs.push(TaggedValue::from_heap(id));
     }

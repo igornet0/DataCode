@@ -406,7 +406,10 @@ mod tests {
             Value::Object(rc) => {
                 let o = rc.borrow();
                 assert_eq!(o.str_key_get("env"), Some(&Value::String("prod".into())));
-                assert_eq!(o.str_key_get("count").and_then(|v| v.as_ieee_f64()), Some(42.0));
+                assert_eq!(
+                    o.str_key_get("count").and_then(|v| v.as_ieee_f64()),
+                    Some(42.0)
+                );
             }
             v => panic!("expected Object, got {:?}", v),
         }
@@ -557,8 +560,9 @@ mod tests {
 
     fn run_typed(args: Vec<Option<&str>>) -> Result<Vec<Value>, String> {
         let args = args.into_iter().map(|a| a.map(str::to_string)).collect();
-        let (value, _vm) = run_with_vm_with_main_args_and_lib(TYPED_MAIN, Some(args), None, None, None)
-            .map_err(|e| e.to_string())?;
+        let (value, _vm) =
+            run_with_vm_with_main_args_and_lib(TYPED_MAIN, Some(args), None, None, None)
+                .map_err(|e| e.to_string())?;
         match value {
             Value::Array(a) => Ok(a.borrow().clone()),
             v => panic!("expected Array, got {:?}", v),
@@ -575,9 +579,20 @@ mod tests {
 
     #[test]
     fn test_main_bool_parsed_from_string() {
-        for (raw, expected) in [("true", true), ("1", true), ("yes", true), ("False", false), ("no", false)] {
+        for (raw, expected) in [
+            ("true", true),
+            ("1", true),
+            ("yes", true),
+            ("False", false),
+            ("no", false),
+        ] {
             let r = run_typed(vec![Some("a.csv"), Some(raw)]).expect("run should succeed");
-            assert!(matches!(r[1], Value::Bool(b) if b == expected), "{} -> {:?}", raw, r[1]);
+            assert!(
+                matches!(r[1], Value::Bool(b) if b == expected),
+                "{} -> {:?}",
+                raw,
+                r[1]
+            );
         }
     }
 
@@ -589,7 +604,8 @@ mod tests {
 
     #[test]
     fn test_main_float_not_truncated() {
-        let r = run_typed(vec![Some("a.csv"), None, None, Some("2.5")]).expect("run should succeed");
+        let r =
+            run_typed(vec![Some("a.csv"), None, None, Some("2.5")]).expect("run should succeed");
         assert_number(r[3].clone(), 2.5);
     }
 
@@ -631,9 +647,18 @@ mod tests {
 
     fn specs() -> Vec<MainArgSpec<'static>> {
         vec![
-            MainArgSpec { name: "path", is_bool: false },
-            MainArgSpec { name: "flag", is_bool: true },
-            MainArgSpec { name: "capital", is_bool: false },
+            MainArgSpec {
+                name: "path",
+                is_bool: false,
+            },
+            MainArgSpec {
+                name: "flag",
+                is_bool: true,
+            },
+            MainArgSpec {
+                name: "capital",
+                is_bool: false,
+            },
         ]
     }
 
@@ -648,11 +673,17 @@ mod tests {
     fn test_cli_bare_bool_flag_and_no_flag() {
         let raw = strs(&["datacode", "main.dc", "a.csv", "--flag"]);
         let out = map_main_args(&raw, &strs(&["a.csv"]), &specs());
-        assert_eq!(out, vec![Some("a.csv".to_string()), Some("true".to_string())]);
+        assert_eq!(
+            out,
+            vec![Some("a.csv".to_string()), Some("true".to_string())]
+        );
 
         let raw = strs(&["datacode", "main.dc", "--no-flag", "a.csv"]);
         let out = map_main_args(&raw, &strs(&["a.csv"]), &specs());
-        assert_eq!(out, vec![Some("a.csv".to_string()), Some("false".to_string())]);
+        assert_eq!(
+            out,
+            vec![Some("a.csv".to_string()), Some("false".to_string())]
+        );
     }
 
     #[test]
@@ -660,7 +691,10 @@ mod tests {
         // `--capital 200`: 200 не должен стать значением flag
         let raw = strs(&["datacode", "main.dc", "a.csv", "--capital", "200"]);
         let out = map_main_args(&raw, &strs(&["a.csv", "200"]), &specs());
-        assert_eq!(out, vec![Some("a.csv".to_string()), None, Some("200".to_string())]);
+        assert_eq!(
+            out,
+            vec![Some("a.csv".to_string()), None, Some("200".to_string())]
+        );
     }
 
     #[test]
@@ -669,7 +703,11 @@ mod tests {
         let out = map_main_args(&raw, &strs(&["300"]), &specs());
         assert_eq!(
             out,
-            vec![Some("x.csv".to_string()), Some("false".to_string()), Some("300".to_string())]
+            vec![
+                Some("x.csv".to_string()),
+                Some("false".to_string()),
+                Some("300".to_string())
+            ]
         );
     }
 }

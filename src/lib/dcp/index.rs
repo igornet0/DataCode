@@ -1,5 +1,5 @@
 use crate::dcp::binary::BinaryReader;
-use crate::dcp::constants::{ChecksumType, CompressionType, SectionType, uses_string_pool};
+use crate::dcp::constants::{uses_string_pool, ChecksumType, CompressionType, SectionType};
 use crate::dcp::error::DcpError;
 use crate::dcp::string_pool::StringPool;
 

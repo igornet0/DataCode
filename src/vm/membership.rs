@@ -49,13 +49,10 @@ pub fn value_in_container(
 
     match container {
         Value::Array(arr) => {
-            let found = if let Some(c) = member_canonical {
-                arr.borrow().iter().any(|item| {
-                    integer_value_as_i64_if_whole(item) == Some(c) || item == member
-                })
-            } else {
-                arr.borrow().iter().any(|item| item == member)
-            };
+            let found = arr
+                .borrow()
+                .iter()
+                .any(|item| crate::vm::natives::array::array_element_eq(item, member));
             Ok(found)
         }
         Value::Set(s) => {
@@ -72,7 +69,7 @@ pub fn value_in_container(
         Value::Object(obj) if is_class_instance(container) => {
             if class_has_special(container, "@contains") {
                 if let Ok(Some(result)) =
-                    dispatch_special(container, "@contains", &[member.clone()])
+                    dispatch_special(container, "@contains", std::slice::from_ref(member))
                 {
                     return Ok(special_contains_result(result));
                 }

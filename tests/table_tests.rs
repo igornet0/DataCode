@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_with_headerT_transposed_csv() {
+    fn test_read_with_header_t_transposed_csv() {
         let csv_path = get_test_data_path("transposed_source.csv");
         let source = format!(
             r#"
@@ -603,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_with_headerT_transposed_data() {
+    fn test_read_with_header_t_transposed_data() {
         let csv_path = get_test_data_path("transposed_source.csv");
         let source = format!(
             r#"
@@ -616,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_with_headerT_column_filter() {
+    fn test_read_with_header_t_column_filter() {
         let csv_path = get_test_data_path("transposed_source.csv");
         let source = format!(
             r#"
@@ -629,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_header_and_headerT_mutual_exclusion() {
+    fn test_read_header_and_header_t_mutual_exclusion() {
         let csv_path = get_test_data_path("sample.csv");
         let source = format!(
             r#"
@@ -1037,7 +1037,10 @@ mod tests {
             table_row_number(t, "RowNumber", "x")
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for invalid start_from type");
+        assert!(
+            result.is_err(),
+            "Expected error for invalid start_from type"
+        );
     }
 
     #[test]
@@ -1097,7 +1100,10 @@ mod tests {
             table_distinct(t, "Missing")
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for unknown distinct column");
+        assert!(
+            result.is_err(),
+            "Expected error for unknown distinct column"
+        );
     }
 
     #[test]
@@ -1109,7 +1115,10 @@ mod tests {
             table_distinct(t, 123)
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for invalid distinct columns type");
+        assert!(
+            result.is_err(),
+            "Expected error for invalid distinct columns type"
+        );
     }
 
     #[test]
@@ -1310,7 +1319,10 @@ mod tests {
             t.aggregate({x: {op: "sum", column: "Missing"}})
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for missing aggregate column");
+        assert!(
+            result.is_err(),
+            "Expected error for missing aggregate column"
+        );
     }
 
     #[test]
@@ -1320,7 +1332,10 @@ mod tests {
             t.aggregate(123)
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for invalid aggregate spec type");
+        assert!(
+            result.is_err(),
+            "Expected error for invalid aggregate spec type"
+        );
     }
 
     #[test]
@@ -1330,7 +1345,10 @@ mod tests {
             t.aggregate({x: {op: "any", column: "Amount", where: 1}})
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error for non-callable any(where)");
+        assert!(
+            result.is_err(),
+            "Expected error for non-callable any(where)"
+        );
     }
 
     #[test]
@@ -1803,7 +1821,10 @@ mod tests {
             table([[9]], ["id"])!["x"] = [1]
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected parse error for non-variable table target");
+        assert!(
+            result.is_err(),
+            "Expected parse error for non-variable table target"
+        );
     }
 
     #[test]
@@ -1883,7 +1904,10 @@ mod tests {
             orders[["total"]]
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected TypeError for single-column array index");
+        assert!(
+            result.is_err(),
+            "Expected TypeError for single-column array index"
+        );
     }
 
     #[test]
@@ -2028,7 +2052,10 @@ mod tests {
             table_split_column(t, "id", bad, ["P1"])
         "#;
         let result = run_and_get_result(source);
-        assert!(result.is_err(), "Expected error when callback does not return array");
+        assert!(
+            result.is_err(),
+            "Expected error when callback does not return array"
+        );
     }
 
     #[test]
@@ -2714,6 +2741,83 @@ mod tests {
             Ok(v) => panic!("Expected Number(3), got {:?}", v),
             Err(e) => panic!("Error: {:?}", e),
         }
+    }
+
+    #[test]
+    fn test_inner_join_string_key() {
+        // Регрессия: одиночный строковый ключ раньше шёл в числовой индекс и терял все строки.
+        let source = r#"
+            let fact = table([["a", 1], ["b", 2], ["a", 3], ["z", 4]], ["cat", "v"])
+            let dim = table([["a", "Alpha"], ["b", "Beta"]], ["cat", "name"])
+            let result = inner_join(fact, dim, "cat")
+            len(result)
+        "#;
+        assert_number_result(source, 3.0);
+    }
+
+    #[test]
+    fn test_left_join_string_key_unmatched() {
+        let source = r#"
+            let fact = table([["a", 1], ["z", 4]], ["cat", "v"])
+            let dim = table([["a", "Alpha"]], ["cat", "name"])
+            let result = left_join(fact, dim, "cat")
+            len(result)
+        "#;
+        assert_number_result(source, 2.0);
+    }
+
+    #[test]
+    fn test_column_arith_scalar_and_column() {
+        let source = r#"
+            let t = table([[1, 2.5], [2, 3.5], [3, -1]], ["a", "b"])
+            let c = t["a"] * 2 + t["b"]
+            c[0] + c[1] + c[2]
+        "#;
+        // (2+2.5) + (4+3.5) + (6-1)
+        assert_number_result(source, 17.0);
+    }
+
+    #[test]
+    fn test_column_arith_null_propagates() {
+        let source = r#"
+            let t = table([[1, null], [2, 3]], ["a", "b"])
+            let c = t["a"] + t["b"]
+            c[0]
+        "#;
+        assert_null_result(source);
+    }
+
+    #[test]
+    fn test_column_arith_int_div_by_zero_errors() {
+        let source = r#"
+            let t = table([[1, 0]], ["a", "b"])
+            t["a"] / t["b"]
+        "#;
+        assert!(run_and_get_result(source).is_err());
+    }
+
+    #[test]
+    fn test_assign_column_expression() {
+        let source = r#"
+            let t = table([[1, 10], [2, 20]], ["a", "b"])
+            t!["c"] = t["b"] - t["a"]
+            t!["d"] = t["a"]
+            t["c"][1] + t["d"][1] + len(t.columns)
+        "#;
+        // 18 + 2 + 4 колонки
+        assert_number_result(source, 24.0);
+    }
+
+    #[test]
+    fn test_assign_column_expression_on_filtered_view() {
+        let source = r#"
+            let t = table([[1, 2.5], [2, 3.5], [3, 4.5]], ["a", "b"])
+            let f = t["a" > 1]
+            f!["z"] = f["a"] * 2 + f["b"]
+            f["z"][0] + f["z"][1]
+        "#;
+        // (4+3.5) + (6+4.5)
+        assert_number_result(source, 18.0);
     }
 
     #[test]

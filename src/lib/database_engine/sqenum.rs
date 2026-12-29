@@ -102,17 +102,21 @@ pub fn enum_class_of_member(member: &Value) -> Option<Rc<RefCell<ObjectKind>>> {
 /// `SQLEnum.add_member(class, name, value)` — value must be string or int literal.
 pub fn native_sqenum_add_member(args: &[Value]) -> Value {
     if args.len() < 3 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "SQLEnum.add_member requires (enum_class, name, value)".to_string(),
         );
         return Value::Null;
     }
     let Value::Object(class_rc) = &args[0] else {
-        crate::websocket::set_native_error("SQLEnum.add_member: first argument must be a class object".to_string());
+        crate::infra::runtime_state::set_native_error(
+            "SQLEnum.add_member: first argument must be a class object".to_string(),
+        );
         return Value::Null;
     };
     let Some(name) = get_string(&args[1]) else {
-        crate::websocket::set_native_error("SQLEnum.add_member: member name must be a string".to_string());
+        crate::infra::runtime_state::set_native_error(
+            "SQLEnum.add_member: member name must be a string".to_string(),
+        );
         return Value::Null;
     };
     if class_rc
@@ -127,7 +131,7 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
         })
         .unwrap_or(false)
     {
-        crate::websocket::set_native_error(format!(
+        crate::infra::runtime_state::set_native_error(format!(
             "SQLEnum.add_member: class '{}' is already finalized",
             class_rc
                 .borrow()
@@ -142,7 +146,7 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
         Value::String(s) => Value::String(s.clone()),
         Value::Number(n) => {
             if n.fract() != 0.0 || !n.is_finite() {
-                crate::websocket::set_native_error(
+                crate::infra::runtime_state::set_native_error(
                     "SQLEnum.add_member: numeric members must be whole integers".to_string(),
                 );
                 return Value::Null;
@@ -150,7 +154,7 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
             Value::Number(*n)
         }
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "SQLEnum.add_member: value must be a string or integer literal".to_string(),
             );
             return Value::Null;
@@ -159,7 +163,7 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
 
     let mut enum_class = class_rc.borrow_mut();
     let Some(class_mut) = enum_class.legacy_mut() else {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "SQLEnum.add_member: class object must use legacy string-map layout".to_string(),
         );
         return Value::Null;
@@ -178,7 +182,7 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
         Some(k) if k == new_kind => {}
         Some(_) => {
             drop(enum_class);
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "SQLEnum.add_member: cannot mix string and integer values in one enum".to_string(),
             );
             return Value::Null;
@@ -186,9 +190,9 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
     }
 
     let seen_key = "__sqenum_seen_values";
-    let seen_val = class_mut.entry(seen_key.to_string()).or_insert_with(|| {
-        Value::legacy_object(HashMap::new())
-    });
+    let seen_val = class_mut
+        .entry(seen_key.to_string())
+        .or_insert_with(|| Value::legacy_object(HashMap::new()));
     let seen_rc = if let Value::Object(r) = seen_val {
         Rc::clone(r)
     } else {
@@ -201,23 +205,20 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
         let mut seen_wrapped = seen_rc.borrow_mut();
         let Some(seen) = seen_wrapped.legacy_mut() else {
             drop(enum_class);
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "SQLEnum.add_member: internal seen-values map corrupted".to_string(),
             );
             return Value::Null;
         };
         if seen.contains_key(&dedupe_key) {
             drop(enum_class);
-            crate::websocket::set_native_error(format!(
+            crate::infra::runtime_state::set_native_error(format!(
                 "SQLEnum.add_member: duplicate enum value {:?}",
                 stored
             ));
             return Value::Null;
         }
-        seen.insert(
-            dedupe_key,
-            Value::String(name.clone()),
-        );
+        seen.insert(dedupe_key, Value::String(name.clone()));
     }
 
     let member = {
@@ -225,7 +226,10 @@ pub fn native_sqenum_add_member(args: &[Value]) -> Value {
         m.insert(KEY_ENUM_MEMBER.to_string(), Value::Bool(true));
         m.insert(KEY_ENUM_NAME.to_string(), Value::String(name.clone()));
         m.insert(KEY_ENUM_VALUE.to_string(), stored.clone());
-        m.insert(KEY_ENUM_CLASS.to_string(), Value::Object(Rc::clone(class_rc)));
+        m.insert(
+            KEY_ENUM_CLASS.to_string(),
+            Value::Object(Rc::clone(class_rc)),
+        );
         Value::legacy_object(m)
     };
 
@@ -263,11 +267,13 @@ fn snake_case_type_name(class_name: &str) -> String {
 /// `SQLEnum.finalize(class)` — build reverse maps and mark class ready for ORM / DDL.
 pub fn native_sqenum_finalize(args: &[Value]) -> Value {
     if args.is_empty() {
-        crate::websocket::set_native_error("SQLEnum.finalize requires (enum_class)".to_string());
+        crate::infra::runtime_state::set_native_error(
+            "SQLEnum.finalize requires (enum_class)".to_string(),
+        );
         return Value::Null;
     }
     let Value::Object(class_rc) = &args[0] else {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "SQLEnum.finalize: first argument must be a class object".to_string(),
         );
         return Value::Null;
@@ -292,7 +298,7 @@ pub fn native_sqenum_finalize(args: &[Value]) -> Value {
     };
 
     if members.is_empty() {
-        crate::websocket::set_native_error(format!(
+        crate::infra::runtime_state::set_native_error(format!(
             "SQLEnum.finalize: enum class '{}' has no members",
             class_name
         ));
@@ -313,7 +319,7 @@ pub fn native_sqenum_finalize(args: &[Value]) -> Value {
         };
         let k = value_dedupe_key(&v);
         if by_val.insert(k.clone(), m.clone()).is_some() {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "SQLEnum.finalize: internal duplicate value".to_string(),
             );
             return Value::Null;
@@ -323,15 +329,11 @@ pub fn native_sqenum_finalize(args: &[Value]) -> Value {
 
     let pg_name = snake_case_type_name(&class_name);
 
-    let aff = if kind == "int" {
-        "INTEGER"
-    } else {
-        "TEXT"
-    };
+    let aff = if kind == "int" { "INTEGER" } else { "TEXT" };
 
     let mut enum_class_mut = class_rc.borrow_mut();
     let Some(class_mut) = enum_class_mut.legacy_mut() else {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "SQLEnum.finalize: invalid class object layout".to_string(),
         );
         return Value::Null;
@@ -341,10 +343,7 @@ pub fn native_sqenum_finalize(args: &[Value]) -> Value {
         Value::String(aff.to_string()),
     );
     let mut by_val_map: HashMap<String, Value> = by_val.into_iter().collect();
-    by_val_map.insert(
-        KEY_ENUM_BY_VALUE_LOOKUP.to_string(),
-        Value::Bool(true),
-    );
+    by_val_map.insert(KEY_ENUM_BY_VALUE_LOOKUP.to_string(), Value::Bool(true));
     class_mut.insert(
         KEY_ENUM_BY_VALUE.to_string(),
         Value::legacy_object(by_val_map),
@@ -450,9 +449,9 @@ pub fn hydrate_sqenum_cell(
         return Ok(Value::Null);
     }
     let b = enum_class.borrow();
-    let by = b.str_key_get(KEY_ENUM_BY_VALUE).ok_or_else(|| {
-        "enum class is not finalized (__enum_by_value missing)".to_string()
-    })?;
+    let by = b
+        .str_key_get(KEY_ENUM_BY_VALUE)
+        .ok_or_else(|| "enum class is not finalized (__enum_by_value missing)".to_string())?;
     let Value::Object(by_rc) = by else {
         return Err("corrupt enum class".to_string());
     };
@@ -461,10 +460,7 @@ pub fn hydrate_sqenum_cell(
         Value::Number(n) if n.fract() == 0.0 && n.is_finite() => format!("n:{}", *n as i64),
         Value::Bool(bo) => format!("s:{}", if *bo { "true" } else { "false" }),
         _ => {
-            return Err(format!(
-                "cannot hydrate enum from DB value {:?}",
-                cell
-            ));
+            return Err(format!("cannot hydrate enum from DB value {:?}", cell));
         }
     };
     let map = by_rc.borrow();
@@ -474,9 +470,7 @@ pub fn hydrate_sqenum_cell(
 }
 
 /// Collect ordered stored values for Postgres `CREATE TYPE ... AS ENUM`.
-pub fn pg_enum_values_from_class(
-    class_rc: &Rc<RefCell<ObjectKind>>,
-) -> Option<Vec<String>> {
+pub fn pg_enum_values_from_class(class_rc: &Rc<RefCell<ObjectKind>>) -> Option<Vec<String>> {
     let b = class_rc.borrow();
     let members = b.str_key_get(KEY_ENUM_MEMBERS)?;
     let Value::Array(arr) = members else {
@@ -505,6 +499,9 @@ mod tests {
 
     #[test]
     fn dedupe_key_string_int_distinct() {
-        assert_ne!(value_dedupe_key(&Value::String("1".into())), value_dedupe_key(&Value::Number(1.0)));
+        assert_ne!(
+            value_dedupe_key(&Value::String("1".into())),
+            value_dedupe_key(&Value::Number(1.0))
+        );
     }
 }

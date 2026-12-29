@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use crate::dcp::asset::normalize_asset_path;
 use crate::dcp::binary::BinaryReader;
 use crate::dcp::constants::{
-    ASSET_INDEX_SECTION_NAME, CODE_SECTION_NAME, CONFIG_SECTION_NAME, MAX_PACKAGE_SIZE,
-    METADATA_SECTION_NAME, SQL_SECTION_NAME, SQL_TABLE_SECTION_NAME, STRING_POOL_OFFSET,
-    SectionType,
+    SectionType, ASSET_INDEX_SECTION_NAME, CODE_SECTION_NAME, CONFIG_SECTION_NAME,
+    MAX_PACKAGE_SIZE, METADATA_SECTION_NAME, SQL_SECTION_NAME, SQL_TABLE_SECTION_NAME,
+    STRING_POOL_OFFSET,
 };
 use crate::dcp::content_asset::{
     content_asset_id_from_section_name, decode_asset_index_json, AssetMeta, ContentAsset,
@@ -14,7 +14,7 @@ use crate::dcp::content_asset::{
 use crate::dcp::error::DcpError;
 use crate::dcp::fk_check::{parse_config_section, FkCheckMode};
 use crate::dcp::header::read_header;
-use crate::dcp::index::{SectionIndexEntry, SectionIndexMeta, read_index};
+use crate::dcp::index::{read_index, SectionIndexEntry, SectionIndexMeta};
 use crate::dcp::metadata::Metadata;
 use crate::dcp::section::{read_section_header, read_section_payload};
 use crate::dcp::string_pool::StringPool;
@@ -92,9 +92,10 @@ impl DcpDecoder {
             match entry.section_type {
                 SectionType::Code => {
                     if entry.name == CODE_SECTION_NAME {
-                        code = Some(String::from_utf8(payload).map_err(|e| {
-                            DcpError::Utf8Error(format!("CODE section: {e}"))
-                        })?);
+                        code = Some(
+                            String::from_utf8(payload)
+                                .map_err(|e| DcpError::Utf8Error(format!("CODE section: {e}")))?,
+                        );
                     }
                 }
                 SectionType::Metadata => {
@@ -117,8 +118,8 @@ impl DcpDecoder {
                             entry.name
                         )));
                     }
-                    let metas = decode_asset_index_json(&payload)
-                        .map_err(DcpError::InvalidSection)?;
+                    let metas =
+                        decode_asset_index_json(&payload).map_err(DcpError::InvalidSection)?;
                     asset_index_metas = Some(metas);
                 }
                 SectionType::ArrowTable => {
@@ -131,9 +132,10 @@ impl DcpDecoder {
                             entry.name
                         )));
                     }
-                    sql = Some(String::from_utf8(payload).map_err(|e| {
-                        DcpError::Utf8Error(format!("SQL section: {e}"))
-                    })?);
+                    sql = Some(
+                        String::from_utf8(payload)
+                            .map_err(|e| DcpError::Utf8Error(format!("SQL section: {e}")))?,
+                    );
                 }
                 SectionType::SqlTable => {
                     if entry.name != SQL_TABLE_SECTION_NAME {
@@ -142,9 +144,10 @@ impl DcpDecoder {
                             entry.name
                         )));
                     }
-                    sql_table = Some(String::from_utf8(payload).map_err(|e| {
-                        DcpError::Utf8Error(format!("SQL_TABLE section: {e}"))
-                    })?);
+                    sql_table = Some(
+                        String::from_utf8(payload)
+                            .map_err(|e| DcpError::Utf8Error(format!("SQL_TABLE section: {e}")))?,
+                    );
                 }
                 SectionType::Config => {
                     if entry.name != CONFIG_SECTION_NAME {

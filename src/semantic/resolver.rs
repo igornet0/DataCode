@@ -63,7 +63,11 @@ impl Resolver {
                 self.resolve_expr(expr)?;
             }
             Stmt::Function {
-                name, params, body, ..
+                name,
+                params,
+                body,
+                decorators,
+                ..
             } => {
                 self.declare(name);
                 self.define(name);
@@ -73,10 +77,17 @@ impl Resolver {
                         self.resolve_expr(default_expr)?;
                     }
                 }
+                for dec in decorators {
+                    self.resolve_expr(dec)?;
+                }
                 self.resolve_function(params, body, FunctionType::Function)?;
             }
             Stmt::StreamFunction {
-                name, params, body, ..
+                name,
+                params,
+                body,
+                decorators,
+                ..
             } => {
                 self.declare(name);
                 self.define(name);
@@ -84,6 +95,9 @@ impl Resolver {
                     if let Some(ref default_expr) = param.default_value {
                         self.resolve_expr(default_expr)?;
                     }
+                }
+                for dec in decorators {
+                    self.resolve_expr(dec)?;
                 }
                 self.resolve_function(params, body, FunctionType::Stream)?;
             }
@@ -257,18 +271,39 @@ impl Resolver {
         Ok(())
     }
 
-    fn resolve_table_filter_pred(&mut self, pred: &crate::parser::ast::TableFilterPred) -> Result<(), LangError> {
+    fn resolve_table_filter_pred(
+        &mut self,
+        pred: &crate::parser::ast::TableFilterPred,
+    ) -> Result<(), LangError> {
         match pred {
             crate::parser::ast::TableFilterPred::Compare { value, .. }
-            | crate::parser::ast::TableFilterPred::Membership { container: value, .. }
+            | crate::parser::ast::TableFilterPred::Membership {
+                container: value, ..
+            }
             | crate::parser::ast::TableFilterPred::StringMatch { pattern: value, .. } => {
                 self.resolve_expr(value)
             }
-            crate::parser::ast::TableFilterPred::And(l, r) | crate::parser::ast::TableFilterPred::Or(l, r) => {
+            crate::parser::ast::TableFilterPred::And(l, r)
+            | crate::parser::ast::TableFilterPred::Or(l, r) => {
                 self.resolve_table_filter_pred(l)?;
                 self.resolve_table_filter_pred(r)
             }
         }
+    }
+
+    /// Resolve the root and index sub-expressions of an assignment target path.
+    fn resolve_assign_target(
+        &mut self,
+        _expr: &Expr,
+        target: &crate::parser::ast::AssignTargetExpr,
+    ) -> Result<(), LangError> {
+        self.resolve_expr(&target.root)?;
+        for step in &target.steps {
+            if let crate::parser::ast::AssignStep::Index { index, .. } = step {
+                self.resolve_index_expr(index)?;
+            }
+        }
+        Ok(())
     }
 
     fn resolve_expr(&mut self, expr: &Expr) -> Result<(), LangError> {
@@ -278,13 +313,31 @@ impl Resolver {
                 // `declare`/`define` currently share one map — see `Scope::locals`.
                 self.resolve_local(expr, name);
             }
-            Expr::Assign { name, value, .. } => {
+            Expr::Assign {
+                name,
+                target,
+                value,
+                ..
+            } => {
+                self.resolve_assign_target(expr, target)?;
+                if target.steps.is_empty() && matches!(target.root.as_ref(), Expr::Variable { .. })
+                {
+                    self.resolve_local(expr, name);
+                }
                 self.resolve_expr(value)?;
-                self.resolve_local(expr, name);
             }
-            Expr::AssignOp { name, value, .. } => {
+            Expr::AssignOp {
+                name,
+                target,
+                value,
+                ..
+            } => {
+                self.resolve_assign_target(expr, target)?;
+                if target.steps.is_empty() && matches!(target.root.as_ref(), Expr::Variable { .. })
+                {
+                    self.resolve_local(expr, name);
+                }
                 self.resolve_expr(value)?;
-                self.resolve_local(expr, name);
             }
             Expr::Literal { .. } => {}
             Expr::Binary { left, right, .. } => {
@@ -411,6 +464,9 @@ impl Resolver {
                             self.resolve_expr(array)?;
                             self.resolve_expr(index)?;
                         }
+                        AssignTarget::Path(path) => {
+                            self.resolve_assign_target(expr, path)?;
+                        }
                     }
                 }
             }
@@ -438,7 +494,9 @@ impl Resolver {
                 self.resolve_index_expr(index)?;
                 self.resolve_expr(value)?;
             }
-            Expr::TableFilter { table, predicate, .. } => {
+            Expr::TableFilter {
+                table, predicate, ..
+            } => {
                 self.resolve_expr(table)?;
                 self.resolve_table_filter_pred(predicate)?;
             }

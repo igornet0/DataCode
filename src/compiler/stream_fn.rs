@@ -86,10 +86,16 @@ fn compile_stream_stmt(
             *ctx.current_line = *line;
             if let Expr::Assign {
                 name,
+                target,
                 value,
                 line: al,
             } = expr
             {
+                if !target.steps.is_empty() || target.simple_variable() != Some(name.as_str()) {
+                    // A property/index chain: not a simple binding, compile normally.
+                    expr::compile_expr(ctx, expr)?;
+                    return Ok(());
+                }
                 if let Expr::ExprReturn { value: rv, .. } | Expr::Ireturn { value: rv, .. } =
                     value.as_ref()
                 {

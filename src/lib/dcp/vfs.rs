@@ -207,11 +207,8 @@ mod tests {
 
     #[test]
     fn from_assets_normalizes() {
-        let vfs = DcpVfs::from_assets(vec![(
-            "data\\file.txt".to_string(),
-            b"ok".to_vec(),
-        )])
-        .unwrap();
+        let vfs =
+            DcpVfs::from_assets(vec![("data\\file.txt".to_string(), b"ok".to_vec())]).unwrap();
         assert!(vfs.contains_file("data/file.txt"));
     }
 

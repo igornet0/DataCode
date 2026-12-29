@@ -1,13 +1,7 @@
 # Сортировка вставками — O(n²), стабильная, эффективна на почти отсортированных данных
 
-fn array_copy(arr: list) -> list {
-    copy = []
-    for x in arr { copy.push(x) }
-    return copy
-}
-
 fn insertion_sort(arr: list[int]) -> list[int] {
-    a = array_copy(arr)
+    a = copy(arr)
     for i in range(1, len(a)) {
         key = a[i]
         j = i - 1

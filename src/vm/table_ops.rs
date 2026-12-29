@@ -1,10 +1,10 @@
 // Table access for both View (flat_cell_ids) and Owned (flat). No column materialization for hot paths.
 
 use crate::common::range_args::range_len;
-use crate::common::TaggedValue;
 use crate::common::table::{Table, TableData};
 use crate::common::value::{IterableInner, Value};
 use crate::common::value_store::{ValueId, ValueStore, NULL_VALUE_ID};
+use crate::common::TaggedValue;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::store_convert::{load_value, store_value, tagged_to_value_id};
 
@@ -37,6 +37,7 @@ pub fn get_cell_value(
             let idx = row_index * num_cols + col_idx;
             Some(flat.get(idx).cloned().unwrap_or(Value::Null))
         }
+        TableData::Columnar { .. } => table.cell_value(row_index, col_name),
     }
 }
 
@@ -106,6 +107,7 @@ pub fn get_row(
             let end = (index + 1) * num_cols;
             Some(flat[start..end].to_vec())
         }
+        TableData::Columnar { .. } => table.get_row(index).map(|r| r.to_vec()),
     }
 }
 
@@ -137,7 +139,9 @@ pub fn get_column(
                 .collect();
             Some(column)
         }
-        TableData::Owned { .. } => table.get_column(name).map(|c| c.clone()),
+        TableData::Owned { .. } | TableData::Columnar { .. } => {
+            table.get_column(name).map(|c| c.clone())
+        }
     }
 }
 
@@ -163,7 +167,7 @@ pub fn get_column_cached(
     _heap: &HeavyStore,
 ) -> Option<Vec<Value>> {
     match &table.data {
-        TableData::View { .. } => None,
+        TableData::View { .. } | TableData::Columnar { .. } => None,
         TableData::Owned { column_cache, .. } => column_cache.get(name).cloned(),
     }
 }
@@ -174,11 +178,7 @@ fn view_column_len(value: &Value) -> Option<usize> {
     match value {
         Value::Array(a) => Some(a.borrow().len()),
         Value::Iterable(rc) => match &*rc.borrow() {
-            IterableInner::Range {
-                current,
-                end,
-                step,
-            } => Some(range_len(*current, *end, *step)),
+            IterableInner::Range { current, end, step } => Some(range_len(*current, *end, *step)),
             _ => None,
         },
         _ => None,
@@ -187,17 +187,9 @@ fn view_column_len(value: &Value) -> Option<usize> {
 
 fn view_column_get(value: &Value, row: usize) -> Value {
     match value {
-        Value::Array(a) => a
-            .borrow()
-            .get(row)
-            .cloned()
-            .unwrap_or(Value::Null),
+        Value::Array(a) => a.borrow().get(row).cloned().unwrap_or(Value::Null),
         Value::Iterable(rc) => match &*rc.borrow() {
-            IterableInner::Range {
-                current,
-                end,
-                step,
-            } => {
+            IterableInner::Range { current, end, step } => {
                 let val = current + row as i64 * step;
                 if (*step > 0 && val >= *end) || (*step < 0 && val <= *end) {
                     Value::Null
@@ -237,8 +229,7 @@ pub fn build_view_flat_from_row_slots(
         return None;
     }
 
-    let column_oriented =
-        row_slots.len() == header_count && row_slots.len() != first_len;
+    let column_oriented = row_slots.len() == header_count && row_slots.len() != first_len;
 
     let flat_values: Vec<Value> = if column_oriented {
         let n_cols = header_count;
@@ -281,7 +272,7 @@ pub fn build_view_flat_from_row_slots(
     } else {
         first_len
     };
-    if flat_values.len() % num_cols.max(1) != 0 {
+    if !flat_values.len().is_multiple_of(num_cols.max(1)) {
         return None;
     }
     let flat_cell_ids: Vec<ValueId> = flat_values

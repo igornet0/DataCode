@@ -66,9 +66,22 @@ A negative index counts from the end of the array.
 ```datacode
 arr = [1, 2, 3]
 arr[0] = 9
-print(arr)        # [9, 2, 3]
+arr[-1] = 8
+print(arr)        # [9, 2, 8]
 
 ```
+
+Nested writes use the same assignment-target chain as objects:
+
+```datacode
+matrix = [[1, 2], [3, 4]]
+matrix[0][1] = 10
+
+tasks = [{"done": false}]
+tasks[0].done = true
+```
+
+See [assignment targets](./01-basics.md#assignment-targets).
 
 ---
 

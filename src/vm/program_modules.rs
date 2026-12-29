@@ -76,7 +76,10 @@ impl ProgramModule {
         t.global_names.iter().filter_map(move |(i, n)| {
             let own = *i < t.globals.len()
                 && exportable(n)
-                && self.prebound.get(i).is_none_or(|orig| !same_slot(orig, &t.globals[*i]));
+                && self
+                    .prebound
+                    .get(i)
+                    .is_none_or(|orig| !same_slot(orig, &t.globals[*i]));
             own.then_some((*i, n.as_str()))
         })
     }
@@ -117,7 +120,8 @@ fn importer_dir(vm_ptr: *mut crate::vm::vm::Vm) -> Option<PathBuf> {
     if v.current_module != 0 {
         return Some(v.program_modules[v.current_module as usize].dir.clone());
     }
-    v.get_base_path().or_else(crate::vm::file_import::get_base_path)
+    v.get_base_path()
+        .or_else(crate::vm::file_import::get_base_path)
 }
 
 /// Locate `name` (`pkg`, `file`, `a.b.c`) as a `.dc` file or package: (module dir, source file).
@@ -126,7 +130,9 @@ fn resolve_module_file(
     importer_dir: &Path,
     project_root: Option<&Path>,
 ) -> Result<Option<(PathBuf, PathBuf)>, LangError> {
-    use crate::vm::file_import::{get_dpm_package_paths, try_find_module_in, try_find_path_segment};
+    use crate::vm::file_import::{
+        get_dpm_package_paths, try_find_module_in, try_find_path_segment,
+    };
     let parts: Vec<&str> = name.split('.').collect();
     if parts.len() == 1 {
         let mut roots = vec![importer_dir.to_path_buf()];
@@ -137,19 +143,25 @@ fn resolve_module_file(
     let root_for_first = project_root.unwrap_or(importer_dir).to_path_buf();
     let mut current = root_for_first.clone();
     for (i, segment) in parts[..parts.len() - 1].iter().enumerate() {
-        let mut roots = vec![if i == 0 { root_for_first.clone() } else { current.clone() }];
+        let mut roots = vec![if i == 0 {
+            root_for_first.clone()
+        } else {
+            current.clone()
+        }];
         roots.extend(get_dpm_package_paths());
         let mut file_prefix_error = None;
-        let found = roots.iter().find_map(|r| match try_find_path_segment(segment, name, r) {
-            Ok(dir) => Some(dir),
-            Err(e) => {
-                // `foo.bar` where `foo.dc` is a file: report it instead of "not found".
-                if file_prefix_error.is_none() && r.join(format!("{}.dc", segment)).exists() {
-                    file_prefix_error = Some(e);
+        let found = roots
+            .iter()
+            .find_map(|r| match try_find_path_segment(segment, name, r) {
+                Ok(dir) => Some(dir),
+                Err(e) => {
+                    // `foo.bar` where `foo.dc` is a file: report it instead of "not found".
+                    if file_prefix_error.is_none() && r.join(format!("{}.dc", segment)).exists() {
+                        file_prefix_error = Some(e);
+                    }
+                    None
                 }
-                None
-            }
-        });
+            });
         match (found, file_prefix_error) {
             (Some(dir), _) => current = dir,
             (None, Some(e)) => return Err(e),
@@ -172,7 +184,9 @@ fn compiled_module(
     use crate::vm::module_cache::CachedModule;
     let valid = |chunk: &Chunk, functions: &[Function]| {
         chunk.constant_indices_in_bounds()
-            && functions.iter().all(|f| f.chunk.constant_indices_in_bounds())
+            && functions
+                .iter()
+                .all(|f| f.chunk.constant_indices_in_bounds())
     };
     if let Some(cached) = vm(vm_ptr).get_module_cache_mut().get(key) {
         if valid(&cached.chunk, &cached.functions) {
@@ -257,7 +271,11 @@ fn relocate_value(v: &Value, base: usize, memo: &mut HashMap<*const (), Value>) 
                 _ => Value::Tuple(Rc::clone(&fresh)),
             };
             memo.insert(key, out.clone());
-            let items: Vec<Value> = rc.borrow().iter().map(|x| relocate_value(x, base, memo)).collect();
+            let items: Vec<Value> = rc
+                .borrow()
+                .iter()
+                .map(|x| relocate_value(x, base, memo))
+                .collect();
             *fresh.borrow_mut() = items;
             out
         }
@@ -277,7 +295,9 @@ fn relocate_value(v: &Value, base: usize, memo: &mut HashMap<*const (), Value>) 
                 ),
                 ObjectKind::Inline(e) => ObjectKind::Inline(
                     e.iter()
-                        .map(|(k, x)| (relocate_value(k, base, memo), relocate_value(x, base, memo)))
+                        .map(|(k, x)| {
+                            (relocate_value(k, base, memo), relocate_value(x, base, memo))
+                        })
                         .collect(),
                 ),
                 ObjectKind::Bucket(b) => ObjectKind::Bucket(b.clone()),
@@ -295,7 +315,12 @@ fn relocate_chunk(chunk: &mut Chunk, base: usize, memo: &mut HashMap<*const (), 
     }
 }
 
-fn relocate_function(f: &mut Function, base: usize, module_id: u32, memo: &mut HashMap<*const (), Value>) {
+fn relocate_function(
+    f: &mut Function,
+    base: usize,
+    module_id: u32,
+    memo: &mut HashMap<*const (), Value>,
+) {
     relocate_chunk(&mut f.chunk, base, memo);
     for d in f.default_values.iter_mut().flatten() {
         *d = relocate_value(d, base, memo);
@@ -375,7 +400,8 @@ fn patch_placeholder_loads(chunk: &mut Chunk, table: &ModuleTable) {
     let Some(name) = chunk.global_names.get(&idx).cloned() else {
         return;
     };
-    let Some(real) = crate::vm::global_utils::global_index_by_name(&table.global_names, &name) else {
+    let Some(real) = crate::vm::global_utils::global_index_by_name(&table.global_names, &name)
+    else {
         return;
     };
     for op in &mut chunk.code {
@@ -416,7 +442,12 @@ fn build_table(
             }
         }
     }
-    let size = names.keys().next_back().map(|m| m + 1).unwrap_or(0).max(BUILTIN_GLOBAL_COUNT);
+    let size = names
+        .keys()
+        .next_back()
+        .map(|m| m + 1)
+        .unwrap_or(0)
+        .max(BUILTIN_GLOBAL_COUNT);
     let mut globals = vec![default_global_slot(); size];
     for (i, slot) in builtins.iter().enumerate().take(BUILTIN_GLOBAL_COUNT) {
         globals[i] = *slot;
@@ -450,7 +481,14 @@ fn build_table(
         globals,
         global_names: names,
         explicit_global_names: explicit,
-        loaded_modules: HashSet::new(),
+        // Optional external modules (`web` from DataWeb) are prebound in the
+        // table just like built-ins, so imports inside `.dc` modules resolve
+        // against the prebuilt object instead of reporting the module missing.
+        loaded_modules: builtin_modules
+            .iter()
+            .map(|(name, _)| name.clone())
+            .filter(|name| crate::vm::modules::is_optional_module(name))
+            .collect(),
     }
 }
 
@@ -500,9 +538,15 @@ fn builtin_module_slots(
         let t = &v.program_modules[0].table;
         (&t.globals, &t.global_names)
     };
+    // Main table's loaded modules: optional modules (`web`) are only present
+    // there once the native plugin (DataWeb) has registered them at startup.
     names
         .iter()
-        .filter(|(i, n)| **i < globals.len() && crate::vm::modules::is_known_module(n))
+        .filter(|(i, n)| {
+            **i < globals.len()
+                && (crate::vm::modules::is_known_module(n)
+                    || (crate::vm::modules::is_optional_module(n) && v.main_table_loaded_module(n)))
+        })
         .map(|(i, n)| (n.clone(), globals[*i]))
         .collect()
 }
@@ -587,7 +631,10 @@ fn start_init(
 ) {
     let v = vm(vm_ptr);
     let module = &mut v.program_modules[id as usize];
-    let init = module.init.clone().expect("program module without init code");
+    let init = module
+        .init
+        .clone()
+        .expect("program module without init code");
     let importer_depth = frames.len() - 1;
     let importer = frames.last_mut().unwrap();
     // Run the import opcode again once the module's top level has finished.
@@ -602,7 +649,13 @@ fn start_init(
         stack_start,
         saved_base,
     };
-    let frame = CallFrame::new(init, CALL_FRAME_FUNCTION_INDEX_MAIN, stack_start, store, heap);
+    let frame = CallFrame::new(
+        init,
+        CALL_FRAME_FUNCTION_INDEX_MAIN,
+        stack_start,
+        store,
+        heap,
+    );
     frames.push(frame);
 }
 
@@ -654,9 +707,9 @@ pub(crate) fn import_dc_module(
         } => {
             let (importer_depth, importer_ip, stack_start) =
                 (*importer_depth, *importer_ip, *stack_start);
-            let init_on_stack = frames
-                .iter()
-                .any(|f| f.function.module_id == id && f.function_index == CALL_FRAME_FUNCTION_INDEX_MAIN);
+            let init_on_stack = frames.iter().any(|f| {
+                f.function.module_id == id && f.function_index == CALL_FRAME_FUNCTION_INDEX_MAIN
+            });
             if init_on_stack {
                 // Import cycle: bind the partially initialized module, as Python does.
                 return Ok(DcImport::Ready(id));
@@ -849,7 +902,10 @@ pub(crate) fn bind_from(
     let module = &v.program_modules[id as usize];
     let t = &module.table;
     let lookup = |name: &str| -> Option<GlobalSlot> {
-        module.own_names().find(|(_, n)| *n == name).map(|(i, _)| t.globals[i])
+        module
+            .own_names()
+            .find(|(_, n)| *n == name)
+            .map(|(i, _)| t.globals[i])
     };
     let mut binds: Vec<(String, GlobalSlot)> = Vec::new();
     let add_with_members = |src: &str, dst: &str, binds: &mut Vec<(String, GlobalSlot)>| {
@@ -887,7 +943,11 @@ pub(crate) fn bind_from(
                 "Module '{}' has no attribute '{}'. Available: {}",
                 module_name,
                 src,
-                if avail.is_empty() { "(none)".to_string() } else { avail.join(", ") }
+                if avail.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    avail.join(", ")
+                }
             ));
         };
         binds.push((dst.to_string(), slot));
@@ -928,12 +988,16 @@ pub(crate) fn register_class(
     }
     let v = vm(vm_ptr);
     let mut modules = v.get_modules_mut();
-    let entry = modules.entry(PROGRAM_CLASSES_MODULE.to_string()).or_insert_with(|| {
-        Rc::new(RefCell::new(crate::vm::module_object::ModuleObject::from_exports(
-            PROGRAM_CLASSES_MODULE.to_string(),
-            HashMap::new(),
-        )))
-    });
+    let entry = modules
+        .entry(PROGRAM_CLASSES_MODULE.to_string())
+        .or_insert_with(|| {
+            Rc::new(RefCell::new(
+                crate::vm::module_object::ModuleObject::from_exports(
+                    PROGRAM_CLASSES_MODULE.to_string(),
+                    HashMap::new(),
+                ),
+            ))
+        });
     entry.borrow().set_export(name, value);
 }
 
@@ -1042,7 +1106,13 @@ pub(crate) fn drop_namespace_receiver_for_class(
     }
     let mut args = Vec::with_capacity(arity - 1);
     for _ in 0..arity - 1 {
-        args.push(crate::vm::stack::pop(stack, frames, exception_handlers, store, heap)?);
+        args.push(crate::vm::stack::pop(
+            stack,
+            frames,
+            exception_handlers,
+            store,
+            heap,
+        )?);
     }
     crate::vm::stack::pop(stack, frames, exception_handlers, store, heap)?;
     for tv in args.into_iter().rev() {

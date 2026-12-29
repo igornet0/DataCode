@@ -2,8 +2,9 @@
 
 use data_code::dcp::{clear_dcp_vfs, set_dcp_vfs, DcpDecoder, DcpVfs};
 use data_code::file_io::{read_bytes_from_path, write_bytes_to_path};
+use data_code::infra::runtime_state::{set_use_ve, take_native_error};
+use data_code::infra::websocket::output_capture::OutputCapture;
 use data_code::run_with_vm;
-use data_code::websocket::{output_capture::OutputCapture, set_use_ve, take_native_error};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,9 +28,8 @@ fn vfs_read_bytes_from_decoded_package() {
 
 #[test]
 fn vfs_blocks_local_write() {
-    let vfs = Arc::new(
-        DcpVfs::from_assets(vec![("file.txt".to_string(), b"x".to_vec())]).expect("vfs"),
-    );
+    let vfs =
+        Arc::new(DcpVfs::from_assets(vec![("file.txt".to_string(), b"x".to_vec())]).expect("vfs"));
     set_dcp_vfs(Some(vfs));
 
     let err = write_bytes_to_path(&PathBuf::from("out.txt"), b"nope").unwrap_err();

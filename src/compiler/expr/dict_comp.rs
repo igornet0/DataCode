@@ -28,7 +28,8 @@ pub fn compile_dict_comprehension(
 
     expr::compile_expr(ctx, iterable)?;
     let iter_local = ctx.scope.declare_local("__dict_comp_iter");
-    ctx.chunk.write_with_line(OpCode::StoreLocal(iter_local), line);
+    ctx.chunk
+        .write_with_line(OpCode::StoreLocal(iter_local), line);
     ctx.chunk
         .write_with_line(OpCode::CoerceForInIterable(iter_local), line);
 
@@ -75,8 +76,7 @@ pub fn compile_dict_comprehension(
 
     ctx.chunk
         .write_with_line(OpCode::LoadLocal(count_slot), line);
-    ctx.chunk
-        .write_with_line(OpCode::MakeObjectDynamic, line);
+    ctx.chunk.write_with_line(OpCode::MakeObjectDynamic, line);
 
     ctx.scope.end_scope();
     Ok(())

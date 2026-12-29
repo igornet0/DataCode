@@ -17,6 +17,11 @@ impl RangeSpec {
     pub fn len(&self) -> usize {
         range_len(self.start, self.end, self.step)
     }
+
+    /// Whether the range yields no elements (for example `range(0)` or `range(5, 5)`).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// Parse `range` arguments from evaluated [`Value`]s (1, 2, or 3 args).
@@ -46,11 +51,7 @@ pub fn range_spec_from_values(args: &[Value]) -> Result<RangeSpec, &'static str>
             if step == 0 {
                 return Err("zero_step");
             }
-            Ok(RangeSpec {
-                start,
-                end,
-                step,
-            })
+            Ok(RangeSpec { start, end, step })
         }
         _ => Err("arity"),
     }
@@ -92,7 +93,14 @@ mod tests {
     #[test]
     fn range_spec_from_int_and_number() {
         let s = range_spec_from_values(&[Value::Int(IntValue::Finite(10))]).unwrap();
-        assert_eq!(s, RangeSpec { start: 0, end: 10, step: 1 });
+        assert_eq!(
+            s,
+            RangeSpec {
+                start: 0,
+                end: 10,
+                step: 1
+            }
+        );
         assert_eq!(s.len(), 10);
 
         let s = range_spec_from_values(&[Value::Number(3.0), Value::Number(7.0)]).unwrap();
@@ -110,11 +118,7 @@ mod tests {
 
     #[test]
     fn rejects_zero_step() {
-        let args = [
-            Value::Number(1.0),
-            Value::Number(10.0),
-            Value::Number(0.0),
-        ];
+        let args = [Value::Number(1.0), Value::Number(10.0), Value::Number(0.0)];
         assert_eq!(range_spec_from_values(&args), Err("zero_step"));
     }
 

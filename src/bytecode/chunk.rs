@@ -220,6 +220,10 @@ impl Chunk {
                 output.push_str(&format!("STORE_LOCAL {}\n", index));
                 offset + 1
             }
+            OpCode::StoreLocalKeepView(index) => {
+                output.push_str(&format!("STORE_LOCAL_KEEP_VIEW {}\n", index));
+                offset + 1
+            }
             OpCode::LoadGlobal(index) => {
                 output.push_str(&format!("LOAD_GLOBAL {}\n", index));
                 offset + 1
@@ -583,10 +587,7 @@ impl Chunk {
                 offset + 1
             }
             OpCode::HeappopUnpack2(f_slot, n_slot) => {
-                output.push_str(&format!(
-                    "HEAPPOP_UNPACK2 f={} node={}\n",
-                    f_slot, n_slot
-                ));
+                output.push_str(&format!("HEAPPOP_UNPACK2 f={} node={}\n", f_slot, n_slot));
                 offset + 1
             }
             OpCode::HeappushFlat => {
@@ -594,10 +595,7 @@ impl Chunk {
                 offset + 1
             }
             OpCode::DivmodUnpack2(q_slot, r_slot) => {
-                output.push_str(&format!(
-                    "DIVMOD_UNPACK2 q={} r={}\n",
-                    q_slot, r_slot
-                ));
+                output.push_str(&format!("DIVMOD_UNPACK2 q={} r={}\n", q_slot, r_slot));
                 offset + 1
             }
             OpCode::ObjectGetIntegral => {
@@ -716,7 +714,13 @@ pub fn fuse_superinstructions(chunk: &mut Chunk) {
     let code = &mut chunk.code;
     for i in 0..code.len().saturating_sub(1) {
         if let (OpCode::LoadLocal(a), OpCode::LoadLocal(b)) = (&code[i], &code[i + 1]) {
-            code[i] = OpCode::LoadLocalPair(*a, *b);
+            // Only fuse when the pair is not already the tail of an overlapping pair: the
+            // executor skips the second instruction of a fused pair, so `LoadLocal(a); LoadLocal(b);
+            // LoadLocal(c)` fused twice would execute `c` alone and corrupt the stack.
+            let prev_is_pair = i > 0 && matches!(code[i - 1], OpCode::LoadLocalPair(_, _));
+            if !prev_is_pair {
+                code[i] = OpCode::LoadLocalPair(*a, *b);
+            }
         }
     }
 }

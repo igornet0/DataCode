@@ -36,7 +36,8 @@ pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// v34: error-type table of a chunk holds the types of every try (not only the first).
 /// v35: `*args` / `**kwargs` in methods and constructors (`Class::new_v<k>`); `m.Class(k = v)` and
 ///      named / spread constructor arguments compile to CallVariadic.
-pub const DCB_FORMAT_VERSION: &str = "36";
+/// v37: StoreLocalKeepView so method receivers keep live ArrayView identity.
+pub const DCB_FORMAT_VERSION: &str = "37";
 
 /// Metadata stored at the start of a .dcb file for freshness checks.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -211,6 +212,7 @@ pub enum SerOpCode {
     GridHeapLen(usize),
     InvokeSpecialInit(usize, usize),
     LoadLocalPair(usize, usize),
+    StoreLocalKeepView(usize),
 }
 
 impl From<&OpCode> for SerOpCode {
@@ -219,6 +221,7 @@ impl From<&OpCode> for SerOpCode {
             OpCode::Constant(a) => SerOpCode::Constant(*a),
             OpCode::LoadLocal(a) => SerOpCode::LoadLocal(*a),
             OpCode::StoreLocal(a) => SerOpCode::StoreLocal(*a),
+            OpCode::StoreLocalKeepView(a) => SerOpCode::StoreLocalKeepView(*a),
             OpCode::LoadGlobal(a) => SerOpCode::LoadGlobal(*a),
             OpCode::StoreGlobal(a) => SerOpCode::StoreGlobal(*a),
             OpCode::Add => SerOpCode::Add,
@@ -346,6 +349,7 @@ impl From<SerOpCode> for OpCode {
             SerOpCode::Constant(a) => OpCode::Constant(a),
             SerOpCode::LoadLocal(a) => OpCode::LoadLocal(a),
             SerOpCode::StoreLocal(a) => OpCode::StoreLocal(a),
+            SerOpCode::StoreLocalKeepView(a) => OpCode::StoreLocalKeepView(a),
             SerOpCode::LoadGlobal(a) => OpCode::LoadGlobal(a),
             SerOpCode::StoreGlobal(a) => OpCode::StoreGlobal(a),
             SerOpCode::Add => OpCode::Add,
@@ -390,9 +394,7 @@ impl From<SerOpCode> for OpCode {
             SerOpCode::JumpIfFalse8(a) => OpCode::JumpIfFalse8(a),
             SerOpCode::JumpIfFalse16(a) => OpCode::JumpIfFalse16(a),
             SerOpCode::JumpIfFalse32(a) => OpCode::JumpIfFalse32(a),
-            SerOpCode::JumpIfLocalHeapArrayEmpty8(a, b) => {
-                OpCode::JumpIfLocalHeapArrayEmpty8(a, b)
-            }
+            SerOpCode::JumpIfLocalHeapArrayEmpty8(a, b) => OpCode::JumpIfLocalHeapArrayEmpty8(a, b),
             SerOpCode::JumpIfLocalHeapArrayEmpty16(a, b) => {
                 OpCode::JumpIfLocalHeapArrayEmpty16(a, b)
             }
@@ -521,8 +523,6 @@ pub struct SerFunction {
     pub variadic_pos_index: Option<usize>,
     #[serde(default)]
     pub variadic_kw_index: Option<usize>,
-    pub route_method: Option<String>,
-    pub route_path: Option<String>,
     #[serde(default)]
     pub ws_route_type: Option<String>,
 }
@@ -613,8 +613,6 @@ fn function_to_ser(f: &Function) -> Result<SerFunction, String> {
         is_stream: f.is_stream,
         variadic_pos_index: f.variadic_pos_index,
         variadic_kw_index: f.variadic_kw_index,
-        route_method: f.route_method.clone(),
-        route_path: f.route_path.clone(),
         ws_route_type: f.ws_route_type.clone(),
     })
 }
@@ -647,8 +645,6 @@ fn ser_to_function(ser: &SerFunction) -> Function {
     f.is_stream = ser.is_stream;
     f.variadic_pos_index = ser.variadic_pos_index;
     f.variadic_kw_index = ser.variadic_kw_index;
-    f.route_method = ser.route_method.clone();
-    f.route_path = ser.route_path.clone();
     f.ws_route_type = ser.ws_route_type.clone();
     f.cache = None;
     f

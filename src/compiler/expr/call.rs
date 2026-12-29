@@ -12,9 +12,7 @@ use crate::parser::ast::{Arg, BinaryOpKind, Expr, TypePart};
 
 /// Class constructor call: name starts with ASCII uppercase (`Foo`, `Config`). Not `__main__`, `get_marker`, etc.
 fn is_class_style_constructor_name(name: &str) -> bool {
-    name.chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_uppercase())
+    name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
 
 /// PascalCase builtin exports that are [`Value::NativeFunction`] factories, not user classes.
@@ -41,8 +39,12 @@ fn constructor_binds_at_runtime(ctx: &CompilationContext, name: &str, call_args:
         .any(|a| matches!(a, Arg::UnpackArray(_) | Arg::UnpackObject(_)));
     let has_named = call_args.iter().any(|a| matches!(a, Arg::Named { .. }));
     let variadic_prefix = format!("{}::new_v", name);
-    let local_variadic = ctx.function_names.iter().any(|n| n.starts_with(&variadic_prefix));
-    let imported = ctx.imported_symbols.contains_key(name) && !ctx.class_constructor.contains_key(name);
+    let local_variadic = ctx
+        .function_names
+        .iter()
+        .any(|n| n.starts_with(&variadic_prefix));
+    let imported =
+        ctx.imported_symbols.contains_key(name) && !ctx.class_constructor.contains_key(name);
     has_spread || (has_named && (local_variadic || imported))
 }
 
@@ -82,10 +84,14 @@ fn emit_runtime_constructor_call(
         }
     }
     if let Some(local_index) = ctx.scope.resolve_local(name) {
-        ctx.chunk.write_with_line(OpCode::LoadLocal(local_index), line);
+        ctx.chunk
+            .write_with_line(OpCode::LoadLocal(local_index), line);
     } else if let Some(global_index) = ensure_callable_global(ctx, name) {
-        ctx.chunk.global_names.insert(global_index, name.to_string());
-        ctx.chunk.write_with_line(OpCode::LoadGlobal(global_index), line);
+        ctx.chunk
+            .global_names
+            .insert(global_index, name.to_string());
+        ctx.chunk
+            .write_with_line(OpCode::LoadGlobal(global_index), line);
     } else {
         return Err(LangError::ParseError {
             message: format!("Undefined class: {}", name),
@@ -95,7 +101,8 @@ fn emit_runtime_constructor_call(
     }
     let packed =
         crate::compiler::natives::pack_call_variadic_operand(n_pos, n_star, n_named, n_starstar);
-    ctx.chunk.write_with_line(OpCode::CallVariadic(packed), line);
+    ctx.chunk
+        .write_with_line(OpCode::CallVariadic(packed), line);
     Ok(())
 }
 
@@ -208,8 +215,11 @@ fn find_typed_constructor_by_inferred_types(
         let matched: Vec<_> = candidates
             .iter()
             .filter(|c| {
-                c.strip_prefix(&prefix)
-                    .is_some_and(|suffix| crate::common::constructor_overload::ctor_suffix_matches_inferred(suffix, inferred))
+                c.strip_prefix(&prefix).is_some_and(|suffix| {
+                    crate::common::constructor_overload::ctor_suffix_matches_inferred(
+                        suffix, inferred,
+                    )
+                })
             })
             .collect();
         if matched.len() == 1 {
@@ -226,10 +236,7 @@ fn infer_arg_types(call_args: &[Arg], ctx: Option<&CompilationContext>) -> Optio
         .collect()
 }
 
-fn runtime_typed_constructor_call(
-    class_name: &str,
-    call_args: &[Arg],
-) -> ResolvedConstructor {
+fn runtime_typed_constructor_call(class_name: &str, call_args: &[Arg]) -> ResolvedConstructor {
     ResolvedConstructor {
         ctor_name: class_name.to_string(),
         function_index: 0,
@@ -246,7 +253,11 @@ fn apply_single_typed_constructor_override(
     function_names: &[String],
     globals: &std::collections::HashMap<String, usize>,
 ) -> String {
-    if crate::common::constructor_overload::is_typed_constructor(class_name, constructor_name, arity) {
+    if crate::common::constructor_overload::is_typed_constructor(
+        class_name,
+        constructor_name,
+        arity,
+    ) {
         return constructor_name.to_string();
     }
     let candidates = typed_constructor_candidates(class_name, arity, function_names, globals);
@@ -279,9 +290,13 @@ fn resolve_constructor_name(
             if function_names.contains(&typed_name) || globals.contains_key(&typed_name) {
                 return typed_name;
             }
-            if let Some(found) =
-                find_typed_constructor_by_inferred_types(name, arity, types, function_names, globals)
-            {
+            if let Some(found) = find_typed_constructor_by_inferred_types(
+                name,
+                arity,
+                types,
+                function_names,
+                globals,
+            ) {
                 return found;
             }
             // Imported class: ctor lives in the module namespace under the typed name.
@@ -377,9 +392,7 @@ fn resolve_constructor_call(
         if call_arity > func.param_names.len() {
             return Ok(None);
         }
-        if !ctor_supplies_defaults(func, call_arity)
-            && call_arity != func.param_names.len()
-        {
+        if !ctor_supplies_defaults(func, call_arity) && call_arity != func.param_names.len() {
             return Ok(None);
         }
         let resolved_args = args::resolve_function_args(
@@ -430,8 +443,12 @@ fn resolve_constructor_call(
 
     // Pre-reserved global constructor slot (body in merged module at runtime, not in this compiler unit).
     if let Some(m) = constructor_arity_from_name(class_name, &exact_name) {
-        let typed_overloads =
-            typed_constructor_candidates(class_name, call_arity, ctx.function_names, &ctx.scope.globals);
+        let typed_overloads = typed_constructor_candidates(
+            class_name,
+            call_arity,
+            ctx.function_names,
+            &ctx.scope.globals,
+        );
         if typed_overloads.len() <= 1
             && call_arity == m
             && ctx.scope.globals.contains_key(&exact_name)
@@ -496,10 +513,7 @@ fn resolve_constructor_call(
         if matching.iter().all(|n| {
             crate::common::constructor_overload::is_typed_constructor(class_name, n, call_arity)
         }) {
-            return Ok(Some(runtime_typed_constructor_call(
-                class_name,
-                call_args,
-            )));
+            return Ok(Some(runtime_typed_constructor_call(class_name, call_args)));
         }
         return Err(LangError::ParseError {
             message: format!(
@@ -537,9 +551,7 @@ fn ensure_constructor_global_slot(ctx: &mut CompilationContext, ctor_name: &str)
     }
     let idx = ctx.scope.globals.len();
     ctx.scope.globals.insert(ctor_name.to_string(), idx);
-    ctx.chunk
-        .global_names
-        .insert(idx, ctor_name.to_string());
+    ctx.chunk.global_names.insert(idx, ctor_name.to_string());
     idx
 }
 
@@ -592,13 +604,8 @@ pub fn emit_same_class_delegate(
         .collect();
     let arity = delegate_args.len();
 
-    let (target_ctor, via_class_object) = resolve_same_class_delegate_ctor(
-        class_name,
-        current_ctor_name,
-        &delegate_args,
-        ctx,
-        line,
-    )?;
+    let (target_ctor, via_class_object) =
+        resolve_same_class_delegate_ctor(class_name, current_ctor_name, &delegate_args, ctx, line)?;
 
     if target_ctor == current_ctor_name {
         return Err(LangError::ParseError {
@@ -682,12 +689,8 @@ fn resolve_same_class_delegate_ctor(
         return Ok((resolved, false));
     }
 
-    let candidates = typed_constructor_candidates(
-        class_name,
-        arity,
-        ctx.function_names,
-        &ctx.scope.globals,
-    );
+    let candidates =
+        typed_constructor_candidates(class_name, arity, ctx.function_names, &ctx.scope.globals);
     let others: Vec<&String> = candidates
         .iter()
         .filter(|c| *c != current_ctor_name)
@@ -735,83 +738,6 @@ fn resolve_same_class_delegate_ctor(
             }
             Ok((class_name.to_string(), true))
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    #[test]
-    fn resolve_constructor_name_uses_unique_typed_overload_when_arg_type_unknown() {
-        let function_names = vec!["Deque::new_1_int".to_string()];
-        let globals = HashMap::new();
-        let args = vec![Arg::Positional(Expr::Binary {
-            left: Box::new(Expr::Call {
-                name: "len".to_string(),
-                args: vec![Arg::Positional(Expr::Variable {
-                    name: "s".to_string(),
-                    line: 1,
-                })],
-                line: 1,
-            }),
-            op: crate::parser::ast::BinaryOpKind::Builtin(crate::lexer::TokenKind::Plus),
-            right: Box::new(Expr::Literal {
-                value: Value::Number(4.0),
-                line: 1,
-            }),
-            line: 1,
-        })];
-        assert_eq!(
-            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
-            "Deque::new_1_int"
-        );
-    }
-
-    #[test]
-    fn resolve_constructor_name_prefers_inferred_literal_type() {
-        let function_names = vec![
-            "Deque::new_1".to_string(),
-            "Deque::new_1_int".to_string(),
-        ];
-        let globals = HashMap::new();
-        let args = vec![Arg::Positional(Expr::Literal {
-            value: Value::Number(4.0),
-            line: 1,
-        })];
-        assert_eq!(
-            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
-            "Deque::new_1_int"
-        );
-    }
-
-    #[test]
-    fn constructor_arity_from_name_parses_typed_suffix() {
-        assert_eq!(
-            constructor_arity_from_name("HashSet", "HashSet::new_1"),
-            Some(1)
-        );
-        assert_eq!(
-            constructor_arity_from_name("Deque", "Deque::new_1_int"),
-            Some(1)
-        );
-    }
-
-    fn resolve_constructor_name_keeps_base_when_multiple_typed_overloads() {
-        let function_names = vec![
-            "Foo::new_1_int".to_string(),
-            "Foo::new_1_str".to_string(),
-        ];
-        let globals = HashMap::new();
-        let args = vec![Arg::Positional(Expr::Variable {
-            name: "x".to_string(),
-            line: 1,
-        })];
-        assert_eq!(
-            resolve_constructor_name("Foo", &args, &function_names, &globals, None),
-            "Foo::new_1"
-        );
     }
 }
 
@@ -919,7 +845,9 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
                 match arg {
                     Arg::Positional(expr) => expr::compile_expr(ctx, expr)?,
                     Arg::Named { value, .. } => expr::compile_expr(ctx, value)?,
-                    Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => expr::compile_expr(ctx, expr)?,
+                    Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                        expr::compile_expr(ctx, expr)?
+                    }
                 }
             }
             let ctor_name = format!("ValueError::new_{}", resolved_args.len());
@@ -1140,7 +1068,9 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
                         match &call_args[0] {
                             Arg::Positional(e) => expr::compile_expr(ctx, e)?,
                             Arg::Named { value, .. } => expr::compile_expr(ctx, value)?,
-                            Arg::UnpackObject(e) | Arg::UnpackArray(e) => expr::compile_expr(ctx, e)?,
+                            Arg::UnpackObject(e) | Arg::UnpackArray(e) => {
+                                expr::compile_expr(ctx, e)?
+                            }
                         }
                         let req_const = ctx.chunk.add_constant(required_keys_value);
                         ctx.chunk
@@ -1261,7 +1191,9 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
                         match &call_args[0] {
                             Arg::Positional(e) => expr::compile_expr(ctx, e)?,
                             Arg::Named { value, .. } => expr::compile_expr(ctx, value)?,
-                            Arg::UnpackObject(e) | Arg::UnpackArray(e) => expr::compile_expr(ctx, e)?,
+                            Arg::UnpackObject(e) | Arg::UnpackArray(e) => {
+                                expr::compile_expr(ctx, e)?
+                            }
                         }
                         let req_const = ctx.chunk.add_constant(required_keys_value);
                         ctx.chunk
@@ -1668,7 +1600,9 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
                     match arg {
                         Arg::Positional(expr) => expr::compile_expr(ctx, expr)?,
                         Arg::Named { value, .. } => expr::compile_expr(ctx, value)?,
-                        Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => expr::compile_expr(ctx, expr)?,
+                        Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                            expr::compile_expr(ctx, expr)?
+                        }
                     }
                 }
                 ctx.chunk
@@ -1682,9 +1616,12 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
 
         // If constructor not found by arity but we have named args: resolve via class_constructor (extends_table field-based constructor)
         if is_class_style_ctor {
-            let has_named = call_args
-                .iter()
-                .any(|a| matches!(a, Arg::Named { .. } | Arg::UnpackObject(_) | Arg::UnpackArray(_)));
+            let has_named = call_args.iter().any(|a| {
+                matches!(
+                    a,
+                    Arg::Named { .. } | Arg::UnpackObject(_) | Arg::UnpackArray(_)
+                )
+            });
             if has_named {
                 let ctor_info = ctx
                     .class_constructor
@@ -1707,7 +1644,9 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
                         match arg {
                             Arg::Positional(expr) => expr::compile_expr(ctx, expr)?,
                             Arg::Named { value, .. } => expr::compile_expr(ctx, value)?,
-                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => expr::compile_expr(ctx, expr)?,
+                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                expr::compile_expr(ctx, expr)?
+                            }
                         }
                     }
                     if let Some(&global_index) = ctx.scope.globals.get(&ctor_name) {
@@ -1760,10 +1699,11 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
         // Imported function whose signature the compiler does not know: bind named arguments at
         // runtime by the callee's parameter names (CallVariadic) instead of guessing an order here.
         // Same for a function held in a variable (lambda, `f = other_fn`), which is not a builtin.
-        let callee_is_user_value = ctx.scope.resolve_local(name).is_some()
-            || ctx.scope.globals.get(name).is_some_and(|&i| {
-                i >= crate::vm::globals::BUILTIN_GLOBAL_COUNT && i != usize::MAX
-            });
+        let callee_is_user_value =
+            ctx.scope.resolve_local(name).is_some()
+                || ctx.scope.globals.get(name).is_some_and(|&i| {
+                    i >= crate::vm::globals::BUILTIN_GLOBAL_COUNT && i != usize::MAX
+                });
         let bind_named_at_runtime = function_info.is_none()
             && (imported_from.is_some() || callee_is_user_value)
             && call_args.iter().any(|a| matches!(a, Arg::Named { .. }))
@@ -1810,21 +1750,63 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
             if let Some(type_name) = type_name_opt {
                 let is_type_literal = matches!(
                     type_name,
-                    "int" | "integer" | "str" | "string" | "bool" | "boolean" | "array" | "list"
-                        | "bytes" | "null" | "none" | "num" | "number" | "float" | "table"
-                        | "tuple" | "set" | "object" | "dict" | "dictionary" | "path" | "uuid"
-                        | "function" | "date" | "money" | "duration" | "enumerate"
-                        | "iterable" | "generator" | "ellipsis" | "column" | "window" | "image"
-                        | "figure" | "axis" | "plugin_opaque"
+                    "int"
+                        | "integer"
+                        | "str"
+                        | "string"
+                        | "bool"
+                        | "boolean"
+                        | "array"
+                        | "list"
+                        | "bytes"
+                        | "null"
+                        | "none"
+                        | "num"
+                        | "number"
+                        | "float"
+                        | "table"
+                        | "tuple"
+                        | "set"
+                        | "object"
+                        | "dict"
+                        | "dictionary"
+                        | "path"
+                        | "uuid"
+                        | "function"
+                        | "date"
+                        | "money"
+                        | "duration"
+                        | "enumerate"
+                        | "iterable"
+                        | "generator"
+                        | "ellipsis"
+                        | "column"
+                        | "window"
+                        | "image"
+                        | "figure"
+                        | "axis"
+                        | "plugin_opaque"
                 ) || type_name == "Table"
                     || ctx.scope.globals.get(type_name).is_some_and(|&idx| {
                         idx < crate::vm::globals::BUILTIN_GLOBAL_COUNT
                             && matches!(
                                 crate::vm::globals::builtin_global_name(idx),
                                 Some(
-                                    "int" | "float" | "bool" | "str" | "array" | "set" | "tuple"
-                                        | "table" | "Table" | "path" | "date" | "money"
-                                        | "duration" | "typeof" | "enum"
+                                    "int"
+                                        | "float"
+                                        | "bool"
+                                        | "str"
+                                        | "array"
+                                        | "set"
+                                        | "tuple"
+                                        | "table"
+                                        | "Table"
+                                        | "path"
+                                        | "date"
+                                        | "money"
+                                        | "duration"
+                                        | "typeof"
+                                        | "enum"
                                 )
                             )
                     });
@@ -1867,9 +1849,10 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
         let user_has_variadic = function::user_function_info_for_call(ctx, name)
             .map(|(_, f)| f.variadic_pos_index.is_some() || f.variadic_kw_index.is_some())
             .unwrap_or(false);
-        let needs_variadic_opcode = crate::compiler::natives::call_needs_variadic_opcode(&processed_args)
-            || user_has_variadic
-            || bind_named_at_runtime;
+        let needs_variadic_opcode =
+            crate::compiler::natives::call_needs_variadic_opcode(&processed_args)
+                || user_has_variadic
+                || bind_named_at_runtime;
 
         if needs_variadic_opcode {
             let mut pos_exprs: Vec<&Expr> = Vec::new();
@@ -1940,67 +1923,67 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
             ctx.chunk
                 .write_with_line(OpCode::CallVariadic(packed), *line);
         } else {
-        // Компилируем аргументы на стек
-        for arg in &processed_args {
-            match arg {
-                Arg::Positional(expr) => {
-                    expr::compile_expr(ctx, expr)?;
-                }
-                Arg::Named { value, .. } => {
-                    expr::compile_expr(ctx, value)?;
-                }
-                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
-                    expr::compile_expr(ctx, expr)?;
+            // Компилируем аргументы на стек
+            for arg in &processed_args {
+                match arg {
+                    Arg::Positional(expr) => {
+                        expr::compile_expr(ctx, expr)?;
+                    }
+                    Arg::Named { value, .. } => {
+                        expr::compile_expr(ctx, value)?;
+                    }
+                    Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                        expr::compile_expr(ctx, expr)?;
+                    }
                 }
             }
-        }
 
-        // Загружаем функцию: локальные → function_names (user-defined) → globals (builtins) → globals / новый слот
-        if let Some(local_index) = ctx.scope.resolve_local(name) {
-            // Локальная переменная содержит функцию
-            ctx.chunk
-                .write_with_line(OpCode::LoadLocal(local_index), *ctx.current_line);
-        } else if ctx.function_names.iter().any(|n| n == name) {
-            // Пользовательская функция найдена. Если у неё есть глобальный слот (main, __main__ и т.д.),
-            // используем LoadGlobal, чтобы брать значение из слота, установленного set_functions, и не
-            // полагаться на константный пул (избегаем путаницы с argv или другими глобалами).
-            if let Some(&global_index) = ctx.scope.globals.get(name) {
+            // Загружаем функцию: локальные → function_names (user-defined) → globals (builtins) → globals / новый слот
+            if let Some(local_index) = ctx.scope.resolve_local(name) {
+                // Локальная переменная содержит функцию
+                ctx.chunk
+                    .write_with_line(OpCode::LoadLocal(local_index), *ctx.current_line);
+            } else if ctx.function_names.iter().any(|n| n == name) {
+                // Пользовательская функция найдена. Если у неё есть глобальный слот (main, __main__ и т.д.),
+                // используем LoadGlobal, чтобы брать значение из слота, установленного set_functions, и не
+                // полагаться на константный пул (избегаем путаницы с argv или другими глобалами).
+                if let Some(&global_index) = ctx.scope.globals.get(name) {
+                    ctx.chunk.global_names.insert(global_index, name.clone());
+                    ctx.chunk
+                        .write_with_line(OpCode::LoadGlobal(global_index), *ctx.current_line);
+                } else {
+                    let function_index = ctx.function_names.iter().position(|n| n == name).unwrap();
+                    let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
+                    ctx.chunk
+                        .write_with_line(OpCode::Constant(constant_index), *ctx.current_line);
+                }
+            } else if !is_class_style_ctor && ctx.scope.globals.contains_key(name) {
+                // Для имён не PascalCase без пользовательского переопределения — встроенные
+                let &global_index = ctx.scope.globals.get(name).unwrap();
+                ctx.chunk.global_names.insert(global_index, name.clone());
+                ctx.chunk
+                    .write_with_line(OpCode::LoadGlobal(global_index), *ctx.current_line);
+            } else if let Some(global_index) = ensure_callable_global(ctx, name) {
+                // Глобальная переменная содержит функцию (встроенная, импорт или слот после import *)
                 ctx.chunk.global_names.insert(global_index, name.clone());
                 ctx.chunk
                     .write_with_line(OpCode::LoadGlobal(global_index), *ctx.current_line);
             } else {
-                let function_index = ctx.function_names.iter().position(|n| n == name).unwrap();
-                let constant_index = ctx.chunk.add_constant(Value::Function(function_index));
-                ctx.chunk
-                    .write_with_line(OpCode::Constant(constant_index), *ctx.current_line);
+                // Функция не найдена — ошибка на этапе компиляции
+                return Err(LangError::ParseError {
+                    message: format!("Undefined function: {}", name),
+                    line: *line,
+                    file: None,
+                });
             }
-        } else if !is_class_style_ctor && ctx.scope.globals.contains_key(name) {
-            // Для имён не PascalCase без пользовательского переопределения — встроенные
-            let &global_index = ctx.scope.globals.get(name).unwrap();
-            ctx.chunk.global_names.insert(global_index, name.clone());
-            ctx.chunk
-                .write_with_line(OpCode::LoadGlobal(global_index), *ctx.current_line);
-        } else if let Some(global_index) = ensure_callable_global(ctx, name) {
-            // Глобальная переменная содержит функцию (встроенная, импорт или слот после import *)
-            ctx.chunk.global_names.insert(global_index, name.clone());
-            ctx.chunk
-                .write_with_line(OpCode::LoadGlobal(global_index), *ctx.current_line);
-        } else {
-            // Функция не найдена — ошибка на этапе компиляции
-            return Err(LangError::ParseError {
-                message: format!("Undefined function: {}", name),
-                line: *line,
-                file: None,
-            });
-        }
 
-        // Вызываем функцию: при единственном **obj — CallWithUnpack(1), иначе Call(n)
-        if is_single_unpack {
-            ctx.chunk.write_with_line(OpCode::CallWithUnpack(1), *line);
-        } else {
-            ctx.chunk
-                .write_with_line(OpCode::Call(processed_args.len()), *line);
-        }
+            // Вызываем функцию: при единственном **obj — CallWithUnpack(1), иначе Call(n)
+            if is_single_unpack {
+                ctx.chunk.write_with_line(OpCode::CallWithUnpack(1), *line);
+            } else {
+                ctx.chunk
+                    .write_with_line(OpCode::Call(processed_args.len()), *line);
+            }
         }
 
         // Если нужно присвоить результат обратно в переменную
@@ -2043,5 +2026,77 @@ pub fn compile_call(ctx: &mut CompilationContext, expr: &Expr) -> Result<(), Lan
             line: expr.line(),
             file: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn resolve_constructor_name_uses_unique_typed_overload_when_arg_type_unknown() {
+        let function_names = vec!["Deque::new_1_int".to_string()];
+        let globals = HashMap::new();
+        let args = vec![Arg::Positional(Expr::Binary {
+            left: Box::new(Expr::Call {
+                name: "len".to_string(),
+                args: vec![Arg::Positional(Expr::Variable {
+                    name: "s".to_string(),
+                    line: 1,
+                })],
+                line: 1,
+            }),
+            op: crate::parser::ast::BinaryOpKind::Builtin(crate::lexer::TokenKind::Plus),
+            right: Box::new(Expr::Literal {
+                value: Value::Number(4.0),
+                line: 1,
+            }),
+            line: 1,
+        })];
+        assert_eq!(
+            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
+            "Deque::new_1_int"
+        );
+    }
+
+    #[test]
+    fn resolve_constructor_name_prefers_inferred_literal_type() {
+        let function_names = vec!["Deque::new_1".to_string(), "Deque::new_1_int".to_string()];
+        let globals = HashMap::new();
+        let args = vec![Arg::Positional(Expr::Literal {
+            value: Value::Number(4.0),
+            line: 1,
+        })];
+        assert_eq!(
+            resolve_constructor_name("Deque", &args, &function_names, &globals, None),
+            "Deque::new_1_int"
+        );
+    }
+
+    #[test]
+    fn constructor_arity_from_name_parses_typed_suffix() {
+        assert_eq!(
+            constructor_arity_from_name("HashSet", "HashSet::new_1"),
+            Some(1)
+        );
+        assert_eq!(
+            constructor_arity_from_name("Deque", "Deque::new_1_int"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn resolve_constructor_name_keeps_base_when_multiple_typed_overloads() {
+        let function_names = vec!["Foo::new_1_int".to_string(), "Foo::new_1_str".to_string()];
+        let globals = HashMap::new();
+        let args = vec![Arg::Positional(Expr::Variable {
+            name: "x".to_string(),
+            line: 1,
+        })];
+        assert_eq!(
+            resolve_constructor_name("Foo", &args, &function_names, &globals, None),
+            "Foo::new_1"
+        );
     }
 }

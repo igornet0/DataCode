@@ -4,7 +4,7 @@ This section contains basic examples for learning the fundamentals of the DataCo
 
 ## 📋 Contents
 
-### 1. `hello.dc` - Simple Example
+### 1. `00-hello.dc` - Simple Example
 **Description**: Demonstrates basic text output.
 
 **What you'll learn**:
@@ -13,10 +13,10 @@ This section contains basic examples for learning the fundamentals of the DataCo
 
 **Run**:
 ```bash
-datacode examples/en/01-basics/hello.dc
+datacode examples/en/01-basics/00-hello.dc
 ```
 
-### 2. `variables.dc` - Variables
+### 2. `01-variables.dc` - Variables
 **Description**: Demonstrates variable declaration and usage.
 
 **What you'll learn**:
@@ -26,10 +26,10 @@ datacode examples/en/01-basics/hello.dc
 
 **Run**:
 ```bash
-datacode examples/en/01-basics/variables.dc
+datacode examples/en/01-basics/01-variables.dc
 ```
 
-### 3. `arithmetic.dc` - Arithmetic Operations
+### 3. `02-arithmetic.dc` - Arithmetic Operations
 **Description**: Demonstrates mathematical operations.
 
 **What you'll learn**:
@@ -39,10 +39,10 @@ datacode examples/en/01-basics/variables.dc
 
 **Run**:
 ```bash
-datacode examples/en/01-basics/arithmetic.dc
+datacode examples/en/01-basics/02-arithmetic.dc
 ```
 
-### 4. `strings.dc` - Working with Strings
+### 4. `03-strings.dc` - Working with Strings
 **Description**: Demonstrates string operations.
 
 **What you'll learn**:
@@ -52,10 +52,10 @@ datacode examples/en/01-basics/arithmetic.dc
 
 **Run**:
 ```bash
-datacode examples/en/01-basics/strings.dc
+datacode examples/en/01-basics/03-strings.dc
 ```
 
-### 5. `global_local.dc` - Global and Local Variables
+### 5. `04-global_local.dc` - Global and Local Variables
 **Description**: Demonstrates global and local variable scope.
 
 **What you'll learn**:
@@ -65,10 +65,10 @@ datacode examples/en/01-basics/strings.dc
 
 **Run**:
 ```bash
-datacode examples/en/01-basics/global_local.dc
+datacode examples/en/01-basics/04-global_local.dc
 ```
 
-### 6. `classes.dc` - Working with Classes
+### 6. `05-classes.dc` - Working with Classes
 **Description**: Demonstrates class declaration, constructors, fields and methods.
 
 **What you'll learn**:
@@ -78,10 +78,10 @@ datacode examples/en/01-basics/global_local.dc
 
 **Run**:
 ```bash
-datacode examples/en/01-basics/classes.dc
+datacode examples/en/01-basics/05-classes.dc
 ```
 
-### 7. `inheritance.dc` - Class Inheritance
+### 7. `06-inheritance.dc` - Class Inheritance
 **Description**: Demonstrates child classes, `super`, and access to inherited/protected fields.
 
 **What you'll learn**:
@@ -91,7 +91,7 @@ datacode examples/en/01-basics/classes.dc
 
 **Run**:
 ```bash
-datacode examples/en/01-basics/inheritance.dc
+datacode examples/en/01-basics/06-inheritance.dc
 ```
 
 ## 🎯 Concepts Covered

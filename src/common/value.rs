@@ -6,11 +6,11 @@ use crate::common::set_map::SetMap;
 use crate::common::table::Table;
 use crate::common::value_host_types::{
     Archive, Axis, DataSource, DataSourceResponse, DatabaseCluster, DatabaseEngine, Figure,
-    HttpResponse, Image, PlotWindowHandle, WebElement, WebPage,
+    HttpResponse, Image, PlotWindowHandle,
 };
-use chrono::{DateTime, Duration, FixedOffset};
 use crate::common::value_store::{ObjectProjectionKind, ValueId};
 use crate::common::TaggedValue;
+use chrono::{DateTime, Duration, FixedOffset};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -191,8 +191,6 @@ pub enum Value {
     DataSource(Rc<RefCell<DataSource>>),
     DataSourceResponse(Rc<RefCell<DataSourceResponse>>),
     HttpResponse(Rc<RefCell<HttpResponse>>),
-    WebPage(Rc<RefCell<WebPage>>),
-    WebElement(Rc<RefCell<WebElement>>),
     Enumerate {
         data: Rc<RefCell<Vec<Value>>>,
         start: i64,
@@ -554,9 +552,7 @@ impl Clone for IterableInner {
                 index: 0,
             },
             Self::TableColumn {
-                table,
-                column_name,
-                ..
+                table, column_name, ..
             } => Self::TableColumn {
                 table: table.clone(),
                 column_name: column_name.clone(),
@@ -609,11 +605,7 @@ impl Clone for IterableInner {
                 text: text.clone(),
                 index: 0,
             },
-            Self::Range {
-                current,
-                end,
-                step,
-            } => Self::Range {
+            Self::Range { current, end, step } => Self::Range {
                 current: *current,
                 end: *end,
                 step: *step,
@@ -755,12 +747,9 @@ impl std::fmt::Debug for Value {
                 Value::Path(p) => f.debug_tuple("Path").field(p).finish(),
                 Value::Uuid(hi, lo) => f.debug_tuple("Uuid").field(hi).field(lo).finish(),
                 Value::Date(d) => write!(f, "Date({})", d.to_rfc3339()),
-                Value::Duration(d) => write!(
-                    f,
-                    "Duration({}.{:09}s)",
-                    d.num_seconds(),
-                    d.subsec_nanos()
-                ),
+                Value::Duration(d) => {
+                    write!(f, "Duration({}.{:09}s)", d.num_seconds(), d.subsec_nanos())
+                }
                 Value::Table(t) => f.debug_tuple("Table").field(&t.borrow()).finish(),
                 Value::Set(s) => f
                     .debug_struct("Set")
@@ -801,15 +790,6 @@ impl std::fmt::Debug for Value {
                     f.debug_tuple("DataSourceResponse").finish_non_exhaustive()
                 }
                 Value::HttpResponse(_) => f.debug_tuple("HttpResponse").finish_non_exhaustive(),
-                Value::WebPage(p) => f
-                    .debug_struct("WebPage")
-                    .field("id", &p.borrow().id)
-                    .field("closed", &p.borrow().closed)
-                    .finish(),
-                Value::WebElement(e) => f
-                    .debug_struct("WebElement")
-                    .field("selector", &e.borrow().selector)
-                    .finish(),
                 Value::Enumerate { data, start } => f
                     .debug_struct("Enumerate")
                     .field("data", &data.borrow())
@@ -922,24 +902,24 @@ fn try_sqenum_member_eq(a: &Value, b: &Value) -> Option<bool> {
             let a_mem = a_sv.is_some();
             let b_mem = b_sv.is_some();
             if let (Some(v1), Some(v2)) = (a_sv, b_sv) {
-                let c1 = ak.str_key_get(crate::database_engine::sqenum::KEY_ENUM_CLASS).and_then(
-                    |v| {
+                let c1 = ak
+                    .str_key_get(crate::database_engine::sqenum::KEY_ENUM_CLASS)
+                    .and_then(|v| {
                         if let Value::Object(o) = v {
                             Some(o)
                         } else {
                             None
                         }
-                    },
-                );
-                let c2 = bk.str_key_get(crate::database_engine::sqenum::KEY_ENUM_CLASS).and_then(
-                    |v| {
+                    });
+                let c2 = bk
+                    .str_key_get(crate::database_engine::sqenum::KEY_ENUM_CLASS)
+                    .and_then(|v| {
                         if let Value::Object(o) = v {
                             Some(o)
                         } else {
                             None
                         }
-                    },
-                );
+                    });
                 if let (Some(c1), Some(c2)) = (c1, c2) {
                     return Some(Rc::ptr_eq(c1, c2) && v1 == v2);
                 }
@@ -1171,8 +1151,6 @@ impl PartialEq for Value {
             (Value::DataSource(a), Value::DataSource(b)) => Rc::ptr_eq(a, b),
             (Value::DataSourceResponse(a), Value::DataSourceResponse(b)) => Rc::ptr_eq(a, b),
             (Value::HttpResponse(a), Value::HttpResponse(b)) => Rc::ptr_eq(a, b),
-            (Value::WebPage(a), Value::WebPage(b)) => Rc::ptr_eq(a, b),
-            (Value::WebElement(a), Value::WebElement(b)) => Rc::ptr_eq(a, b),
             (Value::Enumerate { data: a, start: sa }, Value::Enumerate { data: b, start: sb }) => {
                 Rc::ptr_eq(a, b) && sa == sb
             }
@@ -1274,9 +1252,10 @@ impl Value {
                     false
                 }
             }
-            Value::ColumnsReference { table, column_names } => {
-                !table.borrow().is_empty() && column_names.len() >= 2
-            }
+            Value::ColumnsReference {
+                table,
+                column_names,
+            } => !table.borrow().is_empty() && column_names.len() >= 2,
             Value::PluginOpaque { .. } => true,
             Value::Window(_) => true,
             Value::Image(_) => true,
@@ -1288,8 +1267,6 @@ impl Value {
             Value::DataSource(_) => true,
             Value::DataSourceResponse(r) => !r.borrow().body.is_empty(),
             Value::HttpResponse(r) => r.borrow().ok,
-            Value::WebPage(p) => !p.borrow().closed,
-            Value::WebElement(_) => true,
             Value::Enumerate { data, .. } => !data.borrow().is_empty(),
             Value::Iterable(_) => true,
             Value::ByteBuffer(b) => b.len > 0,
@@ -1336,7 +1313,7 @@ impl Value {
             Value::NativeFunction(_) => "<native function>".to_string(),
             Value::Path(p) => {
                 // Files in the session folder: always the short `./…` form.
-                if let Some(shown) = crate::websocket::session_ve::display_if_inside(p) {
+                if let Some(shown) = crate::infra::websocket::session_ve::display_if_inside(p) {
                     return shown;
                 }
                 if crate::dcp::dcp_vfs_active() {
@@ -1345,7 +1322,7 @@ impl Value {
                     }
                 }
                 // В режиме --use-ve показываем относительные пути
-                use crate::websocket::{get_use_ve, get_user_session_path};
+                use crate::infra::runtime_state::{get_use_ve, get_user_session_path};
                 if get_use_ve() {
                     if let Some(session_path) = get_user_session_path() {
                         // Канонизируем оба пути для корректного сравнения
@@ -1461,11 +1438,9 @@ impl Value {
                             .collect();
                         format!("{{{}}}", pairs.join(", "))
                     }
-                    ObjectKind::Bucket(b) => format!(
-                        "<dict entries={} frozen={}>",
-                        b.len(),
-                        b.is_frozen()
-                    ),
+                    ObjectKind::Bucket(b) => {
+                        format!("<dict entries={} frozen={}>", b.len(), b.is_frozen())
+                    }
                     ObjectKind::Inline(entries) => {
                         let pairs: Vec<String> = entries
                             .iter()
@@ -1555,14 +1530,6 @@ impl Value {
             Value::HttpResponse(r) => {
                 let resp = r.borrow();
                 format!("<http_response: {} {}>", resp.status, resp.url)
-            }
-            Value::WebPage(p) => {
-                let page = p.borrow();
-                format!("<web_page: id={} closed={}>", page.id, page.closed)
-            }
-            Value::WebElement(e) => {
-                let el = e.borrow();
-                format!("<web_element: {}>", el.selector)
             }
             Value::Uuid(hi, lo) => {
                 let hi_b = hi.to_be_bytes();
@@ -1751,8 +1718,6 @@ impl Clone for Value {
             Value::DataSource(ds) => Value::DataSource(ds.clone()),
             Value::DataSourceResponse(r) => Value::DataSourceResponse(r.clone()),
             Value::HttpResponse(r) => Value::HttpResponse(r.clone()),
-            Value::WebPage(p) => Value::WebPage(p.clone()),
-            Value::WebElement(e) => Value::WebElement(e.clone()),
             Value::Enumerate { data, start } => Value::Enumerate {
                 data: data.clone(),
                 start: *start,

@@ -1,0 +1,24 @@
+# Browser options: stealth, headless, profile, viewport (requires DataWeb)
+#
+# Only `profile` and `viewport` currently change how the Servo session starts;
+# `stealth`, `headless`, `locale` and `timezone` are accepted for API
+# compatibility with the historical browser API.
+
+from web import browser
+
+# Options as named arguments
+page = browser.open("https://httpbin.org/html", stealth=true, headless=true)
+page.wait_for("h1", 30)
+print("text:", page.text("h1"))
+page.close()
+
+# Options as a single object, plus a persistent profile and viewport
+page = browser.open("https://httpbin.org/html", options={
+    stealth: true,
+    headless: true,
+    profile: "./.datacode_browser_profile",
+    viewport: [1280, 720]
+})
+page.wait_for("h1", 30)
+print("text:", page.text("h1"))
+page.close()

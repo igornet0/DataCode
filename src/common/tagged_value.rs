@@ -74,9 +74,7 @@ impl TaggedValue {
     #[inline]
     pub fn try_from_int_iv(iv: IntValue) -> Option<Self> {
         Some(match iv {
-            IntValue::Finite(n)
-                if n >= i32::MIN as i64 && n <= i32::MAX as i64 =>
-            {
+            IntValue::Finite(n) if n >= i32::MIN as i64 && n <= i32::MAX as i64 => {
                 Self::from_i32(n as i32)
             }
             IntValue::PosInfinity => Self::int_pos_inf(),

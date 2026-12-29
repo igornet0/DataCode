@@ -1,5 +1,5 @@
 # Restrict DCP execute sandbox + custom JSON routes
-from websocket import configure, disable_builtin
+from websocket import configure, disable_builtin, ws_route
 
 configure({"execute_policy": "restricted"})
 

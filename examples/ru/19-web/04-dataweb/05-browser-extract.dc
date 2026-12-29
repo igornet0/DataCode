@@ -1,0 +1,41 @@
+# Чтение DOM и извлечение структурированных данных (нужен DataWeb)
+#
+# `find` возвращает WebElement, `find_all` — массив элементов.
+# `net.data.extract` превращает WebPage в записи.
+
+from web import browser
+from net import data
+
+CATALOGUE = "https://books.toscrape.com/"
+
+page = browser.open(CATALOGUE, true)
+page.wait_for(".product_pod", 30)
+
+# Один элемент: text(), html(), attr(name), attributes
+first = page.find(".product_pod")
+print("текст первого:", first.text())
+print("длина html:", len(first.html()))
+print("class:", first.attr("class"))
+print("атрибуты:", first.attributes)
+
+# Все подходящие элементы
+cards = page.find_all(".product_pod")
+print("карточек на странице:", len(cards))
+for card in cards[:3] {
+    print("-", card.text())
+}
+
+# Структурированное извлечение: селектор -> поля
+books = data.extract(page, ".product_pod", {
+    title: { selector: "h3 a", attribute: "title" },
+    price: ".price_color",
+    link: { selector: "h3 a", attribute: "href" }
+})
+print("записей:", len(books))
+print("первая запись:", books[0])
+
+table top5 = data.table(books[:5])
+print(top5)
+
+page.close()
+print("готово")

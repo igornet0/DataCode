@@ -20,12 +20,11 @@ pub fn compile_while(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(), La
         ctx.labels
             .mark_label(loop_start_label, ctx.chunk.code.len());
 
-        let use_heap_empty_peephole =
-            if let Expr::Variable { name, .. } = condition {
-                ctx.scope.resolve_local(name)
-            } else {
-                None
-            };
+        let use_heap_empty_peephole = if let Expr::Variable { name, .. } = condition {
+            ctx.scope.resolve_local(name)
+        } else {
+            None
+        };
 
         if let Some(slot) = use_heap_empty_peephole {
             ctx.labels.emit_local_heap_array_empty_jump(

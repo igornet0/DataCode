@@ -19,9 +19,7 @@ pub struct CachedModule {
 /// On Windows, paths are normalized to lowercase for case-insensitive dedup.
 #[inline]
 pub fn canonical_module_cache_key(path: &Path) -> PathBuf {
-    let canonical = path
-        .canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf());
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     #[cfg(windows)]
     {
         PathBuf::from(canonical.to_string_lossy().to_lowercase())

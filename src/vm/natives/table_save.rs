@@ -14,14 +14,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 fn save_error(msg: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(msg.into());
+    crate::infra::runtime_state::set_native_error(msg.into());
     Value::Null
 }
 
 fn check_fs_write() -> Result<(), String> {
     // In a session writes are confined to the session folder: the ws_app.dc
     // `allow_write` switch decides, not the system fs.write permission.
-    if crate::websocket::client_sandbox_active() {
+    if crate::infra::runtime_state::client_sandbox_active() {
         return crate::file_io::ensure_write_allowed();
     }
     let Some(ptr) = current_vm_ptr() else {
@@ -31,10 +31,7 @@ fn check_fs_write() -> Result<(), String> {
     if vm.can_system_permission(PermissionPolicy::FS_WRITE) {
         Ok(())
     } else {
-        Err(format!(
-            "permission denied: {}",
-            PermissionPolicy::FS_WRITE
-        ))
+        Err(format!("permission denied: {}", PermissionPolicy::FS_WRITE))
     }
 }
 
@@ -89,8 +86,7 @@ fn tables_same_content(a: &Table, b: &Table) -> bool {
 }
 
 fn table_matches_binding(candidate: &Rc<RefCell<Table>>, target: &Rc<RefCell<Table>>) -> bool {
-    Rc::ptr_eq(candidate, target)
-        || tables_same_content(&candidate.borrow(), &target.borrow())
+    Rc::ptr_eq(candidate, target) || tables_same_content(&candidate.borrow(), &target.borrow())
 }
 
 fn heavy_index_of_value_id(
@@ -137,9 +133,7 @@ fn binding_name_for_table(table_rc: &Rc<RefCell<Table>>) -> Option<String> {
     if let Some(name) = table_rc.borrow().name.clone().filter(|n| !n.is_empty()) {
         return Some(name);
     }
-    let Some(ptr) = current_vm_ptr() else {
-        return None;
-    };
+    let ptr = current_vm_ptr()?;
     let vm = unsafe { &mut *ptr };
     let global_len = vm.get_globals().len();
     let global_name_map: std::collections::BTreeMap<usize, String> = vm
@@ -149,10 +143,9 @@ fn binding_name_for_table(table_rc: &Rc<RefCell<Table>>) -> Option<String> {
         .map(|(i, n)| (*i, n.clone()))
         .collect();
 
-    let name_for_index =
-        |index: usize, names: &std::collections::BTreeMap<usize, String>| -> Option<String> {
-            names.get(&index).cloned()
-        };
+    let name_for_index = |index: usize,
+                          names: &std::collections::BTreeMap<usize, String>|
+     -> Option<String> { names.get(&index).cloned() };
 
     let mut sole_table_name: Option<String> = None;
     let mut table_global_count = 0usize;
@@ -246,9 +239,7 @@ pub fn native_table_save_sqlite(args: &[Value]) -> Value {
     let table_name = match binding_name_for_table(table_rc) {
         Some(n) => n,
         None => {
-            return save_error(
-                "save_sqlite: table has no name; assign table to a variable first",
-            );
+            return save_error("save_sqlite: table has no name; assign table to a variable first");
         }
     };
     let path = match resolve_output_path(&args[1], "sqlite") {

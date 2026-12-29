@@ -50,10 +50,7 @@ fn alias_typed_constructor_to_base_slot(
         return;
     }
     let rid = globals[base_idx].resolve_to_value_id(value_store);
-    if !matches!(
-        load_value(rid, value_store, heavy_store),
-        Value::Null
-    ) {
+    if !matches!(load_value(rid, value_store, heavy_store), Value::Null) {
         return;
     }
     globals[base_idx] = GlobalSlot::Heap(updated_id);
@@ -157,13 +154,22 @@ fn ensure_module_loaded(
             heavy_store,
         )?;
         loaded_modules.insert(module_name.to_string());
+        unsafe {
+            (*vm_ptr).record_builtin_module(module_name);
+        }
         return Ok(());
+    }
+    // Optional external modules are provided by native plugins (for example
+    // DataWeb owns `web.browser`) and must never fall back to a local file or a
+    // built-in implementation.
+    if modules::is_optional_module(module_name) {
+        return Err(modules::optional_module_missing_error(module_name, line));
     }
     // `.dc` files and packages are program modules (`program_modules::import_dc_module`); what
     // is left here is a native plugin module.
     let base_path =
         unsafe { (*vm_ptr).get_base_path() }.or_else(crate::vm::file_import::get_base_path);
-    if let Ok((module_object, sidecar)) = crate::vm::native_loader::try_load_native_module(
+    if let Ok((module_object, mut sidecar)) = crate::vm::native_loader::try_load_native_module(
         module_name,
         base_path.as_deref(),
         natives.len(),
@@ -171,13 +177,15 @@ fn ensure_module_loaded(
         loaded_native_libraries,
         Some(unsafe { (*vm_ptr).get_abi_native_export_names_mut() }),
     ) {
+        let module_exports = module_object.clone();
         unsafe {
             (*vm_ptr).register_plugin_native_indices_from_module(
                 module_name,
                 &module_object,
                 sidecar.plugin_hooks.as_ref(),
+                &sidecar.opaque_types,
             );
-            (*vm_ptr).merge_abi_export_param_meta(sidecar.export_param_meta);
+            (*vm_ptr).merge_abi_export_param_meta(std::mem::take(&mut sidecar.export_param_meta));
         }
         let module_value = Value::legacy_object(module_object);
         let id = store_value(module_value, value_store, heavy_store);
@@ -194,6 +202,14 @@ fn ensure_module_loaded(
             global_names.insert(idx, module_name.to_string());
         }
         loaded_modules.insert(module_name.to_string());
+        unsafe {
+            (*vm_ptr).record_native_module(
+                module_name,
+                &module_exports,
+                &sidecar,
+                crate::vm::module_registry::ModuleSource::Native,
+            );
+        }
         return Ok(());
     }
     Err(LangError::runtime_error(
@@ -246,6 +262,12 @@ pub(crate) fn handle_import(
 
     if loaded_modules.contains(&module_name) {
         return Ok(VMStatus::Continue);
+    }
+    // Optional external module (provided at startup by a native plugin, e.g.
+    // DataWeb -> `web.browser`). Distinguish it from built-ins and from local
+    // `.dc` modules so a missing plugin yields a clear install hint.
+    if modules::is_optional_module(&module_name) {
+        return Err(modules::optional_module_missing_error(&module_name, line));
     }
     if !modules::is_known_module(&module_name) {
         use crate::vm::program_modules::{self as pm, DcImport};
@@ -340,7 +362,25 @@ pub(crate) fn handle_import_from(
     };
     let module_name = ops.module_name;
     let items_array = ops.items_array;
-    if !modules::is_known_module(&module_name) {
+    // The optional external `web` module is backed by DataWeb only. Report a
+    // clear install hint instead of silently loading a local `web.dc`.
+    if modules::is_optional_module(&module_name) && !loaded_modules.contains(&module_name) {
+        let error = ExceptionHandler::runtime_error(
+            &frames,
+            modules::optional_module_missing_message(&module_name),
+            line,
+        );
+        return ExceptionHandler::handle_exception_vm(
+            stack,
+            frames,
+            exception_handlers,
+            error,
+            value_store,
+            heavy_store,
+        );
+    }
+    // Optional external modules are never resolved as local `.dc` files.
+    if !modules::is_known_module(&module_name) && !modules::is_optional_module(&module_name) {
         use crate::vm::program_modules::{self as pm, DcImport};
         match pm::import_dc_module(
             &module_name,
@@ -361,7 +401,9 @@ pub(crate) fn handle_import_from(
                         _ => None,
                     })
                     .collect();
-                if let Err(msg) = pm::bind_from(id, &module_name, &items, globals, global_names, vm_ptr) {
+                if let Err(msg) =
+                    pm::bind_from(id, &module_name, &items, globals, global_names, vm_ptr)
+                {
                     let error = ExceptionHandler::runtime_error(&frames, msg, line);
                     return ExceptionHandler::handle_exception_vm(
                         stack,
@@ -377,14 +419,15 @@ pub(crate) fn handle_import_from(
                 let binds_module_name = items.iter().any(|it| {
                     it == "*" || it.split_once(':').map(|(_, d)| d).unwrap_or(it) == module_name
                 });
-                let slot_free = crate::vm::global_utils::global_index_by_name(global_names, &module_name)
-                    .filter(|i| *i < globals.len())
-                    .map(|i| {
-                        let id = globals[i].resolve_to_value_id(value_store);
-                        id == crate::common::value_store::NULL_VALUE_ID
-                            || id == crate::common::value_store::UNSET_GLOBAL_ID
-                    })
-                    .unwrap_or(false);
+                let slot_free =
+                    crate::vm::global_utils::global_index_by_name(global_names, &module_name)
+                        .filter(|i| *i < globals.len())
+                        .map(|i| {
+                            let id = globals[i].resolve_to_value_id(value_store);
+                            id == crate::common::value_store::NULL_VALUE_ID
+                                || id == crate::common::value_store::UNSET_GLOBAL_ID
+                        })
+                        .unwrap_or(false);
                 if !binds_module_name && slot_free {
                     let obj = pm::namespace_object(id, value_store, heavy_store, vm_ptr);
                     pm::bind_current(globals, global_names, &module_name, GlobalSlot::Heap(obj));
@@ -433,6 +476,11 @@ pub(crate) fn handle_import_from(
                 heavy_store,
             )?;
             loaded_modules.insert(module_name.clone());
+            // Record built-in metadata when a VM lazily registers a module that
+            // was not registered by `register_all_builtin_modules`.
+            unsafe {
+                (*vm_ptr).record_builtin_module(&module_name);
+            }
         } else {
             use crate::vm::file_import;
             let base_path =
@@ -492,22 +540,22 @@ pub(crate) fn handle_import_from(
                         loaded_native_libraries,
                         Some(unsafe { (*vm_ptr).get_abi_native_export_names_mut() }),
                     ) {
-                        Ok((module_object, sidecar)) => {
+                        Ok((module_object, mut sidecar)) => {
+                            let module_exports = module_object.clone();
                             unsafe {
                                 (*vm_ptr).register_plugin_native_indices_from_module(
                                     &module_name,
                                     &module_object,
                                     sidecar.plugin_hooks.as_ref(),
+                                    &sidecar.opaque_types,
                                 );
-                                (*vm_ptr)
-                                    .merge_abi_export_param_meta(sidecar.export_param_meta);
+                                (*vm_ptr).merge_abi_export_param_meta(std::mem::take(
+                                    &mut sidecar.export_param_meta,
+                                ));
                             }
-                            let module_value =
-                                Value::legacy_object(module_object);
+                            let module_value = Value::legacy_object(module_object);
                             let id = store_value(module_value, value_store, heavy_store);
-                            if let Some(idx) =
-                                global_index_by_name(global_names, &module_name)
-                            {
+                            if let Some(idx) = global_index_by_name(global_names, &module_name) {
                                 if Some(idx) != argv_slot_import {
                                     if idx < globals.len() {
                                         globals[idx] = GlobalSlot::Heap(id);
@@ -527,6 +575,14 @@ pub(crate) fn handle_import_from(
                                 global_names.insert(idx, module_name.clone());
                             }
                             loaded_modules.insert(module_name.clone());
+                            unsafe {
+                                (*vm_ptr).record_native_module(
+                                    &module_name,
+                                    &module_exports,
+                                    &sidecar,
+                                    crate::vm::module_registry::ModuleSource::Native,
+                                );
+                            }
                         }
                         Err(_) => {
                             let error = ExceptionHandler::runtime_error_with_source(
@@ -671,7 +727,10 @@ pub(crate) fn handle_import_from(
     let module_object = module_object_rc.borrow().clone();
     for item_value in &items_array {
         if let Value::String(ref item_str) = item_value {
-            if item_str != "*" && !item_str.contains(':') && !module_object.str_key_contains(item_str) {
+            if item_str != "*"
+                && !item_str.contains(':')
+                && !module_object.str_key_contains(item_str)
+            {
                 let mut avail: Vec<_> = module_object
                     .str_key_pairs()
                     .into_iter()
@@ -848,7 +907,11 @@ pub(crate) fn handle_import_from(
         );
         debug_println!(
             "[DEBUG ImportFrom] Доступные ключи в модуле: {:?}",
-            module_object.str_key_pairs().into_iter().map(|(k, _)| k).collect::<Vec<_>>()
+            module_object
+                .str_key_pairs()
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
         );
 
         debug_println!(

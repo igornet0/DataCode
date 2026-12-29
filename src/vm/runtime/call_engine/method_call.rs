@@ -28,7 +28,10 @@ pub fn prepare_method_args(
         let rest_ok = variadic
             || (after_inject <= function.arity
                 && (after_inject == function.arity
-                    || crate::vm::call_defaults::trailing_defaults_available(function, after_inject)));
+                    || crate::vm::call_defaults::trailing_defaults_available(
+                        function,
+                        after_inject,
+                    )));
         if rest_ok {
             let this_val = &args[0];
             let class_val = match this_val {

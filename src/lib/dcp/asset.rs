@@ -17,18 +17,16 @@ pub fn normalize_asset_path(rel_path: &str) -> Result<String, DcpError> {
     }
 
     let normalized = trimmed.replace('\\', "/");
-    let normalized = normalized
-        .split('/')
-        .fold(String::new(), |mut acc, part| {
-            if part.is_empty() || part == "." {
-                return acc;
-            }
-            if !acc.is_empty() {
-                acc.push('/');
-            }
-            acc.push_str(part);
-            acc
-        });
+    let normalized = normalized.split('/').fold(String::new(), |mut acc, part| {
+        if part.is_empty() || part == "." {
+            return acc;
+        }
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(part);
+        acc
+    });
 
     if normalized.is_empty() {
         return Err(DcpError::InvalidPath(format!(

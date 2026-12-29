@@ -6,7 +6,9 @@ use crate::database_engine::engine::DatabaseEngine;
 use crate::database_engine::introspection;
 use crate::database_engine::sqenum;
 use crate::vm::globals;
-use crate::vm::natives::utils::{call_user_function, invoke_value_callable, resolve_global_by_name};
+use crate::vm::natives::utils::{
+    call_user_function, invoke_value_callable, resolve_global_by_name,
+};
 use crate::vm::vm::current_vm_ptr;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -96,13 +98,17 @@ fn get_cluster_mut(args: &[Value]) -> Option<std::cell::RefMut<'_, DatabaseClust
 /// Creates a database engine. URL scheme determines backend (sqlite:// for SQLite).
 pub fn native_engine(args: &[Value]) -> Value {
     if args.is_empty() {
-        crate::websocket::set_native_error("database.engine requires url argument".to_string());
+        crate::infra::runtime_state::set_native_error(
+            "database.engine requires url argument".to_string(),
+        );
         return Value::Null;
     }
     let url = match get_string(&args[0]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error("database.engine: url must be a string".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "database.engine: url must be a string".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -125,7 +131,7 @@ pub fn native_engine(args: &[Value]) -> Value {
     ) {
         Ok(engine) => Value::DatabaseEngine(Rc::new(RefCell::new(engine))),
         Err(e) => {
-            crate::websocket::set_native_error(format!("database.engine: {}", e));
+            crate::infra::runtime_state::set_native_error(format!("database.engine: {}", e));
             Value::Null
         }
     }
@@ -134,13 +140,13 @@ pub fn native_engine(args: &[Value]) -> Value {
 /// connect() - returns connection (for SQLite, same as engine)
 pub fn native_engine_connect(args: &[Value]) -> Value {
     if args.is_empty() {
-        crate::websocket::set_native_error("engine.connect requires engine".to_string());
+        crate::infra::runtime_state::set_native_error("engine.connect requires engine".to_string());
         return Value::Null;
     }
     match &args[0] {
         Value::DatabaseEngine(rc) => Value::DatabaseEngine(Rc::clone(rc)),
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "engine.connect: first argument must be a database engine".to_string(),
             );
             Value::Null
@@ -151,7 +157,7 @@ pub fn native_engine_connect(args: &[Value]) -> Value {
 /// execute(sql, params?) - execute SQL, return row count
 pub fn native_engine_execute(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.execute requires (engine, sql [, params])".to_string(),
         );
         return Value::Null;
@@ -159,7 +165,9 @@ pub fn native_engine_execute(args: &[Value]) -> Value {
     let sql = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error("engine.execute: sql must be a string".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "engine.execute: sql must be a string".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -168,7 +176,7 @@ pub fn native_engine_execute(args: &[Value]) -> Value {
     let mut engine_ref = match get_engine_mut(args) {
         Some(r) => r,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "engine.execute: first argument must be a database engine".to_string(),
             );
             return Value::Null;
@@ -178,7 +186,7 @@ pub fn native_engine_execute(args: &[Value]) -> Value {
     match engine_ref.execute(&sql, &params) {
         Ok(count) => Value::Number(count as f64),
         Err(e) => {
-            crate::websocket::set_native_error(format!("engine.execute: {}", e));
+            crate::infra::runtime_state::set_native_error(format!("engine.execute: {}", e));
             Value::Null
         }
     }
@@ -187,7 +195,7 @@ pub fn native_engine_execute(args: &[Value]) -> Value {
 /// query(sql, params?) - execute SELECT, return Table
 pub fn native_engine_query(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.query requires (engine, sql [, params])".to_string(),
         );
         return Value::Null;
@@ -195,7 +203,9 @@ pub fn native_engine_query(args: &[Value]) -> Value {
     let sql = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error("engine.query: sql must be a string".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "engine.query: sql must be a string".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -204,7 +214,7 @@ pub fn native_engine_query(args: &[Value]) -> Value {
     let mut engine_ref = match get_engine_mut(args) {
         Some(r) => r,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "engine.query: first argument must be a database engine".to_string(),
             );
             return Value::Null;
@@ -214,7 +224,7 @@ pub fn native_engine_query(args: &[Value]) -> Value {
     match engine_ref.query(&sql, &params) {
         Ok(table) => Value::Table(Rc::new(RefCell::new(table))),
         Err(e) => {
-            crate::websocket::set_native_error(format!("engine.query: {}", e));
+            crate::infra::runtime_state::set_native_error(format!("engine.query: {}", e));
             Value::Null
         }
     }
@@ -234,7 +244,7 @@ where
     let mut engine = match get_engine_mut(args) {
         Some(e) => e,
         None => {
-            crate::websocket::set_native_error(format!(
+            crate::infra::runtime_state::set_native_error(format!(
                 "engine.{}: first argument must be a database engine",
                 method
             ));
@@ -244,7 +254,7 @@ where
     match f(&mut engine) {
         Ok(v) => v,
         Err(e) => {
-            crate::websocket::set_native_error(format!("engine.{}: {}", method, e));
+            crate::infra::runtime_state::set_native_error(format!("engine.{}: {}", method, e));
             Value::Null
         }
     }
@@ -276,7 +286,7 @@ pub fn native_engine_views(args: &[Value]) -> Value {
 /// columns(table, schema?) — column metadata for a relation.
 pub fn native_engine_columns(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.columns requires (engine, table [, schema])".to_string(),
         );
         return Value::Null;
@@ -284,7 +294,9 @@ pub fn native_engine_columns(args: &[Value]) -> Value {
     let table = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error("engine.columns: table must be a string".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "engine.columns: table must be a string".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -299,7 +311,7 @@ pub fn native_engine_columns(args: &[Value]) -> Value {
 /// indexes(table, schema?)
 pub fn native_engine_indexes(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.indexes requires (engine, table [, schema])".to_string(),
         );
         return Value::Null;
@@ -307,7 +319,9 @@ pub fn native_engine_indexes(args: &[Value]) -> Value {
     let table = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error("engine.indexes: table must be a string".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "engine.indexes: table must be a string".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -322,7 +336,7 @@ pub fn native_engine_indexes(args: &[Value]) -> Value {
 /// primary_key(table, schema?)
 pub fn native_engine_primary_key(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.primary_key requires (engine, table [, schema])".to_string(),
         );
         return Value::Null;
@@ -330,7 +344,7 @@ pub fn native_engine_primary_key(args: &[Value]) -> Value {
     let table = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "engine.primary_key: table must be a string".to_string(),
             );
             return Value::Null;
@@ -347,7 +361,7 @@ pub fn native_engine_primary_key(args: &[Value]) -> Value {
 /// foreign_keys(table, schema?)
 pub fn native_engine_foreign_keys(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.foreign_keys requires (engine, table [, schema])".to_string(),
         );
         return Value::Null;
@@ -355,7 +369,7 @@ pub fn native_engine_foreign_keys(args: &[Value]) -> Value {
     let table = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "engine.foreign_keys: table must be a string".to_string(),
             );
             return Value::Null;
@@ -379,7 +393,7 @@ pub fn native_engine_inspect(args: &[Value]) -> Value {
 /// table(name, schema?) — SELECT * FROM relation, return Datacode Table.
 pub fn native_engine_table(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.table requires (engine, name [, schema])".to_string(),
         );
         return Value::Null;
@@ -387,7 +401,9 @@ pub fn native_engine_table(args: &[Value]) -> Value {
     let name = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error("engine.table: name must be a string".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "engine.table: name must be a string".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -430,10 +446,7 @@ pub fn native_metadata(args: &[Value]) -> Value {
         "tables".to_string(),
         Value::Array(Rc::new(RefCell::new(Vec::new()))),
     );
-    meta.insert(
-        "classes".to_string(),
-        Value::legacy_object(HashMap::new()),
-    );
+    meta.insert("classes".to_string(), Value::legacy_object(HashMap::new()));
     let meta_rc = Rc::new(RefCell::new(ObjectKind::Legacy(meta)));
     let mut create_all_obj = HashMap::new();
     create_all_obj.insert("__create_all".to_string(), Value::Bool(true));
@@ -483,9 +496,9 @@ pub fn native_column(args: &[Value]) -> Value {
     );
     col.insert(
         "validators".to_string(),
-        args.get(8).cloned().unwrap_or_else(|| {
-            Value::Array(Rc::new(RefCell::new(Vec::new())))
-        }),
+        args.get(8)
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Rc::new(RefCell::new(Vec::new())))),
     );
     Value::legacy_object(col)
 }
@@ -499,7 +512,7 @@ pub fn native_now_call(_args: &[Value]) -> Value {
 /// select(model_class) - returns select statement object for conn.run(select(User))
 pub fn native_select(args: &[Value]) -> Value {
     if args.is_empty() {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "database.select requires model class argument".to_string(),
         );
         return Value::Null;
@@ -513,7 +526,7 @@ pub fn native_select(args: &[Value]) -> Value {
 /// run(engine, arg) - dispatches: create_all -> DDL, model instance -> INSERT, select(Model) -> SELECT
 pub fn native_engine_run(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "engine.run requires (engine, callable_or_instance)".to_string(),
         );
         return Value::Null;
@@ -522,7 +535,7 @@ pub fn native_engine_run(args: &[Value]) -> Value {
     let mut engine_ref = match get_engine_mut(args) {
         Some(r) => r,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "engine.run: first argument must be a database engine".to_string(),
             );
             return Value::Null;
@@ -598,7 +611,10 @@ pub fn native_engine_run(args: &[Value]) -> Value {
         if is_create_all {
             if let Some(Value::Object(meta_rc)) = meta_opt {
                 if let Err(e) = run_create_all(&meta_rc, &mut engine_ref) {
-                    crate::websocket::set_native_error(format!("engine.run create_all: {}", e));
+                    crate::infra::runtime_state::set_native_error(format!(
+                        "engine.run create_all: {}",
+                        e
+                    ));
                     return Value::Null;
                 }
                 return Value::Null;
@@ -664,11 +680,9 @@ pub fn native_engine_run(args: &[Value]) -> Value {
                                     let mut val =
                                         row_vals.get(col_idx).cloned().unwrap_or(Value::Null);
                                     if let Some(cm) = select_classes.as_ref() {
-                                        if let Some(desc) = column_descriptor_for_name(
-                                            &model_class,
-                                            cm,
-                                            col_name,
-                                        ) {
+                                        if let Some(desc) =
+                                            column_descriptor_for_name(&model_class, cm, col_name)
+                                        {
                                             if let Some(ec) =
                                                 sqenum_class_from_column_descriptor(&desc)
                                             {
@@ -676,7 +690,7 @@ pub fn native_engine_run(args: &[Value]) -> Value {
                                                     match sqenum::hydrate_sqenum_cell(&ec, &val) {
                                                         Ok(v) => val = v,
                                                         Err(e) => {
-                                                            crate::websocket::set_native_error(
+                                                            crate::infra::runtime_state::set_native_error(
                                                                 format!(
                                                                     "engine.run select hydration: {}",
                                                                     e
@@ -717,7 +731,10 @@ pub fn native_engine_run(args: &[Value]) -> Value {
                             return Value::legacy_object(result);
                         }
                         Err(e) => {
-                            crate::websocket::set_native_error(format!("engine.run select: {}", e));
+                            crate::infra::runtime_state::set_native_error(format!(
+                                "engine.run select: {}",
+                                e
+                            ));
                             return Value::Null;
                         }
                     }
@@ -737,19 +754,25 @@ pub fn native_engine_run(args: &[Value]) -> Value {
                 Ok((sql, params)) => match engine_ref.execute(&sql, &params) {
                     Ok(count) => return Value::Number(count as f64),
                     Err(e) => {
-                        crate::websocket::set_native_error(format!("engine.run insert: {}", e));
+                        crate::infra::runtime_state::set_native_error(format!(
+                            "engine.run insert: {}",
+                            e
+                        ));
                         return Value::Null;
                     }
                 },
                 Err(e) => {
-                    crate::websocket::set_native_error(format!("engine.run insert: {}", e));
+                    crate::infra::runtime_state::set_native_error(format!(
+                        "engine.run insert: {}",
+                        e
+                    ));
                     return Value::Null;
                 }
             }
         }
     }
 
-    crate::websocket::set_native_error(
+    crate::infra::runtime_state::set_native_error(
         "engine.run: argument must be select(Model), model instance, or metadata.create_all"
             .to_string(),
     );
@@ -786,9 +809,8 @@ fn resolve_function_index(method_val: &Value) -> Option<usize> {
         Value::ModuleFunction {
             module_uid,
             local_index,
-        } => current_vm_ptr().and_then(|ptr| unsafe {
-            (*ptr).get_module_function_index(*module_uid, *local_index)
-        }),
+        } => current_vm_ptr()
+            .and_then(|ptr| unsafe { (*ptr).get_module_function_index(*module_uid, *local_index) }),
         _ => None,
     }
 }
@@ -831,13 +853,16 @@ fn get_table_name_from_class(
 fn get_classes_from_class_chain(
     class_rc: &Rc<RefCell<ObjectKind>>,
 ) -> Option<HashMap<String, Value>> {
-    let mut current_name = class_rc.borrow().str_key_get("__superclass").and_then(|v| {
-        if let Value::String(s) = v {
-            Some(s.clone())
-        } else {
-            None
-        }
-    })?;
+    let mut current_name = class_rc
+        .borrow()
+        .str_key_get("__superclass")
+        .and_then(|v| {
+            if let Value::String(s) = v {
+                Some(s.clone())
+            } else {
+                None
+            }
+        })?;
     let mut seen = HashSet::new();
     while seen.insert(current_name.clone()) {
         let parent_val = resolve_global_by_name(&current_name)?;
@@ -905,7 +930,7 @@ fn apply_column_transform(transform: &Value, val: Value) -> Value {
     match invoke_value_callable(transform, &args) {
         Ok(out) => out,
         Err(e) => {
-            crate::websocket::set_native_error(format!("Column transform: {}", e));
+            crate::infra::runtime_state::set_native_error(format!("Column transform: {}", e));
             val
         }
     }
@@ -992,8 +1017,7 @@ fn build_insert_from_instance(
                         let desc = desc_cell.borrow();
                         (
                             desc.str_key_get("transform").cloned(),
-                            desc
-                                .str_key_get("validators")
+                            desc.str_key_get("validators")
                                 .cloned()
                                 .unwrap_or(Value::Null),
                         )
@@ -1105,9 +1129,7 @@ fn build_class_chain(
 }
 
 /// Collect (col_name, spec) for one class in declaration order if __col_names present, else arbitrary.
-fn collect_column_specs_for_class(
-    class_rc: &Rc<RefCell<ObjectKind>>,
-) -> Vec<(String, String)> {
+fn collect_column_specs_for_class(class_rc: &Rc<RefCell<ObjectKind>>) -> Vec<(String, String)> {
     let class_obj = class_rc.borrow();
     let mut out = Vec::new();
     let order_names: Option<Vec<String>> = class_obj.str_key_get("__col_names").and_then(|v| {
@@ -1314,11 +1336,7 @@ fn run_create_all(
         _ => vec![],
     };
     let classes: HashMap<String, Value> = match meta.str_key_get("classes") {
-        Some(Value::Object(rc)) => rc
-            .borrow()
-            .legacy_ref()
-            .cloned()
-            .unwrap_or_default(),
+        Some(Value::Object(rc)) => rc.borrow().legacy_ref().cloned().unwrap_or_default(),
         _ => HashMap::new(),
     };
     drop(meta);
@@ -1443,7 +1461,9 @@ fn column_datacode_and_sqlite(
                 .map(crate::sqlite_export::type_map::orm_type_name_to_datacode)
                 .unwrap_or("string")
                 .to_string(),
-            Value::String(s) => crate::sqlite_export::type_map::orm_type_name_to_datacode(&s).to_string(),
+            Value::String(s) => {
+                crate::sqlite_export::type_map::orm_type_name_to_datacode(&s).to_string()
+            }
             _ => crate::sqlite_export::type_map::sqlite_declared_to_datacode(declared).to_string(),
         }
     } else {
@@ -1498,7 +1518,8 @@ fn column_type_to_sql(col_val: &Value, sqlite_column_name: Option<&str>) -> Stri
                 .and_then(get_string)
                 .unwrap_or_else(|| "TEXT".to_string());
             if let Some(col_sql_name) = sqlite_column_name {
-                if let Some(chk) = sqenum::sqlite_check_in_clause_for_column(enum_rc, col_sql_name) {
+                if let Some(chk) = sqenum::sqlite_check_in_clause_for_column(enum_rc, col_sql_name)
+                {
                     return format!("{} {}", affinity, chk);
                 }
             }
@@ -1554,7 +1575,7 @@ pub fn native_cluster(_args: &[Value]) -> Value {
 /// cluster.add(name, engine) or cluster.add(engine) - add named connection. With one arg, name is engine URL or "default".
 pub fn native_cluster_add(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error(
+        crate::infra::runtime_state::set_native_error(
             "cluster.add requires (cluster, name, engine) or (cluster, engine)".to_string(),
         );
         return Value::Null;
@@ -1562,7 +1583,7 @@ pub fn native_cluster_add(args: &[Value]) -> Value {
     let mut cluster_ref = match get_cluster_mut(args) {
         Some(r) => r,
         None => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "cluster.add: first argument must be a database cluster".to_string(),
             );
             return Value::Null;
@@ -1572,7 +1593,7 @@ pub fn native_cluster_add(args: &[Value]) -> Value {
         let name = match get_string(&args[1]) {
             Some(s) => s,
             None => {
-                crate::websocket::set_native_error(
+                crate::infra::runtime_state::set_native_error(
                     "cluster.add: name must be a string".to_string(),
                 );
                 return Value::Null;
@@ -1581,7 +1602,7 @@ pub fn native_cluster_add(args: &[Value]) -> Value {
         let engine = match &args[2] {
             Value::DatabaseEngine(rc) => Rc::clone(rc),
             _ => {
-                crate::websocket::set_native_error(
+                crate::infra::runtime_state::set_native_error(
                     "cluster.add: third argument must be a database engine".to_string(),
                 );
                 return Value::Null;
@@ -1592,7 +1613,7 @@ pub fn native_cluster_add(args: &[Value]) -> Value {
         let engine = match &args[1] {
             Value::DatabaseEngine(rc) => Rc::clone(rc),
             _ => {
-                crate::websocket::set_native_error(
+                crate::infra::runtime_state::set_native_error(
                     "cluster.add: second argument must be a database engine".to_string(),
                 );
                 return Value::Null;
@@ -1608,13 +1629,15 @@ pub fn native_cluster_add(args: &[Value]) -> Value {
 /// cluster.get(name) - returns engine by name or Null.
 pub fn native_cluster_get(args: &[Value]) -> Value {
     if args.len() < 2 {
-        crate::websocket::set_native_error("cluster.get requires (cluster, name)".to_string());
+        crate::infra::runtime_state::set_native_error(
+            "cluster.get requires (cluster, name)".to_string(),
+        );
         return Value::Null;
     }
     let cluster = match &args[0] {
         Value::DatabaseCluster(rc) => rc.borrow(),
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "cluster.get: first argument must be a database cluster".to_string(),
             );
             return Value::Null;
@@ -1623,7 +1646,9 @@ pub fn native_cluster_get(args: &[Value]) -> Value {
     let name = match get_string(&args[1]) {
         Some(s) => s,
         None => {
-            crate::websocket::set_native_error("cluster.get: name must be a string".to_string());
+            crate::infra::runtime_state::set_native_error(
+                "cluster.get: name must be a string".to_string(),
+            );
             return Value::Null;
         }
     };
@@ -1636,13 +1661,13 @@ pub fn native_cluster_get(args: &[Value]) -> Value {
 /// cluster.names() - returns array of connection names.
 pub fn native_cluster_names(args: &[Value]) -> Value {
     if args.is_empty() {
-        crate::websocket::set_native_error("cluster.names requires cluster".to_string());
+        crate::infra::runtime_state::set_native_error("cluster.names requires cluster".to_string());
         return Value::Null;
     }
     let cluster = match &args[0] {
         Value::DatabaseCluster(rc) => rc.borrow(),
         _ => {
-            crate::websocket::set_native_error(
+            crate::infra::runtime_state::set_native_error(
                 "cluster.names: first argument must be a database cluster".to_string(),
             );
             return Value::Null;

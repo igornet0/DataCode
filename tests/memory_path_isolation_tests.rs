@@ -6,7 +6,9 @@ use std::time::Instant;
 fn assert_number(source: &str, expected: f64) {
     match run(source) {
         Ok(v) => {
-            let n = v.as_ieee_f64().unwrap_or_else(|| panic!("expected number, got {:?}\n{}", v, source));
+            let n = v
+                .as_ieee_f64()
+                .unwrap_or_else(|| panic!("expected number, got {:?}\n{}", v, source));
             assert!(
                 (n - expected).abs() < 1e-6,
                 "expected {}, got {}\n{}",

@@ -179,7 +179,14 @@ pub fn pop(
             *sp -= 1;
             return Ok(stack[*sp]);
         }
-        return pop_with_sp_cold(stack, sp, frames, exception_handlers, value_store, heavy_store);
+        return pop_with_sp_cold(
+            stack,
+            sp,
+            frames,
+            exception_handlers,
+            value_store,
+            heavy_store,
+        );
     }
     stack.pop().ok_or_else(|| stack_underflow_error(frames))
 }
@@ -194,7 +201,14 @@ fn pop_with_sp_cold(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<TaggedValue, LangError> {
-    pop_with_sp(stack, sp, frames, exception_handlers, value_store, heavy_store)
+    pop_with_sp(
+        stack,
+        sp,
+        frames,
+        exception_handlers,
+        value_store,
+        heavy_store,
+    )
 }
 
 pub fn pop_with_sp(
@@ -313,11 +327,7 @@ pub fn push_direct(stack: &mut Vec<TaggedValue>, tv: TaggedValue) {
 }
 
 /// Insert a slot at `stack_start` and bump the logical watermark (for `@call` receiver injection).
-pub fn insert_at_frame_start(
-    stack: &mut Vec<TaggedValue>,
-    stack_start: usize,
-    tv: TaggedValue,
-) {
+pub fn insert_at_frame_start(stack: &mut Vec<TaggedValue>, stack_start: usize, tv: TaggedValue) {
     if let Some(sp) = active_sp(stack.len()) {
         if *sp < stack_start {
             *sp = stack_start;

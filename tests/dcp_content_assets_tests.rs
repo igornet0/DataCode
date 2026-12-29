@@ -3,12 +3,14 @@
 use data_code::common::table::Table;
 use data_code::common::value::Value;
 use data_code::dcp::{
-    arrow_ipc_to_table, clear_dcp_session, parse_asset_ref, set_dcp_content_assets, set_dcp_metadata,
-    set_dcp_tables, set_dcp_vfs, validate_table_asset_refs, DcpDecoder, DcpTables, DcpVfs,
+    arrow_ipc_to_table, clear_dcp_session, parse_asset_ref, set_dcp_content_assets,
+    set_dcp_metadata, set_dcp_tables, set_dcp_vfs, validate_table_asset_refs, DcpDecoder,
+    DcpTables, DcpVfs,
 };
+use data_code::infra::runtime_state::{set_use_ve, take_native_error};
+use data_code::infra::websocket::output_capture::OutputCapture;
 use data_code::run_with_vm;
 use data_code::sqlite_export;
-use data_code::websocket::{output_capture::OutputCapture, set_use_ve, take_native_error};
 use rusqlite::Connection;
 use std::fs;
 use std::sync::Arc;
@@ -60,11 +62,11 @@ fn validate_missing_asset_ref_errors() {
 }
 
 #[test]
-fn ws_content_assets_and_source_table() {
+fn dcp_content_assets_and_source_table() {
     mount_content_session();
 
     let code = r#"
-from ws import source_table, content_assets, has_content_asset, package_info
+from dcp import source_table, content_assets, has_content_asset, package_info
 
 ids = content_assets()
 print("count", len(ids))
@@ -99,8 +101,10 @@ fn export_content_assets_sqlite() {
     // Minimal DB with a business table so export path is realistic.
     {
         let conn = Connection::open(&db_path).unwrap();
-        conn.execute_batch("CREATE TABLE employees (id INTEGER); INSERT INTO employees VALUES (1);")
-            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE employees (id INTEGER); INSERT INTO employees VALUES (1);",
+        )
+        .unwrap();
     }
 
     sqlite_export::export_content_assets(&db_path, &package.content_assets).expect("export");

@@ -3,7 +3,7 @@
 use crate::common::numeric::integer_value_as_i64_if_whole;
 use crate::common::value::ByteBuffer;
 use crate::common::value::Value;
-use crate::websocket::set_native_error;
+use crate::infra::runtime_state::set_native_error;
 use getrandom::getrandom;
 use hmac::Hmac;
 use hmac::Mac;
@@ -84,7 +84,9 @@ pub fn native_hmac_sha256(args: &[Value]) -> Value {
         }
     };
     mac.update(&data);
-    Value::ByteBuffer(ByteBuffer::from_vec_hex(mac.finalize().into_bytes().to_vec()))
+    Value::ByteBuffer(ByteBuffer::from_vec_hex(
+        mac.finalize().into_bytes().to_vec(),
+    ))
 }
 
 pub fn native_hmac_sha512(args: &[Value]) -> Value {
@@ -114,7 +116,9 @@ pub fn native_hmac_sha512(args: &[Value]) -> Value {
         }
     };
     mac.update(&data);
-    Value::ByteBuffer(ByteBuffer::from_vec_hex(mac.finalize().into_bytes().to_vec()))
+    Value::ByteBuffer(ByteBuffer::from_vec_hex(
+        mac.finalize().into_bytes().to_vec(),
+    ))
 }
 
 pub fn native_random_bytes(args: &[Value]) -> Value {

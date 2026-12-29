@@ -15,7 +15,9 @@ use crate::compiler::stmt;
 use crate::compiler::unpack;
 use crate::debug_println;
 use crate::lexer::TokenKind;
-use crate::parser::ast::{Arg, AssignTarget, Expr, ImportItem, ImportStmt, Stmt, TypePart, UnpackPattern};
+use crate::parser::ast::{
+    Arg, AssignTarget, Expr, ImportItem, ImportStmt, Stmt, TypePart, UnpackPattern,
+};
 use std::sync::Arc;
 
 pub struct Compiler {
@@ -78,6 +80,8 @@ pub struct Compiler {
     function_compile_pass: std::collections::HashMap<String, usize>,
     /// Local slot index -> user function index (nested fn bindings and self-recursion).
     local_fn_by_slot: std::collections::HashMap<usize, usize>,
+    /// Names of functions with generic decorators (bypass static call fast paths).
+    decorated_functions: std::collections::HashSet<String>,
     /// When true (script entry), emit a call to `fn __main__` at end of the main chunk. When false (imported .dc module), only compile `__main__` without invoking it.
     invoke_main_entry: bool,
 }
@@ -138,6 +142,7 @@ impl Compiler {
             compile_time_bindings: std::collections::HashMap::new(),
             function_compile_pass: std::collections::HashMap::new(),
             local_fn_by_slot: std::collections::HashMap::new(),
+            decorated_functions: std::collections::HashSet::new(),
             invoke_main_entry: true,
         };
         compiler.register_natives();
@@ -151,10 +156,8 @@ impl Compiler {
             Arc<crate::vm::native_call_registry::NativeCallParamRegistry>,
         >,
     ) -> Self {
-        let mut c = Self::new_with_source_and_native_registry(
-            source_name,
-            native_call_param_registry,
-        );
+        let mut c =
+            Self::new_with_source_and_native_registry(source_name, native_call_param_registry);
         c.invoke_main_entry = false;
         c
     }
@@ -179,7 +182,8 @@ impl Compiler {
                 ..
             } = stmt
             {
-                self.known_class_instance_vars.extend(modules.iter().cloned());
+                self.known_class_instance_vars
+                    .extend(modules.iter().cloned());
             }
         }
 
@@ -339,9 +343,10 @@ impl Compiler {
                         } else if let Some(param_type) = main_function.param_types.get(i) {
                             // Используем значение по умолчанию в зависимости от типа
                             if let Some(type_parts) = param_type {
-                                let has_num = TypePart::slice_walk_type_names(type_parts, &mut |s| {
-                                    s == "int" || s == "float" || s == "num" || s == "number"
-                                });
+                                let has_num =
+                                    TypePart::slice_walk_type_names(type_parts, &mut |s| {
+                                        s == "int" || s == "float" || s == "num" || s == "number"
+                                    });
                                 let has_str =
                                     TypePart::slice_walk_type_names(type_parts, &mut |s| {
                                         s == "str" || s == "string"
@@ -383,8 +388,14 @@ impl Compiler {
                             if let Some(type_parts) = param_type {
                                 // Значения argv уже приведены к типам в run_api (coerce_main_arg); int() оставлен
                                 // только для чистого `int`, чтобы float/num не усекались.
-                                let has_int = TypePart::slice_walk_type_names(type_parts, &mut |s| s == "int");
-                                let has_other = TypePart::slice_walk_type_names(type_parts, &mut |s| s != "int");
+                                let has_int =
+                                    TypePart::slice_walk_type_names(type_parts, &mut |s| {
+                                        s == "int"
+                                    });
+                                let has_other =
+                                    TypePart::slice_walk_type_names(type_parts, &mut |s| {
+                                        s != "int"
+                                    });
                                 if has_int && !has_other {
                                     if let Some(&int_global_index) = self.scope.globals.get("int") {
                                         self.chunk.write_with_line(
@@ -436,8 +447,8 @@ impl Compiler {
                     return_type,
                     body,
                     is_cached,
-                    route,
                     ws_route,
+                    decorators,
                     ..
                 }
                 | Stmt::StreamFunction {
@@ -446,8 +457,8 @@ impl Compiler {
                     return_type,
                     body,
                     is_cached,
-                    route,
                     ws_route,
+                    decorators,
                     ..
                 } => {
                     // Объявляем функцию с правильной сигнатурой сразу
@@ -465,6 +476,11 @@ impl Compiler {
                     if matches!(stmt, Stmt::StreamFunction { .. }) {
                         function.is_stream = true;
                     }
+                    // Generic decorators: the name is rebound at runtime, so static call
+                    // resolution must not treat this function as a direct constant callee.
+                    if !decorators.is_empty() {
+                        self.decorated_functions.insert(name.clone());
+                    }
 
                     // Устанавливаем имена и типы параметров сразу
                     function.param_names = param_names;
@@ -472,13 +488,9 @@ impl Compiler {
                     function.return_type = return_type.clone();
                     // Инициализируем default_values как None для всех параметров (обработаем позже)
                     function.default_values = vec![None; params.len()];
-                    if let Some((ref method, ref path)) = route {
-                        function.route_method = Some(method.clone());
-                        function.route_path = Some(path.clone());
-                    }
-                    if let Some(ref ws_type) = ws_route {
-                        function.ws_route_type = Some(ws_type.clone());
-                    }
+                    // `ws_route` metadata is stamped by the `websocket.ws_route`
+                    // runtime decorator, not the compiler.
+                    let _ = ws_route;
 
                     self.functions.push(function);
                     self.function_names.push(name.clone());
@@ -644,6 +656,7 @@ impl Compiler {
             compile_time_bindings: &mut self.compile_time_bindings,
             function_compile_pass: &mut self.function_compile_pass,
             local_fn_by_slot: &mut self.local_fn_by_slot,
+            decorated_functions: &mut self.decorated_functions,
         }
     }
 
@@ -1151,9 +1164,9 @@ impl Compiler {
                 return_type,
                 body,
                 is_cached,
-                route,
                 ws_route,
                 line,
+                decorators: _,
             } => {
                 self.current_line = *line;
                 // Находим индекс функции (она уже объявлена в первом проходе)
@@ -1171,13 +1184,8 @@ impl Compiler {
                 let mut function = self.functions[function_index].clone();
                 function.arity = params.len();
                 function.is_cached = *is_cached;
-                if let Some((ref method, ref path)) = route {
-                    function.route_method = Some(method.clone());
-                    function.route_path = Some(path.clone());
-                }
-                if let Some(ref ws_type) = ws_route {
-                    function.ws_route_type = Some(ws_type.clone());
-                }
+                // `ws_route` metadata is stamped by the `websocket.ws_route` runtime decorator.
+                let _ = ws_route;
                 function.param_types = params
                     .iter()
                     .map(|p| p.type_annotation.clone())
@@ -1194,13 +1202,14 @@ impl Compiler {
                     param_names.push(param.name.clone());
 
                     if let Some(ref default_expr) = param.default_value {
-                        let constant_value = crate::compiler::defaults::resolve_default_param_value(
-                            default_expr,
-                            &param.name,
-                            &signature_param_names,
-                            &self.compile_time_bindings,
-                            self.source_name.as_deref(),
-                        )?;
+                        let constant_value =
+                            crate::compiler::defaults::resolve_default_param_value(
+                                default_expr,
+                                &param.name,
+                                &signature_param_names,
+                                &self.compile_time_bindings,
+                                self.source_name.as_deref(),
+                            )?;
                         default_values.push(Some(constant_value));
                     } else {
                         default_values.push(None);
@@ -1352,7 +1361,8 @@ impl Compiler {
                 self.error_type_table = saved_error_type_table;
                 self.current_function = saved_function;
                 self.scope.local_count = saved_local_count;
-                self.scope.restore_method_object_temps(saved_method_object_temps);
+                self.scope
+                    .restore_method_object_temps(saved_method_object_temps);
 
                 // Сохраняем функцию в глобальную таблицу (уже сделано в первом проходе)
                 let global_index = *self.scope.globals.get(name).unwrap();
@@ -1497,7 +1507,18 @@ impl Compiler {
                 self.chunk
                     .write_with_line(OpCode::Constant(constant_index), *line);
             }
-            Expr::Assign { name, value, line } => {
+            Expr::Assign {
+                name,
+                target,
+                value,
+                line,
+            } => {
+                if !target.steps.is_empty() || target.simple_variable() != Some(name.as_str()) {
+                    let mut ctx = self.create_context();
+                    ctx.record_bound_name(name);
+                    expr::compile_expr(&mut ctx, expr)?;
+                    return Ok(());
+                }
                 // Компилируем значение
                 self.compile_expr(value)?;
                 // Не клонируем автоматически - переменные должны разделять ссылки на массивы/таблицы/объекты
@@ -1541,7 +1562,11 @@ impl Compiler {
                     }
                 }
             }
-            Expr::UnpackAssign { targets, value, line } => {
+            Expr::UnpackAssign {
+                targets,
+                value,
+                line,
+            } => {
                 self.compile_expr(value)?;
 
                 let tuple_temp = self.declare_local(&format!("__tuple_temp_{}", line));
@@ -1582,6 +1607,11 @@ impl Compiler {
                             self.compile_expr(array)?;
                             self.chunk.write_with_line(OpCode::SetArrayElement, *line);
                         }
+                        AssignTarget::Path(_) => {
+                            let mut ctx = self.create_context();
+                            expr::compile_expr(&mut ctx, expr)?;
+                            return Ok(());
+                        }
                     }
                 }
 
@@ -1601,15 +1631,27 @@ impl Compiler {
                             self.compile_expr(index)?;
                             self.chunk.write_with_line(OpCode::GetArrayElement, *line);
                         }
+                        AssignTarget::Path(_) => {
+                            let mut ctx = self.create_context();
+                            expr::compile_expr(&mut ctx, expr)?;
+                            return Ok(());
+                        }
                     }
                 }
             }
             Expr::AssignOp {
                 name,
+                target,
                 op,
                 value,
                 line,
             } => {
+                if !target.steps.is_empty() || target.simple_variable() != Some(name.as_str()) {
+                    let mut ctx = self.create_context();
+                    ctx.record_bound_name(name);
+                    expr::compile_expr(&mut ctx, expr)?;
+                    return Ok(());
+                }
                 // Оператор присваивания: a += b эквивалентно a = a + b
                 // Проверяем, является ли переменная локальной или глобальной
                 if let Some(local_index) = self.resolve_local(name) {
@@ -1802,7 +1844,9 @@ impl Compiler {
                     self.chunk.write_with_line(OpCode::LoadLocal(index), *line);
                 }
             }
-            Expr::AssignArray { .. } | Expr::AssignArrayOp { .. } | Expr::AssignTableColumn { .. } => {
+            Expr::AssignArray { .. }
+            | Expr::AssignArrayOp { .. }
+            | Expr::AssignTableColumn { .. } => {
                 let mut ctx = self.create_context();
                 expr::compile_expr(&mut ctx, expr)?;
             }
@@ -1954,26 +1998,69 @@ impl Compiler {
                         Arg::Named { value, .. } => value.line(),
                         Arg::UnpackObject(e) | Arg::UnpackArray(e) => e.line(),
                     };
-                    if let Arg::Positional(Expr::Variable { name: type_name, .. }) =
-                        &resolved_args[1]
+                    if let Arg::Positional(Expr::Variable {
+                        name: type_name, ..
+                    }) = &resolved_args[1]
                     {
                         let is_type_literal = matches!(
                             type_name.as_str(),
-                            "int" | "integer" | "str" | "string" | "bool" | "boolean" | "array"
-                                | "list" | "bytes" | "null" | "none" | "num" | "number" | "float"
-                                | "table" | "tuple" | "set" | "object" | "dict" | "dictionary"
-                                | "path" | "uuid" | "function" | "date" | "money" | "duration"
-                                | "enumerate" | "iterable" | "generator" | "ellipsis" | "column"
-                                | "window" | "image" | "figure" | "axis" | "plugin_opaque"
+                            "int"
+                                | "integer"
+                                | "str"
+                                | "string"
+                                | "bool"
+                                | "boolean"
+                                | "array"
+                                | "list"
+                                | "bytes"
+                                | "null"
+                                | "none"
+                                | "num"
+                                | "number"
+                                | "float"
+                                | "table"
+                                | "tuple"
+                                | "set"
+                                | "object"
+                                | "dict"
+                                | "dictionary"
+                                | "path"
+                                | "uuid"
+                                | "function"
+                                | "date"
+                                | "money"
+                                | "duration"
+                                | "enumerate"
+                                | "iterable"
+                                | "generator"
+                                | "ellipsis"
+                                | "column"
+                                | "window"
+                                | "image"
+                                | "figure"
+                                | "axis"
+                                | "plugin_opaque"
                         ) || type_name == "Table"
                             || self.scope.globals.get(type_name).is_some_and(|&idx| {
                                 idx < crate::vm::globals::BUILTIN_GLOBAL_COUNT
                                     && matches!(
                                         crate::vm::globals::builtin_global_name(idx),
                                         Some(
-                                            "int" | "float" | "bool" | "str" | "array" | "set"
-                                                | "tuple" | "table" | "Table" | "path" | "date"
-                                                | "money" | "duration" | "typeof" | "enum"
+                                            "int"
+                                                | "float"
+                                                | "bool"
+                                                | "str"
+                                                | "array"
+                                                | "set"
+                                                | "tuple"
+                                                | "table"
+                                                | "Table"
+                                                | "path"
+                                                | "date"
+                                                | "money"
+                                                | "duration"
+                                                | "typeof"
+                                                | "enum"
                                         )
                                     )
                             });
@@ -2008,8 +2095,11 @@ impl Compiler {
                     None
                 };
 
-                let is_single_unpack =
-                    processed_args.len() == 1 && matches!(&processed_args[0], Arg::UnpackObject(_) | Arg::UnpackArray(_));
+                let is_single_unpack = processed_args.len() == 1
+                    && matches!(
+                        &processed_args[0],
+                        Arg::UnpackObject(_) | Arg::UnpackArray(_)
+                    );
 
                 // Компилируем аргументы на стек
                 for arg in &processed_args {
@@ -2293,14 +2383,16 @@ impl Compiler {
                     // Сохраняем объект (таблицу) во временную локальную переменную
                     let temp_object_slot = self.scope.begin_method_object_temp();
                     self.chunk
-                        .write_with_line(OpCode::StoreLocal(temp_object_slot), *line);
+                        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), *line);
 
                     // Компилируем аргументы в нормальном порядке (left_suffix, right_suffix)
                     for arg in args {
                         match arg {
                             Arg::Positional(expr) => self.compile_expr(expr)?,
                             Arg::Named { value, .. } => self.compile_expr(value)?,
-                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => self.compile_expr(expr)?,
+                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                self.compile_expr(expr)?
+                            }
                         }
                     }
 
@@ -2334,7 +2426,9 @@ impl Compiler {
                             match arg {
                                 Arg::Positional(expr) => self.compile_expr(expr)?,
                                 Arg::Named { value, .. } => self.compile_expr(value)?,
-                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => self.compile_expr(expr)?,
+                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                    self.compile_expr(expr)?
+                                }
                             }
                         }
 
@@ -2371,14 +2465,16 @@ impl Compiler {
                     // Сохраняем объект во временную локальную переменную
                     let temp_object_slot = self.scope.begin_method_object_temp();
                     self.chunk
-                        .write_with_line(OpCode::StoreLocal(temp_object_slot), *line);
+                        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), *line);
 
                     // Компилируем аргументы в нормальном порядке
                     for arg in args {
                         match arg {
                             Arg::Positional(expr) => self.compile_expr(expr)?,
                             Arg::Named { value, .. } => self.compile_expr(value)?,
-                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => self.compile_expr(expr)?,
+                            Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                self.compile_expr(expr)?
+                            }
                         }
                     }
 
@@ -2420,7 +2516,9 @@ impl Compiler {
                             match arg {
                                 Arg::Positional(expr) => self.compile_expr(expr)?,
                                 Arg::Named { value, .. } => self.compile_expr(value)?,
-                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => self.compile_expr(expr)?,
+                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                    self.compile_expr(expr)?
+                                }
                             }
                         }
 
@@ -2451,7 +2549,7 @@ impl Compiler {
                     // Сначала сохраняем объект во временную переменную
                     let temp_object_slot = self.scope.begin_method_object_temp();
                     self.chunk
-                        .write_with_line(OpCode::StoreLocal(temp_object_slot), *line);
+                        .write_with_line(OpCode::StoreLocalKeepView(temp_object_slot), *line);
 
                     // Проверяем, является ли это методом объекта (например, axis.imshow)
                     // Методы объектов (Axis) нуждаются в объекте как первом аргументе,
@@ -2465,7 +2563,9 @@ impl Compiler {
                             match arg {
                                 Arg::Positional(expr) => self.compile_expr(expr)?,
                                 Arg::Named { value, .. } => self.compile_expr(value)?,
-                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => self.compile_expr(expr)?,
+                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                    self.compile_expr(expr)?
+                                }
                             }
                         }
                         // Теперь на стеке: [arg_n, ..., arg_1]
@@ -2485,7 +2585,9 @@ impl Compiler {
                             match arg {
                                 Arg::Positional(expr) => self.compile_expr(expr)?,
                                 Arg::Named { value, .. } => self.compile_expr(value)?,
-                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => self.compile_expr(expr)?,
+                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                    self.compile_expr(expr)?
+                                }
                             }
                         }
                         // Теперь на стеке: [object, arg_1, ..., arg_n]
@@ -2528,7 +2630,9 @@ impl Compiler {
                                                 Arg::Named { value, .. } => {
                                                     Arg::Positional(value.clone())
                                                 }
-                                                Arg::UnpackObject(e) | Arg::UnpackArray(e) => Arg::Positional(e.clone()),
+                                                Arg::UnpackObject(e) | Arg::UnpackArray(e) => {
+                                                    Arg::Positional(e.clone())
+                                                }
                                             })
                                             .collect()
                                     } else {
@@ -2545,7 +2649,9 @@ impl Compiler {
                             match arg {
                                 Arg::Positional(expr) => self.compile_expr(expr)?,
                                 Arg::Named { value, .. } => self.compile_expr(value)?,
-                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => self.compile_expr(expr)?,
+                                Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
+                                    self.compile_expr(expr)?
+                                }
                             }
                         }
                         // Теперь на стеке: [receiver, arg_1, ..., arg_n]

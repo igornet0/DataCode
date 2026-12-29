@@ -28,7 +28,12 @@ mod tests {
             other => {
                 let s = other.to_string();
                 let n: f64 = s.parse().unwrap_or(f64::NAN);
-                assert!((n - expected).abs() < 1e-9, "expected {}, got {:?}", expected, other);
+                assert!(
+                    (n - expected).abs() < 1e-9,
+                    "expected {}, got {:?}",
+                    expected,
+                    other
+                );
             }
         }
     }

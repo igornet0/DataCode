@@ -68,7 +68,11 @@ mod tests {
     #[test]
     fn never_defined_name_in_main_is_error() {
         let err = run("print(ZZZ)").expect_err("undefined");
-        assert!(err.to_string().contains("Undefined variable: ZZZ"), "{}", err);
+        assert!(
+            err.to_string().contains("Undefined variable: ZZZ"),
+            "{}",
+            err
+        );
     }
 
     #[test]
@@ -83,8 +87,8 @@ mod tests {
         )
         .expect("ok");
         assert_eq!(v.as_finite_f64(), Some(3.0));
-        let v = run_with_base_path("import late_data\nlate_data.total()", base.as_path())
-            .expect("ok");
+        let v =
+            run_with_base_path("import late_data\nlate_data.total()", base.as_path()).expect("ok");
         assert_eq!(v.as_finite_f64(), Some(30.0));
         assert!(!matches!(v, Value::Null));
     }

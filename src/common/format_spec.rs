@@ -203,7 +203,9 @@ impl FormatSpec {
         let Some(sep) = self.grouping else {
             return body;
         };
-        let int_len = body.find(|c: char| !c.is_ascii_digit()).unwrap_or(body.len());
+        let int_len = body
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(body.len());
         let (int_part, rest) = body.split_at(int_len);
         let mut grouped = String::with_capacity(body.len() + int_len / 3);
         for (k, c) in int_part.chars().enumerate() {
@@ -222,7 +224,14 @@ impl FormatSpec {
             return format!("{}{}", sign, body);
         }
         let (fill, default_align) = if self.zero_pad && self.align.is_none() {
-            ('0', if numeric { Align::AfterSign } else { Align::Left })
+            (
+                '0',
+                if numeric {
+                    Align::AfterSign
+                } else {
+                    Align::Left
+                },
+            )
         } else {
             (self.fill, if numeric { Align::Right } else { Align::Left })
         };

@@ -699,17 +699,21 @@ mod tests {
             vm.call_function_by_index(handler_idx, &[]).expect("call");
             vm.reset_stores_and_globals_for_stateless();
         }
-        // After reset: value_store has 1 (Null) + function globals only; heavy_store empty.
+        // After reset: value_store has 1 (Null) + function globals + re-registered native
+        // functions + preserved module namespace objects (`net`, `system`, …). The size must
+        // stay bounded across resets (no per-reset growth), not drop to a fixed count.
         assert!(
-            vm.value_store().len() < 200,
+            vm.value_store().len() < 600,
             "value_store should stay bounded after {} resets, got {}",
             M,
             vm.value_store().len()
         );
-        assert_eq!(
-            vm.heavy_store().len(),
-            0,
-            "heavy_store should be empty after reset"
+        // Module namespace objects live in the heavy store and are preserved across resets.
+        assert!(
+            vm.heavy_store().len() < 50,
+            "heavy_store should stay bounded after {} resets, got {}",
+            M,
+            vm.heavy_store().len()
         );
     }
 

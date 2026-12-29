@@ -1,0 +1,23 @@
+# Скриншоты и постоянное состояние браузера (нужен DataWeb)
+#
+# `profile` хранит cookie и storage на диске между запусками. `viewport`
+# задаёт размер вкладки до снятия скриншота.
+
+from web import browser
+
+PROFILE = "./.dataweb-profile-demo"
+
+page = browser.open("https://httpbin.org/html", options={
+    headless: true,
+    profile: PROFILE,
+    viewport: [1280, 720],
+    locale: "en-US",
+    timezone: "UTC"
+})
+page.wait_for("h1", 30)
+
+page.screenshot("./dataweb-page.png")
+print("сохранено ./dataweb-page.png")
+
+page.close()
+print("профиль:", PROFILE)

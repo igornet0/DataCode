@@ -78,12 +78,11 @@ d[5]
 
 #[test]
 fn object_get_integral_with_inf_default() {
-    match run(
-        r#"
+    match run(r#"
 d = {1: 5}
 d.get(2, float(inf))
-"#,
-    ) {
+"#)
+    {
         Ok(Value::Number(n)) => assert!(n.is_infinite() && n > 0.0),
         other => panic!("expected +inf, got {:?}", other),
     }
@@ -199,12 +198,12 @@ f(DatabaseCluster())
     let Some(f) = functions.first() else {
         panic!("expected one function");
     };
-    let has_integral = f.chunk.code.iter().any(|op| matches!(op, OpCode::ObjectGetIntegral));
-    let has_call = f
+    let has_integral = f
         .chunk
         .code
         .iter()
-        .any(|op| matches!(op, OpCode::Call(_)));
+        .any(|op| matches!(op, OpCode::ObjectGetIntegral));
+    let has_call = f.chunk.code.iter().any(|op| matches!(op, OpCode::Call(_)));
     assert!(
         has_call && !has_integral,
         "cluster.get(\"primary\") must use GetArrayElement+Call, not ObjectGetIntegral"
@@ -230,7 +229,8 @@ f({1: 2}, 1)
         .cloned()
         .collect();
     assert!(
-        code.iter().any(|op| matches!(op, OpCode::ObjectIndexIntegral)),
+        code.iter()
+            .any(|op| matches!(op, OpCode::ObjectIndexIntegral)),
         "expected ObjectIndexIntegral for d[k], got {:?}",
         code
     );
@@ -239,16 +239,14 @@ f({1: 2}, 1)
 #[test]
 fn set_add_discard_integral_emitted() {
     use data_code::{run, Value};
-    let result = run(
-        r#"
+    let result = run(r#"
 fn f(s, x) {
     s.discard(x)
     s.add(x)
     return len(s)
 }
 f(set(), 1)
-"#,
-    );
+"#);
     match result {
         Ok(Value::Number(n)) => assert_eq!(n, 1.0),
         Ok(v) => panic!("expected Number(1), got {:?}", v),

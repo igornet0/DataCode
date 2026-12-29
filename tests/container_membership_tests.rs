@@ -83,8 +83,14 @@ fn set_in_integral_and_tuple_members() {
     assert_bool("s = set()\ns.add(3)\ns.discard(3)\n3 in s", false);
     assert_bool("s = set()\ns.add((1, 2))\nt = (1, 2)\nt in s", true);
     assert_bool("s = set()\ns.add((1, 2))\nt = (2, 1)\nt in s", false);
-    assert_bool("s = set()\ns.add((1, 2))\ns.discard((1, 2))\nt = (1, 2)\nt in s", false);
-    assert_number("s = set()\nfor i in range(100) { s.add((i, i)) }\nlen(s)", 100.0);
+    assert_bool(
+        "s = set()\ns.add((1, 2))\ns.discard((1, 2))\nt = (1, 2)\nt in s",
+        false,
+    );
+    assert_number(
+        "s = set()\nfor i in range(100) { s.add((i, i)) }\nlen(s)",
+        100.0,
+    );
 }
 
 #[test]
@@ -117,5 +123,9 @@ c
 "#,
         40000.0,
     );
-    assert!(t0.elapsed().as_secs_f64() < 2.0, "set `in` too slow: {:?}", t0.elapsed());
+    assert!(
+        t0.elapsed().as_secs_f64() < 2.0,
+        "set `in` too slow: {:?}",
+        t0.elapsed()
+    );
 }

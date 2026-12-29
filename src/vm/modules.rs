@@ -4,6 +4,7 @@ use crate::common::{error::LangError, value::Value, value_store::ValueStore};
 use crate::vm::global_slot::{default_global_slot, GlobalSlot};
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::host::HostEntry;
+use crate::vm::module_registry::{ExportKind, ModuleExport, ModuleMetadata, ModuleSource};
 use crate::vm::store_convert::{load_value, store_value_arena};
 use std::collections::HashMap;
 
@@ -20,9 +21,152 @@ pub const BUILTIN_MODULE_NAMES: &[&str] = &[
     "pathfind",
     "grid",
     "websocket",
-    "ws",
-    "web",
+    "dcp",
+    "net",
 ];
+
+/// Optional modules whose presence depends on a Cargo build feature.
+///
+/// Entry: `(cargo_feature, module_name)`. Empty today — no shipped module is
+/// feature-gated. The table is the single build-time hook for adding one:
+/// when a feature is enabled, [`feature_gated_modules`] includes the module in
+/// the deterministic registration order and `Vm::register_all_builtin_modules`
+/// registers it alongside the static built-ins.
+pub const FEATURE_GATED_MODULES: &[(&str, &str)] = &[];
+
+/// Return the module names from [`FEATURE_GATED_MODULES`] whose Cargo feature
+/// is enabled. `feature_enabled` receives the Cargo feature name (lowercase,
+/// `-` preserved), e.g. `archive-rar`.
+pub fn feature_gated_modules(feature_enabled: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    FEATURE_GATED_MODULES
+        .iter()
+        .filter(|(feature, _)| feature_enabled(feature))
+        .map(|(_, module)| *module)
+        .collect()
+}
+
+/// Register a built-in module's metadata in the runtime registry.
+///
+/// `exports` comes from [`builtin_module_exports`] when available; modules
+/// without a static export list fall back to the module's own global object
+/// entries.
+pub fn builtin_module_metadata(name: &str) -> Option<ModuleMetadata> {
+    let (description, category) = builtin_module_descriptor(name)?;
+    let exports = builtin_module_exports(name)
+        .unwrap_or(&[])
+        .iter()
+        .map(|export| ModuleExport::new(*export, builtin_export_kind(name, export)))
+        .collect();
+    Some(
+        ModuleMetadata::new(name, env!("CARGO_PKG_VERSION"), ModuleSource::Builtin)
+            .with_description(description)
+            .with_category(category)
+            .with_exports(exports),
+    )
+}
+
+/// Classify one built-in export name.
+///
+/// Built-in exports come in three shapes:
+/// - **Namespaces** (`env`, `fs`, `http`, `api`, `schema`, `data`, `bcrypt`, …):
+///   lowercase object namespaces declared in [`builtin_namespace_exports`].
+/// - **Classes** (`Argon2`, `Settings`, `DatabaseCluster`, `Config`, …):
+///   CamelCase names (all-caps acronyms such as `DNS`, `OID`, `URL` are
+///   functions, not classes).
+/// - **Functions**: everything else.
+pub fn builtin_export_kind(module: &str, export: &str) -> ExportKind {
+    if export.contains('.') {
+        return ExportKind::Method;
+    }
+    if builtin_namespace_exports(module).contains(&export) {
+        return ExportKind::Namespace;
+    }
+    if is_class_like_export(export) {
+        return ExportKind::Class;
+    }
+    ExportKind::Function
+}
+
+/// Lowercase export names that are namespace objects (not functions), keyed by
+/// the built-in module that owns them.
+fn builtin_namespace_exports(module: &str) -> &'static [&'static str] {
+    match module {
+        "system" => &[
+            "env",
+            "fs",
+            "hardware",
+            "log",
+            "net",
+            "permissions",
+            "process",
+            "runtime",
+            "time",
+        ],
+        "net" => &["http", "data", "api", "schema"],
+        "crypto" => &["bcrypt"],
+        "pathfind" => &["astar"],
+        _ => &[],
+    }
+}
+
+/// CamelCase heuristic used to recognise class exports such as `Argon2`,
+/// `Settings`, `DatabaseCluster`, `Config`, while excluding all-caps acronyms
+/// (`DNS`, `OID`, `URL`).
+fn is_class_like_export(name: &str) -> bool {
+    let Some(first) = name.chars().next() else {
+        return false;
+    };
+    if !first.is_uppercase() {
+        return false;
+    }
+    if !name.chars().any(|c| c.is_lowercase()) {
+        return false;
+    }
+    name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Description + category for each built-in module (keyed by the same names as
+/// [`BUILTIN_MODULE_NAMES`]).
+pub fn builtin_module_descriptor(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "plot" => ("Plotting: charts, images and windows", "visualization"),
+        "settings_env" => ("Environment variables and .env settings", "configuration"),
+        "uuid" => ("UUID generation and parsing", "identity"),
+        "crypto" => ("Cryptography: Argon2id, bcrypt, secure_compare", "security"),
+        "database_engine" => ("SQL / SQLite database engine", "data"),
+        "system" => ("OS, runtime, sandbox and hardware info", "runtime"),
+        "debug" => ("Compiler/debug introspection (operators)", "developer"),
+        "heapq" => ("Min-heap (priority queue)", "collections"),
+        "pathfind" => ("Grid A* pathfinding", "algorithms"),
+        "grid" => ("Flat buffers and A* grid helpers", "algorithms"),
+        "websocket" => (
+            "WebSocket app configuration and ws_route decorator",
+            "network",
+        ),
+        "dcp" => ("DCP package session tables, assets and metadata", "storage"),
+        "net" => (
+            "HTTP client, web framework (net.api), schema validation, HTML/JSON",
+            "network",
+        ),
+        _ => return None,
+    })
+}
+
+/// Native index of the `ws_route(...)` decorator apply function
+/// ([`crate::ws_route_decorator::native_apply_ws_route_decorator`]). Set once when built-in
+/// modules are registered (`register_all_builtin_modules`); `usize::MAX` until then.
+static WS_ROUTE_DECORATOR_APPLY_NATIVE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Native index of the `ws_route` decorator apply function.
+pub fn ws_route_decorator_apply_native() -> usize {
+    WS_ROUTE_DECORATOR_APPLY_NATIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Record the native index of the `ws_route` decorator apply function.
+pub fn set_ws_route_decorator_apply_native(index: usize) {
+    WS_ROUTE_DECORATOR_APPLY_NATIVE.store(index, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Check if a name is a known module name
 pub fn is_known_module(name: &str) -> bool {
@@ -34,13 +178,80 @@ pub fn builtin_modules_list() -> String {
     BUILTIN_MODULE_NAMES.join(", ")
 }
 
+/// Name of the optional external module provided by DataWeb.
+pub const OPTIONAL_WEB_MODULE: &str = "web";
+/// Native module that implements the optional external `web` module.
+pub const DATAWEB_NATIVE_MODULE: &str = "dataweb";
+/// Project page for DataWeb, the optional browser-automation module.
+pub const DATAWEB_URL: &str = "https://github.com/igornet0/DataWeb";
+
+/// True if `name` is an optional module supplied outside the DataCode build.
+///
+/// Optional modules are deliberately **not** part of [`BUILTIN_MODULE_NAMES`]:
+/// they are only available after the corresponding native module is installed.
+pub fn is_optional_module(name: &str) -> bool {
+    name == OPTIONAL_WEB_MODULE
+}
+
+/// User-facing message for an absent optional module.
+pub fn optional_module_missing_message(name: &str) -> String {
+    format!(
+        "Optional external module '{}' is not installed. It is provided by DataWeb ({}) and must be installed separately. \
+         Browser automation is available only as `web.browser`; built-in networking lives in `net` (`from net import http, data`). \
+         See the DataWeb README for build and install instructions.",
+        name, DATAWEB_URL
+    )
+}
+
+/// Error for an absent optional module.
+pub fn optional_module_missing_error(name: &str, line: usize) -> LangError {
+    LangError::runtime_error(optional_module_missing_message(name), line)
+}
+
+/// Register the optional external `web` module object.
+///
+/// The external module exposes exactly one namespace, `web.browser`, supplied by
+/// DataWeb. It never exposes `http` or `data`; those belong to the built-in
+/// `net` module and stay available even when DataWeb is not installed.
+pub fn register_external_web_module(
+    browser: Value,
+    globals: &mut Vec<GlobalSlot>,
+    global_names: &mut std::collections::BTreeMap<usize, String>,
+    store: &mut ValueStore,
+    heap: &mut HeavyStore,
+) {
+    let mut web_object = HashMap::new();
+    web_object.insert("browser".to_string(), browser);
+
+    let web_index = if let Some(idx) = global_index_by_name(global_names, OPTIONAL_WEB_MODULE) {
+        if idx >= globals.len() {
+            globals.resize(idx + 1, default_global_slot());
+        }
+        idx
+    } else {
+        let idx = globals.len();
+        globals.push(default_global_slot());
+        global_names.insert(idx, OPTIONAL_WEB_MODULE.to_string());
+        idx
+    };
+
+    globals[web_index] = GlobalSlot::Heap(store_value_arena(
+        Value::legacy_object(web_object),
+        store,
+        heap,
+    ));
+}
+
 /// Top-level public exports of a built-in module (no `__*` keys).
 /// Used by the compiler so `from M import *` can register call targets at compile time.
 pub fn builtin_module_exports(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
-        "ws" => &[
+        "dcp" => &[
             "assets",
+            "content_asset",
+            "content_assets",
             "has_asset",
+            "has_content_asset",
             "has_table",
             "metadata",
             "metadata_get",
@@ -48,8 +259,8 @@ pub fn builtin_module_exports(name: &str) -> Option<&'static [&'static str]> {
             "source_table",
             "tables",
         ],
-        "web" => &["http", "browser", "data"],
-        "websocket" => &["configure", "disable_builtin", "enable_builtin"],
+        "net" => &["http", "data", "api", "schema", "error"],
+        "websocket" => &["configure", "disable_builtin", "enable_builtin", "ws_route"],
         "heapq" => &[
             "heap_clear",
             "heappeek",
@@ -60,28 +271,92 @@ pub fn builtin_module_exports(name: &str) -> Option<&'static [&'static str]> {
         ],
         "debug" => &["operators"],
         "uuid" => &[
-            "DNS", "OID", "URL", "from_bytes", "new", "parse", "random", "timestamp",
-            "to_bytes", "to_string", "v3", "v4", "v5", "v7", "variant", "version",
+            "DNS",
+            "OID",
+            "URL",
+            "from_bytes",
+            "new",
+            "parse",
+            "random",
+            "timestamp",
+            "to_bytes",
+            "to_string",
+            "v3",
+            "v4",
+            "v5",
+            "v7",
+            "variant",
+            "version",
         ],
         "settings_env" => &["Config", "Field", "Settings", "load_env", "settings"],
         "crypto" => &["Argon2", "bcrypt", "secure_compare"],
         "pathfind" => &["astar_grid"],
         "system" => &[
-            "env", "fs", "hardware", "log", "net", "permissions", "process", "runtime", "time",
+            "env",
+            "fs",
+            "hardware",
+            "log",
+            "net",
+            "permissions",
+            "process",
+            "runtime",
+            "time",
         ],
         "database_engine" => &[
-            "Column", "DatabaseCluster", "MetaData", "SQLEnum", "bool", "date", "engine",
-            "float", "int", "now_call", "select", "str", "validators",
+            "Column",
+            "DatabaseCluster",
+            "MetaData",
+            "SQLEnum",
+            "bool",
+            "date",
+            "engine",
+            "float",
+            "int",
+            "now_call",
+            "select",
+            "str",
+            "validators",
         ],
         "plot" => &[
-            "bar", "draw", "heatmap", "image", "line", "pie", "show", "show_grid", "subplots",
-            "tight_layout", "wait", "window", "xlabel", "ylabel",
+            "bar",
+            "draw",
+            "heatmap",
+            "image",
+            "line",
+            "pie",
+            "show",
+            "show_grid",
+            "subplots",
+            "tight_layout",
+            "wait",
+            "window",
+            "xlabel",
+            "ylabel",
         ],
         "grid" => &[
-            "alloc_i32", "alloc_u8", "astar", "astar_from_set", "astar_step", "bitmap_bytes",
-            "bitmap_from_ids", "fill_i32", "fill_u8", "get_i32", "get_u8", "heap_alloc",
-            "heap_clear", "heap_len", "heap_pop", "heap_push", "set_blocked", "set_i32", "set_u8",
-            "shrink", "shrink_all", "store_len", "test_blocked",
+            "alloc_i32",
+            "alloc_u8",
+            "astar",
+            "astar_from_set",
+            "astar_step",
+            "bitmap_bytes",
+            "bitmap_from_ids",
+            "fill_i32",
+            "fill_u8",
+            "get_i32",
+            "get_u8",
+            "heap_alloc",
+            "heap_clear",
+            "heap_len",
+            "heap_pop",
+            "heap_push",
+            "set_blocked",
+            "set_i32",
+            "set_u8",
+            "shrink",
+            "shrink_all",
+            "store_len",
+            "test_blocked",
         ],
         _ => return None,
     })
@@ -120,8 +395,8 @@ pub fn register_module(
         "pathfind" => register_pathfind_module(natives, globals, global_names, store, heap),
         "grid" => register_grid_module(natives, globals, global_names, store, heap),
         "websocket" => register_websocket_module(natives, globals, global_names, store, heap),
-        "ws" => register_ws_module(natives, globals, global_names, store, heap),
-        "web" => register_web_module(natives, globals, global_names, store, heap),
+        "dcp" => register_dcp_module(natives, globals, global_names, store, heap),
+        "net" => register_net_module(natives, globals, global_names, store, heap),
         _ => Err(LangError::runtime_error(
             format!("Unknown module: {}", module_name),
             0,
@@ -158,6 +433,7 @@ fn register_plot_module(
     natives.push(HostEntry::Extended(natives::native_plot_bar));
     natives.push(HostEntry::Extended(natives::native_plot_pie));
     natives.push(HostEntry::Extended(natives::native_plot_heatmap));
+    natives.push(HostEntry::Extended(natives::native_plot_save));
 
     // Create plot module object with native function references
     let mut plot_object = HashMap::new();
@@ -216,6 +492,10 @@ fn register_plot_module(
     plot_object.insert(
         "heatmap".to_string(),
         Value::NativeFunction(plot_native_start + 17),
+    );
+    plot_object.insert(
+        "save".to_string(),
+        Value::NativeFunction(plot_native_start + 18),
     );
     // show_figure is handled by checking if argument is Figure in native_plot_show
 
@@ -441,11 +721,21 @@ fn register_crypto_module(
     use crate::crypto::natives as crypto_natives;
 
     let crypto_start = natives.len();
-    natives.push(HostEntry::Extended(crypto_natives::native_crypto_argon2_hash));
-    natives.push(HostEntry::Extended(crypto_natives::native_crypto_argon2_verify));
-    natives.push(HostEntry::Extended(crypto_natives::native_crypto_bcrypt_hash));
-    natives.push(HostEntry::Extended(crypto_natives::native_crypto_bcrypt_verify));
-    natives.push(HostEntry::Extended(crypto_natives::native_crypto_secure_compare));
+    natives.push(HostEntry::Extended(
+        crypto_natives::native_crypto_argon2_hash,
+    ));
+    natives.push(HostEntry::Extended(
+        crypto_natives::native_crypto_argon2_verify,
+    ));
+    natives.push(HostEntry::Extended(
+        crypto_natives::native_crypto_bcrypt_hash,
+    ));
+    natives.push(HostEntry::Extended(
+        crypto_natives::native_crypto_bcrypt_verify,
+    ));
+    natives.push(HostEntry::Extended(
+        crypto_natives::native_crypto_secure_compare,
+    ));
 
     let s = crypto_start;
     let mut argon2_obj = HashMap::new();
@@ -456,18 +746,9 @@ fn register_crypto_module(
     bcrypt_obj.insert("verify".to_string(), Value::NativeFunction(s + 3));
 
     let mut crypto_object = HashMap::new();
-    crypto_object.insert(
-        "Argon2".to_string(),
-        Value::legacy_object(argon2_obj),
-    );
-    crypto_object.insert(
-        "bcrypt".to_string(),
-        Value::legacy_object(bcrypt_obj),
-    );
-    crypto_object.insert(
-        "secure_compare".to_string(),
-        Value::NativeFunction(s + 4),
-    );
+    crypto_object.insert("Argon2".to_string(), Value::legacy_object(argon2_obj));
+    crypto_object.insert("bcrypt".to_string(), Value::legacy_object(bcrypt_obj));
+    crypto_object.insert("secure_compare".to_string(), Value::NativeFunction(s + 4));
 
     let crypto_index = if let Some(idx) = global_index_by_name(global_names, "crypto") {
         if idx >= globals.len() {
@@ -530,18 +811,34 @@ fn register_database_module(
 
     use crate::database_engine::validators as db_validators;
     let v0 = natives.len();
-    natives.push(HostEntry::Extended(db_validators::native_validator_min_length));
-    natives.push(HostEntry::Extended(db_validators::native_validator_max_length));
-    natives.push(HostEntry::Extended(db_validators::native_validator_length_between));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_min_length,
+    ));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_max_length,
+    ));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_length_between,
+    ));
     natives.push(HostEntry::Extended(db_validators::native_validator_regex));
     natives.push(HostEntry::Extended(db_validators::native_validator_email));
     natives.push(HostEntry::Extended(db_validators::native_validator_url));
-    natives.push(HostEntry::Extended(db_validators::native_validator_username));
-    natives.push(HostEntry::Extended(db_validators::native_validator_password_policy));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_username,
+    ));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_password_policy,
+    ));
     natives.push(HostEntry::Extended(db_validators::native_validator_one_of));
-    natives.push(HostEntry::Extended(db_validators::native_validator_min_value));
-    natives.push(HostEntry::Extended(db_validators::native_validator_max_value));
-    natives.push(HostEntry::Extended(db_validators::native_validator_range_value));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_min_value,
+    ));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_max_value,
+    ));
+    natives.push(HostEntry::Extended(
+        db_validators::native_validator_range_value,
+    ));
     natives.push(HostEntry::Extended(db_validators::native_validator_custom));
 
     let mut validators_obj = HashMap::new();
@@ -583,10 +880,7 @@ fn register_database_module(
         "finalize".to_string(),
         Value::NativeFunction(sqenum_add_idx + 1),
     );
-    database_object.insert(
-        "SQLEnum".to_string(),
-        Value::legacy_object(sqenum_marker),
-    );
+    database_object.insert("SQLEnum".to_string(), Value::legacy_object(sqenum_marker));
 
     database_object.insert("engine".to_string(), Value::NativeFunction(start + 0));
     database_object.insert("MetaData".to_string(), Value::NativeFunction(start + 4));
@@ -690,7 +984,9 @@ fn register_system_module(
     natives.push(HostEntry::Extended(
         natives::native_system_time_monotonic_ms,
     ));
-    natives.push(HostEntry::Extended(natives::native_system_time_perf_counter));
+    natives.push(HostEntry::Extended(
+        natives::native_system_time_perf_counter,
+    ));
 
     // process compute API (append only — keep native indices stable)
     use crate::system::process_compute as proc;
@@ -805,15 +1101,36 @@ fn register_system_module(
 
     let mut process = HashMap::new();
     process.insert("exec".to_string(), Value::NativeFunction(start + 31));
-    process.insert("cpu".to_string(), proc::device_constant(crate::compute::device::DeviceKind::Cpu));
-    process.insert("gpu".to_string(), proc::device_constant(crate::compute::device::DeviceKind::Gpu));
-    process.insert("cuda".to_string(), proc::device_constant(crate::compute::device::DeviceKind::Cuda));
-    process.insert("metal".to_string(), proc::device_constant(crate::compute::device::DeviceKind::Metal));
-    process.insert("auto".to_string(), proc::device_constant(crate::compute::device::DeviceKind::Auto));
+    process.insert(
+        "cpu".to_string(),
+        proc::device_constant(crate::compute::device::DeviceKind::Cpu),
+    );
+    process.insert(
+        "gpu".to_string(),
+        proc::device_constant(crate::compute::device::DeviceKind::Gpu),
+    );
+    process.insert(
+        "cuda".to_string(),
+        proc::device_constant(crate::compute::device::DeviceKind::Cuda),
+    );
+    process.insert(
+        "metal".to_string(),
+        proc::device_constant(crate::compute::device::DeviceKind::Metal),
+    );
+    process.insert(
+        "auto".to_string(),
+        proc::device_constant(crate::compute::device::DeviceKind::Auto),
+    );
     process.insert("get_device".to_string(), Value::NativeFunction(start + 38));
     process.insert("set_device".to_string(), Value::NativeFunction(start + 39));
-    process.insert("get_gpu_min_size".to_string(), Value::NativeFunction(start + 40));
-    process.insert("set_gpu_min_size".to_string(), Value::NativeFunction(start + 41));
+    process.insert(
+        "get_gpu_min_size".to_string(),
+        Value::NativeFunction(start + 40),
+    );
+    process.insert(
+        "set_gpu_min_size".to_string(),
+        Value::NativeFunction(start + 41),
+    );
     process.insert("auto_device".to_string(), Value::NativeFunction(start + 42));
     process.insert("has_gpu".to_string(), Value::NativeFunction(start + 43));
     process.insert("has_cuda".to_string(), Value::NativeFunction(start + 44));
@@ -829,28 +1146,13 @@ fn register_system_module(
 
     let mut system_object = HashMap::new();
     system_object.insert("env".to_string(), Value::legacy_object(env));
-    system_object.insert(
-        "runtime".to_string(),
-        Value::legacy_object(runtime),
-    );
-    system_object.insert(
-        "hardware".to_string(),
-        Value::legacy_object(hardware),
-    );
-    system_object.insert(
-        "time".to_string(),
-        Value::legacy_object(time),
-    );
-    system_object.insert(
-        "permissions".to_string(),
-        Value::legacy_object(permissions),
-    );
+    system_object.insert("runtime".to_string(), Value::legacy_object(runtime));
+    system_object.insert("hardware".to_string(), Value::legacy_object(hardware));
+    system_object.insert("time".to_string(), Value::legacy_object(time));
+    system_object.insert("permissions".to_string(), Value::legacy_object(permissions));
     system_object.insert("log".to_string(), Value::legacy_object(log));
     system_object.insert("net".to_string(), Value::legacy_object(net));
-    system_object.insert(
-        "process".to_string(),
-        Value::legacy_object(process),
-    );
+    system_object.insert("process".to_string(), Value::legacy_object(process));
     system_object.insert("fs".to_string(), Value::legacy_object(fs));
 
     let system_index = if let Some(idx) = global_index_by_name(global_names, "system") {
@@ -935,10 +1237,7 @@ fn register_pathfind_module(
     ));
 
     let mut pathfind_object = HashMap::new();
-    pathfind_object.insert(
-        "astar_grid".to_string(),
-        Value::NativeFunction(start + 0),
-    );
+    pathfind_object.insert("astar_grid".to_string(), Value::NativeFunction(start + 0));
 
     let pathfind_index = if let Some(idx) = global_index_by_name(global_names, "pathfind") {
         if idx >= globals.len() {
@@ -984,9 +1283,13 @@ fn register_grid_module(
     natives.push(HostEntry::Extended(grid_natives::native_grid_shrink));
     natives.push(HostEntry::Extended(grid_natives::native_grid_bitmap_bytes));
     natives.push(HostEntry::Extended(grid_natives::native_grid_astar));
-    natives.push(HostEntry::Extended(grid_natives::native_grid_bitmap_from_ids));
+    natives.push(HostEntry::Extended(
+        grid_natives::native_grid_bitmap_from_ids,
+    ));
     natives.push(HostEntry::Extended(grid_natives::native_grid_store_len));
-    natives.push(HostEntry::Extended(grid_natives::native_grid_astar_from_set));
+    natives.push(HostEntry::Extended(
+        grid_natives::native_grid_astar_from_set,
+    ));
     natives.push(HostEntry::Extended(grid_natives::native_grid_heap_alloc));
     natives.push(HostEntry::Extended(grid_natives::native_grid_heap_clear));
     natives.push(HostEntry::Extended(grid_natives::native_grid_heap_push));
@@ -1007,7 +1310,10 @@ fn register_grid_module(
     grid_object.insert("test_blocked".to_string(), Value::NativeFunction(start + 8));
     grid_object.insert("set_blocked".to_string(), Value::NativeFunction(start + 9));
     grid_object.insert("shrink".to_string(), Value::NativeFunction(start + 10));
-    grid_object.insert("bitmap_bytes".to_string(), Value::NativeFunction(start + 11));
+    grid_object.insert(
+        "bitmap_bytes".to_string(),
+        Value::NativeFunction(start + 11),
+    );
     grid_object.insert("astar".to_string(), Value::NativeFunction(start + 12));
     grid_object.insert(
         "bitmap_from_ids".to_string(),
@@ -1054,12 +1360,26 @@ fn register_websocket_module(
     store: &mut ValueStore,
     heap: &mut HeavyStore,
 ) -> Result<(), LangError> {
-    use crate::websocket::natives as ws_natives;
+    use crate::websocket::natives as websocket_natives;
 
     let start = natives.len();
-    natives.push(HostEntry::Extended(ws_natives::native_websocket_configure));
-    natives.push(HostEntry::Extended(ws_natives::native_websocket_disable_builtin));
-    natives.push(HostEntry::Extended(ws_natives::native_websocket_enable_builtin));
+    natives.push(HostEntry::Extended(
+        websocket_natives::native_websocket_configure,
+    ));
+    natives.push(HostEntry::Extended(
+        websocket_natives::native_websocket_disable_builtin,
+    ));
+    natives.push(HostEntry::Extended(
+        websocket_natives::native_websocket_enable_builtin,
+    ));
+    natives.push(HostEntry::Extended(
+        websocket_natives::native_websocket_ws_route,
+    ));
+    let apply_native = natives.len();
+    natives.push(HostEntry::Extended(
+        crate::ws_route_decorator::native_apply_ws_route_decorator,
+    ));
+    set_ws_route_decorator_apply_native(apply_native);
 
     let mut ws_object = HashMap::new();
     ws_object.insert("configure".to_string(), Value::NativeFunction(start));
@@ -1071,6 +1391,7 @@ fn register_websocket_module(
         "enable_builtin".to_string(),
         Value::NativeFunction(start + 2),
     );
+    ws_object.insert("ws_route".to_string(), Value::NativeFunction(start + 3));
 
     let ws_index = if let Some(idx) = global_index_by_name(global_names, "websocket") {
         if idx >= globals.len() {
@@ -1093,45 +1414,54 @@ fn register_websocket_module(
     Ok(())
 }
 
-fn register_ws_module(
+/// Register `dcp` with safe access to the current DCP session tables, assets and metadata.
+fn register_dcp_module(
     natives: &mut Vec<HostEntry>,
     globals: &mut Vec<GlobalSlot>,
     global_names: &mut std::collections::BTreeMap<usize, String>,
     store: &mut ValueStore,
     heap: &mut HeavyStore,
 ) -> Result<(), LangError> {
-    use crate::websocket::ws_natives;
+    use crate::dcp::natives as dcp_natives;
 
     let start = natives.len();
-    natives.push(HostEntry::Extended(ws_natives::native_ws_tables));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_has_table));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_source_table));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_assets));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_has_asset));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_metadata));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_metadata_get));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_package_info));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_content_assets));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_has_content_asset));
-    natives.push(HostEntry::Extended(ws_natives::native_ws_content_asset));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_tables));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_has_table));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_source_table));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_assets));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_has_asset));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_metadata));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_metadata_get));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_package_info));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_content_assets));
+    natives.push(HostEntry::Extended(
+        dcp_natives::native_dcp_has_content_asset,
+    ));
+    natives.push(HostEntry::Extended(dcp_natives::native_dcp_content_asset));
 
-    let mut ws_object = HashMap::new();
-    ws_object.insert("tables".to_string(), Value::NativeFunction(start));
-    ws_object.insert("has_table".to_string(), Value::NativeFunction(start + 1));
-    ws_object.insert("source_table".to_string(), Value::NativeFunction(start + 2));
-    ws_object.insert("assets".to_string(), Value::NativeFunction(start + 3));
-    ws_object.insert("has_asset".to_string(), Value::NativeFunction(start + 4));
-    ws_object.insert("metadata".to_string(), Value::NativeFunction(start + 5));
-    ws_object.insert("metadata_get".to_string(), Value::NativeFunction(start + 6));
-    ws_object.insert("package_info".to_string(), Value::NativeFunction(start + 7));
-    ws_object.insert("content_assets".to_string(), Value::NativeFunction(start + 8));
-    ws_object.insert(
+    let mut dcp_object = HashMap::new();
+    dcp_object.insert("tables".to_string(), Value::NativeFunction(start));
+    dcp_object.insert("has_table".to_string(), Value::NativeFunction(start + 1));
+    dcp_object.insert("source_table".to_string(), Value::NativeFunction(start + 2));
+    dcp_object.insert("assets".to_string(), Value::NativeFunction(start + 3));
+    dcp_object.insert("has_asset".to_string(), Value::NativeFunction(start + 4));
+    dcp_object.insert("metadata".to_string(), Value::NativeFunction(start + 5));
+    dcp_object.insert("metadata_get".to_string(), Value::NativeFunction(start + 6));
+    dcp_object.insert("package_info".to_string(), Value::NativeFunction(start + 7));
+    dcp_object.insert(
+        "content_assets".to_string(),
+        Value::NativeFunction(start + 8),
+    );
+    dcp_object.insert(
         "has_content_asset".to_string(),
         Value::NativeFunction(start + 9),
     );
-    ws_object.insert("content_asset".to_string(), Value::NativeFunction(start + 10));
+    dcp_object.insert(
+        "content_asset".to_string(),
+        Value::NativeFunction(start + 10),
+    );
 
-    let ws_index = if let Some(idx) = global_index_by_name(global_names, "ws") {
+    let dcp_index = if let Some(idx) = global_index_by_name(global_names, "dcp") {
         if idx >= globals.len() {
             globals.resize(idx + 1, default_global_slot());
         }
@@ -1139,12 +1469,12 @@ fn register_ws_module(
     } else {
         let idx = globals.len();
         globals.push(default_global_slot());
-        global_names.insert(idx, "ws".to_string());
+        global_names.insert(idx, "dcp".to_string());
         idx
     };
 
-    globals[ws_index] = GlobalSlot::Heap(store_value_arena(
-        Value::legacy_object(ws_object),
+    globals[dcp_index] = GlobalSlot::Heap(store_value_arena(
+        Value::legacy_object(dcp_object),
         store,
         heap,
     ));
@@ -1152,56 +1482,96 @@ fn register_ws_module(
     Ok(())
 }
 
-fn register_web_module(
+/// Register the built-in `net` module.
+///
+/// It exposes `net.http`, `net.data`, `net.api`, `net.schema` and
+/// `net.error`. Browser automation is intentionally absent: it belongs to
+/// the optional external `web` module provided by DataWeb
+/// (`from web import browser`).
+fn register_net_module(
     natives: &mut Vec<HostEntry>,
     globals: &mut Vec<GlobalSlot>,
     global_names: &mut std::collections::BTreeMap<usize, String>,
     store: &mut ValueStore,
     heap: &mut HeavyStore,
 ) -> Result<(), LangError> {
-    use crate::web::natives as web_natives;
+    use crate::net::natives as net_natives;
 
     let start = natives.len();
     // http: 0..7
-    natives.push(HostEntry::Extended(web_natives::native_http_get));
-    natives.push(HostEntry::Extended(web_natives::native_http_post));
-    natives.push(HostEntry::Extended(web_natives::native_http_put));
-    natives.push(HostEntry::Extended(web_natives::native_http_patch));
-    natives.push(HostEntry::Extended(web_natives::native_http_delete));
-    natives.push(HostEntry::Extended(web_natives::native_http_head));
-    natives.push(HostEntry::Extended(web_natives::native_http_options));
-    natives.push(HostEntry::Extended(web_natives::native_http_get_table));
-    // browser.open: 8
-    natives.push(HostEntry::Extended(web_natives::native_browser_open));
-    // page methods: 9..25
-    natives.push(HostEntry::Extended(web_natives::native_page_goto));
-    natives.push(HostEntry::Extended(web_natives::native_page_close));
-    natives.push(HostEntry::Extended(web_natives::native_page_click));
-    natives.push(HostEntry::Extended(web_natives::native_page_type));
-    natives.push(HostEntry::Extended(web_natives::native_page_fill));
-    natives.push(HostEntry::Extended(web_natives::native_page_clear));
-    natives.push(HostEntry::Extended(web_natives::native_page_select));
-    natives.push(HostEntry::Extended(web_natives::native_page_text));
-    natives.push(HostEntry::Extended(web_natives::native_page_html));
-    natives.push(HostEntry::Extended(web_natives::native_page_screenshot));
-    natives.push(HostEntry::Extended(web_natives::native_page_wait));
-    natives.push(HostEntry::Extended(web_natives::native_page_wait_for));
-    natives.push(HostEntry::Extended(web_natives::native_page_wait_for_navigation));
-    natives.push(HostEntry::Extended(web_natives::native_page_find));
-    natives.push(HostEntry::Extended(web_natives::native_page_find_all));
-    natives.push(HostEntry::Extended(web_natives::native_page_set_cookie));
-    natives.push(HostEntry::Extended(web_natives::native_page_delete_cookie));
-    // element methods: 26..32
-    natives.push(HostEntry::Extended(web_natives::native_element_click));
-    natives.push(HostEntry::Extended(web_natives::native_element_text));
-    natives.push(HostEntry::Extended(web_natives::native_element_html));
-    natives.push(HostEntry::Extended(web_natives::native_element_type));
-    natives.push(HostEntry::Extended(web_natives::native_element_fill));
-    natives.push(HostEntry::Extended(web_natives::native_element_clear));
-    natives.push(HostEntry::Extended(web_natives::native_element_attr));
-    // data: 33..34
-    natives.push(HostEntry::Extended(web_natives::native_data_table));
-    natives.push(HostEntry::Extended(web_natives::native_data_extract));
+    natives.push(HostEntry::Extended(net_natives::native_http_get));
+    natives.push(HostEntry::Extended(net_natives::native_http_post));
+    natives.push(HostEntry::Extended(net_natives::native_http_put));
+    natives.push(HostEntry::Extended(net_natives::native_http_patch));
+    natives.push(HostEntry::Extended(net_natives::native_http_delete));
+    natives.push(HostEntry::Extended(net_natives::native_http_head));
+    natives.push(HostEntry::Extended(net_natives::native_http_options));
+    natives.push(HostEntry::Extended(net_natives::native_http_get_table));
+    // data: 8..9
+    natives.push(HostEntry::Extended(net_natives::native_data_table));
+    natives.push(HostEntry::Extended(net_natives::native_data_extract));
+
+    // api + schema: indices 10+ (appended without shifting the existing http/data indices).
+    let api_start = natives.len();
+    crate::net::api::natives::set_api_base(api_start);
+    use crate::net::api::natives::off as api_off;
+    natives.push(HostEntry::Extended(net_natives::native_api_app));
+    natives.push(HostEntry::Extended(net_natives::native_api_router));
+    natives.push(HostEntry::Extended(net_natives::native_api_response));
+    natives.push(HostEntry::Extended(net_natives::native_api_json_response));
+    natives.push(HostEntry::Extended(net_natives::native_api_html_response));
+    natives.push(HostEntry::Extended(
+        net_natives::native_api_redirect_response,
+    ));
+    natives.push(HostEntry::Extended(net_natives::native_api_file_response));
+    // Reserved slot (former `api.HTTPException`, moved to `net.error`): no-op placeholder.
+    natives.push(HostEntry::Extended(net_natives::native_error_reserved_slot));
+    natives.push(HostEntry::Extended(net_natives::native_api_apply_decorator));
+    natives.push(HostEntry::Extended(net_natives::native_app_get));
+    natives.push(HostEntry::Extended(net_natives::native_app_post));
+    natives.push(HostEntry::Extended(net_natives::native_app_put));
+    natives.push(HostEntry::Extended(net_natives::native_app_patch));
+    natives.push(HostEntry::Extended(net_natives::native_app_delete));
+    natives.push(HostEntry::Extended(net_natives::native_app_head));
+    natives.push(HostEntry::Extended(net_natives::native_app_options));
+    natives.push(HostEntry::Extended(net_natives::native_app_route));
+    natives.push(HostEntry::Extended(net_natives::native_app_middleware));
+    natives.push(HostEntry::Extended(
+        net_natives::native_app_exception_handler,
+    ));
+    natives.push(HostEntry::Extended(net_natives::native_app_run));
+    natives.push(HostEntry::Extended(net_natives::native_app_include_router));
+    natives.push(HostEntry::Extended(net_natives::native_app_group));
+
+    let schema_start = natives.len();
+    natives.push(HostEntry::Extended(net_natives::native_schema_int));
+    natives.push(HostEntry::Extended(net_natives::native_schema_float));
+    natives.push(HostEntry::Extended(net_natives::native_schema_str));
+    natives.push(HostEntry::Extended(net_natives::native_schema_bool));
+    natives.push(HostEntry::Extended(net_natives::native_schema_optional));
+    natives.push(HostEntry::Extended(net_natives::native_schema_list));
+    natives.push(HostEntry::Extended(net_natives::native_schema_dict));
+
+    // `net.error` namespace: the single error hierarchy of the network subsystem.
+    // Appended after the schema block so the http/data/api/schema native indices keep
+    // their contract; constructors are resolved by name from this block.
+    let error_start = natives.len();
+    let error_natives: &[fn(&[Value]) -> Value] = &[
+        net_natives::native_error_net_error,
+        net_natives::native_error_http_exception,
+        net_natives::native_error_network_error,
+        net_natives::native_error_connection_error,
+        net_natives::native_error_timeout_error,
+        net_natives::native_error_request_error,
+        net_natives::native_error_response_error,
+        net_natives::native_error_validation_error,
+        net_natives::native_error_serialization_error,
+        net_natives::native_error_server_error,
+        net_natives::native_error_websocket_error,
+    ];
+    for f in error_natives {
+        natives.push(HostEntry::Extended(*f));
+    }
 
     let mut http = HashMap::new();
     http.insert("get".to_string(), Value::NativeFunction(start));
@@ -1213,19 +1583,73 @@ fn register_web_module(
     http.insert("options".to_string(), Value::NativeFunction(start + 6));
     http.insert("get_table".to_string(), Value::NativeFunction(start + 7));
 
-    let mut browser = HashMap::new();
-    browser.insert("open".to_string(), Value::NativeFunction(start + 8));
-
     let mut data = HashMap::new();
-    data.insert("table".to_string(), Value::NativeFunction(start + 33));
-    data.insert("extract".to_string(), Value::NativeFunction(start + 34));
+    data.insert("table".to_string(), Value::NativeFunction(start + 8));
+    data.insert("extract".to_string(), Value::NativeFunction(start + 9));
 
-    let mut web_object = HashMap::new();
-    web_object.insert("http".to_string(), Value::legacy_object(http));
-    web_object.insert("browser".to_string(), Value::legacy_object(browser));
-    web_object.insert("data".to_string(), Value::legacy_object(data));
+    // `net.api` namespace: App/Router/response/exception constructors.
+    let mut api = HashMap::new();
+    api.insert(
+        "App".to_string(),
+        Value::NativeFunction(api_start + api_off::APP),
+    );
+    api.insert(
+        "Router".to_string(),
+        Value::NativeFunction(api_start + api_off::ROUTER),
+    );
+    api.insert(
+        "Response".to_string(),
+        Value::NativeFunction(api_start + api_off::RESPONSE),
+    );
+    api.insert(
+        "JSONResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::JSON_RESPONSE),
+    );
+    api.insert(
+        "HTMLResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::HTML_RESPONSE),
+    );
+    api.insert(
+        "RedirectResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::REDIRECT_RESPONSE),
+    );
+    api.insert(
+        "FileResponse".to_string(),
+        Value::NativeFunction(api_start + api_off::FILE_RESPONSE),
+    );
 
-    let web_index = if let Some(idx) = global_index_by_name(global_names, "web") {
+    // `net.schema` namespace: validator descriptors.
+    let mut schema = HashMap::new();
+    schema.insert("Int".to_string(), Value::NativeFunction(schema_start));
+    schema.insert("Float".to_string(), Value::NativeFunction(schema_start + 1));
+    schema.insert("Str".to_string(), Value::NativeFunction(schema_start + 2));
+    schema.insert("Bool".to_string(), Value::NativeFunction(schema_start + 3));
+    schema.insert(
+        "Optional".to_string(),
+        Value::NativeFunction(schema_start + 4),
+    );
+    schema.insert("List".to_string(), Value::NativeFunction(schema_start + 5));
+    schema.insert("Dict".to_string(), Value::NativeFunction(schema_start + 6));
+
+    // `net.error` namespace: callable class constructors (`NetError`, `HTTPException`,
+    // `NetworkError`, `ConnectionError`, `TimeoutError`, `RequestError`, `ResponseError`,
+    // `ValidationError`, `SerializationError`, `ServerError`, `WebSocketError`).
+    let mut error =
+        crate::net::error::classes::class_function_map(error_start, error_natives.len());
+    error.insert(
+        "validate".to_string(),
+        Value::NativeFunction(error_start + error_natives.len()),
+    );
+    natives.push(HostEntry::Extended(net_natives::native_error_validate));
+
+    let mut net_object = HashMap::new();
+    net_object.insert("http".to_string(), Value::legacy_object(http));
+    net_object.insert("data".to_string(), Value::legacy_object(data));
+    net_object.insert("api".to_string(), Value::legacy_object(api));
+    net_object.insert("schema".to_string(), Value::legacy_object(schema));
+    net_object.insert("error".to_string(), Value::legacy_object(error));
+
+    let net_index = if let Some(idx) = global_index_by_name(global_names, "net") {
         if idx >= globals.len() {
             globals.resize(idx + 1, default_global_slot());
         }
@@ -1233,12 +1657,12 @@ fn register_web_module(
     } else {
         let idx = globals.len();
         globals.push(default_global_slot());
-        global_names.insert(idx, "web".to_string());
+        global_names.insert(idx, "net".to_string());
         idx
     };
 
-    globals[web_index] = GlobalSlot::Heap(store_value_arena(
-        Value::legacy_object(web_object),
+    globals[net_index] = GlobalSlot::Heap(store_value_arena(
+        Value::legacy_object(net_object),
         store,
         heap,
     ));

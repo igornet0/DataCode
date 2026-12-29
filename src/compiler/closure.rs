@@ -1,6 +1,37 @@
 /// Работа с замыканиями: поиск захваченных переменных
 use crate::common::error::LangError;
-use crate::parser::ast::{AssignTarget, Expr, IndexExpr, InterpolatedSegment, ListComprehensionClause, Stmt, TableFilterPred, UnpackPattern};
+use crate::parser::ast::{
+    AssignStep, AssignTarget, AssignTargetExpr, Expr, IndexExpr, InterpolatedSegment,
+    ListComprehensionClause, Stmt, TableFilterPred, UnpackPattern,
+};
+
+/// Walk read positions of an assignment target path (root + member/index steps).
+fn target_read_vars<F>(target: &AssignTargetExpr, f: &mut F)
+where
+    F: FnMut(&Expr),
+{
+    f(&target.root);
+    for step in &target.steps {
+        if let AssignStep::Index { index, .. } = step {
+            match index {
+                IndexExpr::Scalar(e) => f(e),
+                IndexExpr::Slice {
+                    start, stop, step, ..
+                } => {
+                    for e in [start, stop, step].into_iter().flatten() {
+                        f(e);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Names bound (reassigned) by an assignment target. Only a bare variable target binds a name;
+/// property/index chains mutate a container and never introduce a binding.
+pub fn assign_target_bound_name(target: &AssignTargetExpr) -> Option<&str> {
+    target.simple_variable()
+}
 
 fn walk_table_filter_pred_assign_checks(
     pred: &TableFilterPred,
@@ -9,7 +40,9 @@ fn walk_table_filter_pred_assign_checks(
 ) -> Result<(), LangError> {
     match pred {
         TableFilterPred::Compare { value, .. }
-        | TableFilterPred::Membership { container: value, .. }
+        | TableFilterPred::Membership {
+            container: value, ..
+        }
         | TableFilterPred::StringMatch { pattern: value, .. } => {
             walk_expr_assign_checks(value, ancestor_bindings, locals)
         }
@@ -49,8 +82,16 @@ pub fn find_used_variables_in_expr(expr: &Expr) -> std::collections::HashSet<Str
         Expr::Variable { name, .. } => {
             vars.insert(name.clone());
         }
-        Expr::Assign { name, value, .. } => {
-            vars.insert(name.clone());
+        Expr::Assign {
+            name,
+            target,
+            value,
+            ..
+        } => {
+            if target.steps.is_empty() && matches!(target.root.as_ref(), Expr::Variable { .. }) {
+                vars.insert(name.clone());
+            }
+            target_read_vars(target, &mut |e| vars.extend(find_used_variables_in_expr(e)));
             vars.extend(find_used_variables_in_expr(value));
         }
         Expr::UnpackAssign { targets, value, .. } => {
@@ -62,6 +103,11 @@ pub fn find_used_variables_in_expr(expr: &Expr) -> std::collections::HashSet<Str
                     AssignTarget::Index { array, index } => {
                         vars.extend(find_used_variables_in_expr(array));
                         vars.extend(find_used_variables_in_expr(index));
+                    }
+                    AssignTarget::Path(path) => {
+                        target_read_vars(path, &mut |e| {
+                            vars.extend(find_used_variables_in_expr(e))
+                        });
                     }
                 }
             }
@@ -178,7 +224,9 @@ pub fn find_used_variables_in_expr(expr: &Expr) -> std::collections::HashSet<Str
             vars.extend(find_used_variables_in_index_expr(index));
             vars.extend(find_used_variables_in_expr(value));
         }
-        Expr::TableFilter { table, predicate, .. } => {
+        Expr::TableFilter {
+            table, predicate, ..
+        } => {
             vars.extend(find_used_variables_in_expr(table));
             predicate.for_each_value_expr(&mut |e| vars.extend(find_used_variables_in_expr(e)));
         }
@@ -238,8 +286,16 @@ pub fn find_used_variables_in_expr(expr: &Expr) -> std::collections::HashSet<Str
             }
             vars.extend(inner);
         }
-        Expr::AssignOp { name, value, .. } => {
-            vars.insert(name.clone());
+        Expr::AssignOp {
+            name,
+            target,
+            value,
+            ..
+        } => {
+            if target.steps.is_empty() && matches!(target.root.as_ref(), Expr::Variable { .. }) {
+                vars.insert(name.clone());
+            }
+            target_read_vars(target, &mut |e| vars.extend(find_used_variables_in_expr(e)));
             vars.extend(find_used_variables_in_expr(value));
         }
         Expr::ExprReturn { value, .. } | Expr::Ireturn { value, .. } => {
@@ -304,14 +360,37 @@ pub fn find_read_variables_in_expr(expr: &Expr) -> std::collections::HashSet<Str
         Expr::Variable { name, .. } => {
             vars.insert(name.clone());
         }
-        Expr::Assign { value, .. } => {
+        Expr::Assign { target, value, .. } => {
+            target_read_vars(target, &mut |e| vars.extend(find_read_variables_in_expr(e)));
             vars.extend(find_read_variables_in_expr(value));
         }
-        Expr::UnpackAssign { value, .. } => {
+        Expr::UnpackAssign { targets, value, .. } => {
+            for target in targets {
+                match target {
+                    AssignTarget::Name(_) => {}
+                    AssignTarget::Index { array, index } => {
+                        vars.extend(find_read_variables_in_expr(array));
+                        vars.extend(find_read_variables_in_expr(index));
+                    }
+                    AssignTarget::Path(path) => {
+                        target_read_vars(path, &mut |e| {
+                            vars.extend(find_read_variables_in_expr(e))
+                        });
+                    }
+                }
+            }
             vars.extend(find_read_variables_in_expr(value));
         }
-        Expr::AssignOp { name, value, .. } => {
-            vars.insert(name.clone());
+        Expr::AssignOp {
+            name,
+            target,
+            value,
+            ..
+        } => {
+            if target.steps.is_empty() && matches!(target.root.as_ref(), Expr::Variable { .. }) {
+                vars.insert(name.clone());
+            }
+            target_read_vars(target, &mut |e| vars.extend(find_read_variables_in_expr(e)));
             vars.extend(find_read_variables_in_expr(value));
         }
         Expr::Binary { left, right, .. } => {
@@ -425,7 +504,9 @@ pub fn find_read_variables_in_expr(expr: &Expr) -> std::collections::HashSet<Str
             vars.extend(find_read_variables_in_index_expr(index));
             vars.extend(find_read_variables_in_expr(value));
         }
-        Expr::TableFilter { table, predicate, .. } => {
+        Expr::TableFilter {
+            table, predicate, ..
+        } => {
             vars.extend(find_read_variables_in_expr(table));
             predicate.for_each_value_expr(&mut |e| vars.extend(find_read_variables_in_expr(e)));
         }
@@ -539,7 +620,6 @@ fn find_read_variables_in_index_expr(index: &IndexExpr) -> std::collections::Has
     }
     vars
 }
-
 
 /// То же для statements (чтение для захвата).
 pub fn find_read_variables_in_stmt(stmt: &Stmt) -> std::collections::HashSet<String> {
@@ -668,7 +748,6 @@ pub fn find_read_variables_in_stmt(stmt: &Stmt) -> std::collections::HashSet<Str
     }
     vars
 }
-
 
 /// Находит все переменные, используемые в statements
 pub fn find_used_variables_in_stmt(stmt: &Stmt) -> std::collections::HashSet<String> {
@@ -890,8 +969,10 @@ fn collect_assign_declarations_from_expr(
     declared_vars: &mut std::collections::HashSet<String>,
 ) {
     match expr {
-        Expr::Assign { name, .. } => {
-            declared_vars.insert(name.clone());
+        Expr::Assign { target, .. } => {
+            if let Some(name) = assign_target_bound_name(target) {
+                declared_vars.insert(name.to_string());
+            }
         }
         Expr::UnpackAssign { targets, .. } => {
             for target in targets {
@@ -1032,9 +1113,6 @@ fn record_simple_assign_target(
     ancestor_bindings: &std::collections::HashSet<String>,
     locals: &mut std::collections::HashSet<String>,
 ) -> Result<(), LangError> {
-    if name.contains('.') {
-        return Ok(());
-    }
     if ancestor_bindings.contains(name) && !locals.contains(name) {
         return Err(outer_assignment_error(name, line));
     }
@@ -1059,6 +1137,20 @@ fn walk_args_assign_checks(
             Arg::UnpackObject(expr) | Arg::UnpackArray(expr) => {
                 walk_expr_assign_checks(expr, ancestor_bindings, locals)?;
             }
+        }
+    }
+    Ok(())
+}
+
+fn walk_target_assign_checks(
+    target: &AssignTargetExpr,
+    ancestor_bindings: &std::collections::HashSet<String>,
+    locals: &mut std::collections::HashSet<String>,
+) -> Result<(), LangError> {
+    walk_expr_assign_checks(&target.root, ancestor_bindings, locals)?;
+    for step in &target.steps {
+        if let AssignStep::Index { index, .. } = step {
+            walk_index_assign_checks(index, ancestor_bindings, locals)?;
         }
     }
     Ok(())
@@ -1100,15 +1192,40 @@ fn walk_expr_assign_checks(
 ) -> Result<(), LangError> {
     use crate::parser::ast::ObjectPair;
     match expr {
-        Expr::Assign { name, value, line } => {
+        Expr::Assign {
+            name,
+            target,
+            value,
+            line,
+        } => {
+            let _ = name;
             walk_expr_assign_checks(value, ancestor_bindings, locals)?;
-            record_simple_assign_target(name, *line, ancestor_bindings, locals)?;
+            walk_target_assign_checks(target, ancestor_bindings, locals)?;
+            // Only a bare variable target binds a name; property/index chains mutate an existing
+            // container and do not shadow outer bindings.
+            if let Some(bound) = assign_target_bound_name(target) {
+                record_simple_assign_target(bound, *line, ancestor_bindings, locals)?;
+            }
         }
-        Expr::AssignOp { name, value, line, .. } => {
+        Expr::AssignOp {
+            name,
+            target,
+            value,
+            line,
+            ..
+        } => {
+            let _ = name;
             walk_expr_assign_checks(value, ancestor_bindings, locals)?;
-            record_simple_assign_target(name, *line, ancestor_bindings, locals)?;
+            walk_target_assign_checks(target, ancestor_bindings, locals)?;
+            if let Some(bound) = assign_target_bound_name(target) {
+                record_simple_assign_target(bound, *line, ancestor_bindings, locals)?;
+            }
         }
-        Expr::UnpackAssign { targets, value, line } => {
+        Expr::UnpackAssign {
+            targets,
+            value,
+            line,
+        } => {
             walk_expr_assign_checks(value, ancestor_bindings, locals)?;
             for target in targets {
                 match target {
@@ -1119,14 +1236,13 @@ fn walk_expr_assign_checks(
                         walk_expr_assign_checks(array, ancestor_bindings, locals)?;
                         walk_expr_assign_checks(index, ancestor_bindings, locals)?;
                     }
+                    AssignTarget::Path(path) => {
+                        walk_target_assign_checks(path, ancestor_bindings, locals)?;
+                    }
                 }
             }
         }
-        Expr::Lambda {
-            params,
-            body,
-            ..
-        } => {
+        Expr::Lambda { params, body, .. } => {
             let mut enclosing = ancestor_bindings.clone();
             enclosing.extend(locals.iter().cloned());
             for p in params {
@@ -1234,9 +1350,7 @@ fn walk_expr_assign_checks(
             walk_expr_assign_checks(value, ancestor_bindings, locals)?;
         }
         Expr::TableFilter {
-            table,
-            predicate,
-            ..
+            table, predicate, ..
         } => {
             walk_expr_assign_checks(table, ancestor_bindings, locals)?;
             walk_table_filter_pred_assign_checks(predicate, ancestor_bindings, locals)?;

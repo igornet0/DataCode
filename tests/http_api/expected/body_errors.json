@@ -1,0 +1,66 @@
+{
+  "POST /json bad json": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "invalid JSON body: invalid JSON object key at position 1"
+    },
+    "status": 400
+  },
+  "POST /json empty": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "request body is empty"
+    },
+    "status": 400
+  },
+  "POST /json trailing": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "invalid JSON body: trailing characters in JSON at position 8"
+    },
+    "status": 400
+  },
+  "POST /json truncated": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "invalid JSON body: invalid JSON at position 5"
+    },
+    "status": 400
+  },
+  "POST /users bad json": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "invalid JSON body: invalid JSON object key at position 1"
+    },
+    "status": 400
+  },
+  "POST /users empty": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "request body is empty"
+    },
+    "status": 400
+  },
+  "POST /users trailing": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "invalid JSON body: trailing characters in JSON at position 8"
+    },
+    "status": 400
+  },
+  "POST /users truncated": {
+    "content_type": "application/json",
+    "json": {
+      "handler": "request",
+      "message": "invalid JSON body: invalid JSON at position 5"
+    },
+    "status": 400
+  }
+}

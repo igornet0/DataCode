@@ -1,0 +1,41 @@
+# Read the DOM and extract structured data (requires DataWeb)
+#
+# `find` returns a WebElement, `find_all` an array of elements.
+# `net.data.extract` turns a WebPage into records.
+
+from web import browser
+from net import data
+
+CATALOGUE = "https://books.toscrape.com/"
+
+page = browser.open(CATALOGUE, true)
+page.wait_for(".product_pod", 30)
+
+# Single element: text(), html(), attr(name), attributes
+first = page.find(".product_pod")
+print("first text:", first.text())
+print("html length:", len(first.html()))
+print("class:", first.attr("class"))
+print("attributes:", first.attributes)
+
+# All matching elements
+cards = page.find_all(".product_pod")
+print("cards on page:", len(cards))
+for card in cards[:3] {
+    print("-", card.text())
+}
+
+# Structured extraction: selector -> field mapping
+books = data.extract(page, ".product_pod", {
+    title: { selector: "h3 a", attribute: "title" },
+    price: ".price_color",
+    link: { selector: "h3 a", attribute: "href" }
+})
+print("records:", len(books))
+print("first record:", books[0])
+
+table top5 = data.table(books[:5])
+print(top5)
+
+page.close()
+print("done")

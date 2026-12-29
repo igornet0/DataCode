@@ -60,10 +60,7 @@ fn float_infinity_typeof_and_self_eq() {
 
 #[test]
 fn float_neg_infinity_typeof_and_self_eq() {
-    assert_eq!(
-        eval("typeof(float(-inf))"),
-        Value::String("float".into())
-    );
+    assert_eq!(eval("typeof(float(-inf))"), Value::String("float".into()));
     assert!(eval_bool("float(-inf) == float(-inf)"));
 }
 
@@ -116,18 +113,12 @@ fn int_inf_not_lt_small_finite() {
 #[test]
 fn add_finite_does_not_change_int_infinity() {
     assert_eq!(eval("int(inf) + 1"), Value::Number(f64::INFINITY));
-    assert_eq!(
-        eval("int(-inf) + 1"),
-        Value::Number(f64::NEG_INFINITY)
-    );
+    assert_eq!(eval("int(-inf) + 1"), Value::Number(f64::NEG_INFINITY));
 }
 
 #[test]
 fn float_inf_plus_finite_stays_inf() {
-    assert_eq!(
-        eval("float(inf) + 5.5"),
-        Value::Number(f64::INFINITY)
-    );
+    assert_eq!(eval("float(inf) + 5.5"), Value::Number(f64::INFINITY));
 }
 
 #[test]
@@ -142,10 +133,7 @@ fn int_inf_minus_finite() {
 
 #[test]
 fn int_neg_inf_minus_finite() {
-    assert_eq!(
-        eval("int(-inf) - 10"),
-        Value::Number(f64::NEG_INFINITY)
-    );
+    assert_eq!(eval("int(-inf) - 10"), Value::Number(f64::NEG_INFINITY));
 }
 
 /// Строгий int: мог бы быть RuntimeError; здесь — IEEE NaN в `Number`.
@@ -166,10 +154,7 @@ fn int_inf_times_two() {
 
 #[test]
 fn int_inf_times_neg_one_flips_sign() {
-    assert_eq!(
-        eval("int(inf) * -1"),
-        Value::Number(f64::NEG_INFINITY)
-    );
+    assert_eq!(eval("int(inf) * -1"), Value::Number(f64::NEG_INFINITY));
 }
 
 #[test]
@@ -189,10 +174,7 @@ fn int_inf_div_two() {
 
 #[test]
 fn int_neg_inf_div_two() {
-    assert_eq!(
-        eval("int(-inf) / 2"),
-        Value::Number(f64::NEG_INFINITY)
-    );
+    assert_eq!(eval("int(-inf) / 2"), Value::Number(f64::NEG_INFINITY));
 }
 
 #[test]
@@ -230,7 +212,12 @@ fn sort_mixed_integers_and_infinities_total_order() {
     let s = array_strings(eval("sort([5, int(inf), -1, int(-inf)])"));
     assert_eq!(
         s,
-        vec!["-inf".to_string(), "-1".to_string(), "5".to_string(), "inf".to_string()],
+        vec![
+            "-inf".to_string(),
+            "-1".to_string(),
+            "5".to_string(),
+            "inf".to_string()
+        ],
     );
 }
 
@@ -308,10 +295,7 @@ fn float_widens_int_infinity() {
 
 #[test]
 fn int_cast_from_float_infinity_is_typed_int_infinity() {
-    assert_eq!(
-        eval("int(float(inf))"),
-        Value::Int(IntValue::PosInfinity)
-    );
+    assert_eq!(eval("int(float(inf))"), Value::Int(IntValue::PosInfinity));
 }
 
 // --- 17. Algorithms ---
@@ -354,10 +338,7 @@ fn equality_deep_compare_int_infinities_not_pointer_artifact() {
 
 #[test]
 fn double_negation_int_neg_inf() {
-    assert_eq!(
-        eval("-int(-inf)"),
-        Value::Int(IntValue::PosInfinity)
-    );
+    assert_eq!(eval("-int(-inf)"), Value::Int(IntValue::PosInfinity));
 }
 
 #[test]
@@ -367,10 +348,7 @@ fn unary_minus_int_inf() {
 
 #[test]
 fn bare_neg_inf_literal_folded() {
-    assert_eq!(
-        eval("-inf"),
-        Value::Float(FloatValue::NegInfinity)
-    );
+    assert_eq!(eval("-inf"), Value::Float(FloatValue::NegInfinity));
 }
 
 #[test]
@@ -403,11 +381,7 @@ fn invalid_arithmetic_indeterminate_as_nan() {
 
 #[test]
 fn runtime_error_not_used_for_int_inf_indeterminate_ops() {
-    for expr in [
-        "int(inf) - int(inf)",
-        "int(inf) * 0",
-        "int(inf) / int(inf)",
-    ] {
+    for expr in ["int(inf) - int(inf)", "int(inf) * 0", "int(inf) / int(inf)"] {
         let r = run(expr);
         assert!(
             matches!(r, Ok(Value::Number(n)) if n.is_nan()),

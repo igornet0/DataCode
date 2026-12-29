@@ -16,23 +16,14 @@ fn eval_bool(source: &str) -> bool {
 
 #[test]
 fn float_inf_literal_cast_and_print() {
-    assert_eq!(
-        eval("typeof(float(inf))"),
-        Value::String("float".into())
-    );
-    assert_eq!(
-        eval("float(inf)"),
-        Value::Float(FloatValue::PosInfinity)
-    );
+    assert_eq!(eval("typeof(float(inf))"), Value::String("float".into()));
+    assert_eq!(eval("float(inf)"), Value::Float(FloatValue::PosInfinity));
     assert_eq!(eval("str(float(inf))"), Value::String("inf".into()));
 }
 
 #[test]
 fn float_neg_inf_literal_cast() {
-    assert_eq!(
-        eval("float(-inf)"),
-        Value::Float(FloatValue::NegInfinity)
-    );
+    assert_eq!(eval("float(-inf)"), Value::Float(FloatValue::NegInfinity));
     assert_eq!(eval("str(float(-inf))"), Value::String("-inf".into()));
 }
 

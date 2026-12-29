@@ -22,6 +22,7 @@ use std::rc::Rc;
 
 /// Execute LoadGlobal(index).
 #[allow(clippy::too_many_arguments)]
+#[inline]
 pub(crate) fn op_load_global(
     index: usize,
     line: usize,
@@ -37,8 +38,78 @@ pub(crate) fn op_load_global(
     vm_ptr: *mut crate::vm::vm::Vm,
 ) -> Result<VMStatus, LangError> {
     let frame = frames.last().unwrap();
-    let mut effective_index = index;
     let argv_slot_for_resolve = unsafe { (*vm_ptr).get_argv_slot_index() };
+    // Fast path: an in-range global that is not argv. Inline slots push as-is; heap slots push
+    // their id unless the cell needs the legacy fixups in the slow path (unset, Null, constructor
+    // arrays).
+    if index < globals.len()
+        && Some(index) != argv_slot_for_resolve
+        && frame
+            .function
+            .chunk
+            .global_names
+            .get(&index)
+            .map_or(true, |n| n != "argv")
+        && global_names.get(&index).map_or(true, |n| n != "argv")
+    {
+        match globals[index] {
+            GlobalSlot::Inline(tv) => {
+                stack::push(stack, tv);
+                return Ok(VMStatus::Continue);
+            }
+            GlobalSlot::Heap(id) => {
+                if id != crate::common::value_store::UNSET_GLOBAL_ID
+                    && !crate::common::debug::is_debug_enabled()
+                    && matches!(
+                        value_store.get(id),
+                        Some(c) if !matches!(c, ValueCell::Null | ValueCell::Array(_))
+                    )
+                {
+                    stack::push_id(stack, id);
+                    return Ok(VMStatus::Continue);
+                }
+            }
+        }
+    }
+    op_load_global_slow(
+        index,
+        line,
+        stack,
+        frames,
+        globals,
+        global_names,
+        functions,
+        exception_handlers,
+        loaded_modules,
+        value_store,
+        heavy_store,
+        vm_ptr,
+        argv_slot_for_resolve,
+    )
+}
+
+/// Everything `op_load_global`'s fast path does not cover: out-of-range indices, argv, unset
+/// slots and the Null / constructor-array fixups.
+#[allow(clippy::too_many_arguments)]
+#[cold]
+#[inline(never)]
+fn op_load_global_slow(
+    index: usize,
+    line: usize,
+    stack: &mut Vec<TaggedValue>,
+    frames: &mut Vec<CallFrame>,
+    globals: &mut Vec<GlobalSlot>,
+    global_names: &mut std::collections::BTreeMap<usize, String>,
+    functions: &mut Vec<crate::bytecode::Function>,
+    exception_handlers: &mut Vec<ExceptionHandler>,
+    loaded_modules: &mut std::collections::HashSet<String>,
+    value_store: &mut ValueStore,
+    heavy_store: &mut HeavyStore,
+    vm_ptr: *mut crate::vm::vm::Vm,
+    argv_slot_for_resolve: Option<usize>,
+) -> Result<VMStatus, LangError> {
+    let frame = frames.last().unwrap();
+    let mut effective_index = index;
     if index >= globals.len() {
         // Main chunk: never resolve undefined sentinel after ImportFrom — internal module
         // names (e.g. `settings`) may exist in caller global_names for patched module functions
@@ -448,7 +519,14 @@ fn op_store_global_inner(
         .map(|f| f.constant_ids.contains(&value_id))
         .unwrap_or(false);
     // Fast path: types that need no metadata — just store the id, no load_value/store_value copy.
-    if !from_constant {
+    // Float/Bool/Null cells are never written in place (`try_write_cell_from_tagged` only touches
+    // Number/Int), so a constant-pool id of these kinds can be shared without a per-store copy.
+    let shareable_constant = from_constant
+        && matches!(
+            value_store.get(value_id),
+            Some(ValueCell::Float(_) | ValueCell::Bool(_) | ValueCell::Null)
+        );
+    if !from_constant || shareable_constant {
         if let Some(cell) = value_store.get(value_id) {
             let skip_full_path = match cell {
                 ValueCell::Array(_)
@@ -497,6 +575,20 @@ fn op_store_global_inner(
         globals[index] = GlobalSlot::Heap(value_id);
         return Ok(VMStatus::Continue);
     }
+    // Plain dicts (`{...}` / JSON objects, marked in `plain_object_ids`, including ones read out
+    // of arrays or other dicts) are reference values, like arrays/sets: keep the shared cell id
+    // instead of cloning a fresh object, otherwise `u = arr[1]; u["k"] = v` mutates a copy.
+    // Class instances, host objects and module namespaces still go through the full path below.
+    if value_store.is_plain_object(value_id)
+        && matches!(value_store.get(value_id), Some(ValueCell::Object(_)))
+        && crate::vm::program_modules::namespace_module(value_id, vm_ptr).is_none()
+    {
+        if index >= globals.len() {
+            globals.resize(index + 1, default_global_slot());
+        }
+        globals[index] = GlobalSlot::Heap(value_id);
+        return Ok(VMStatus::Continue);
+    }
     let mut value = load_value(value_id, value_store, heavy_store);
     if let Value::Table(table_rc) = &mut value {
         let var_name = global_names
@@ -505,15 +597,12 @@ fn op_store_global_inner(
         if let Some(var_name) = var_name {
             table_rc.borrow_mut().set_name(var_name.clone());
         }
-        let already_bound = globals.iter().enumerate().any(|(i, slot)| {
-            i != index && matches!(slot, GlobalSlot::Heap(id) if *id == value_id)
-        });
+        let already_bound = globals
+            .iter()
+            .enumerate()
+            .any(|(i, slot)| i != index && matches!(slot, GlobalSlot::Heap(id) if *id == value_id));
         let store_id = if already_bound {
-            store_value(
-                Value::Table(Rc::clone(table_rc)),
-                value_store,
-                heavy_store,
-            )
+            store_value(Value::Table(Rc::clone(table_rc)), value_store, heavy_store)
         } else {
             value_id
         };
@@ -610,13 +699,14 @@ fn op_store_global_inner(
                                             if let Value::Object(ancestor_rc) = &anc_val {
                                                 let a = ancestor_rc.borrow();
                                                 let has_meta = a.str_key_contains("metadata");
-                                                let next = a.str_key_get("__superclass").and_then(|v| {
-                                                    if let Value::String(s) = v {
-                                                        Some(s.clone())
-                                                    } else {
-                                                        None
-                                                    }
-                                                });
+                                                let next =
+                                                    a.str_key_get("__superclass").and_then(|v| {
+                                                        if let Value::String(s) = v {
+                                                            Some(s.clone())
+                                                        } else {
+                                                            None
+                                                        }
+                                                    });
                                                 (has_meta, next)
                                             } else {
                                                 (false, None)

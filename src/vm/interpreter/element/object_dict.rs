@@ -1,10 +1,8 @@
 //! `.keys` / `.values` on plain bucket dicts ([`ValueCell::Object`] without class metadata).
 
 use crate::common::object_map::ObjectMap;
+use crate::common::value_store::{ObjectProjectionKind, ValueCell, ValueId, ValueStore};
 use crate::common::TaggedValue;
-use crate::common::value_store::{
-    ObjectProjectionKind, ValueCell, ValueId, ValueStore,
-};
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::memory::{object_map_try_lookup_by_key_id, push_integral_slot, push_stack_value_id};
 

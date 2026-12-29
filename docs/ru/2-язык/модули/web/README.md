@@ -1,59 +1,45 @@
-# Модуль `web`
+# Внешний модуль `web`
 
-Встроенный модуль для HTTP-запросов, автоматизации реального браузера и преобразования веб/HTML-данных в таблицы DataCode.
-
-```datacode
-from web import http, browser, data
-```
-
-## Пространства имён
-
-| Namespace | Назначение |
-|-----------|------------|
-| `http` | HTTP-клиент (`get` / `post` / …) → `HttpResponse` |
-| `browser` | Запуск Chromium и автоматизация страниц → `WebPage` / `WebElement` |
-| `data` | HTML / JSON / страница → таблица или массив записей |
-
-## HTTP
+`web` **не входит** в сборку DataCode. Это опциональный внешний модуль,
+который предоставляет [DataWeb](https://github.com/igornet0/DataWeb) — он
+запускает браузерный рантайм `rust-browser` на движке Servo. Модуль
+экспортирует ровно одно пространство имён:
 
 ```datacode
-from web import http
-
-response = http.get(
-    "https://api.example.com/users",
-    { params: { page: 1 }, headers: { Authorization: "Bearer TOKEN" }, timeout: 30 }
-)
-
-if response.ok {
-    print(response.status)
-    print(response.json)
-}
-
-users = http.get_table("https://api.example.com/users")
+from web import browser
 ```
 
-Методы: `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `get_table`.
-
-Второй аргумент — объект опций (`params`, `headers`, `body`, `json`, `timeout`) или те же значения позиционно после `url`.
-
-### Свойства `HttpResponse`
-
-| Свойство | Описание |
-|----------|----------|
-| `status` | Код ответа |
-| `status_text` | Текст статуса |
-| `ok` | `true`, если статус 2xx |
-| `headers` | Объект заголовков |
-| `body` | Тело как UTF-8 строка |
-| `json` | Разобранный JSON (кэш) |
-| `url` | Итоговый URL после редиректов |
-| `size` | Размер тела в байтах |
-
-Разрешены только `http://` и `https://`. В режиме `Restricted` запрещён `net.http`.
+Встроенные сетевые операции находятся в отдельном модуле:
+`from net import http, data` (см. [документацию `net`](../net/README.md)).
+`web` никогда не предоставляет `http` или `data`, а `net` никогда не
+предоставляет `browser`.
 
 ## Browser
 
-Нужен установленный Chrome/Chromium (CDP, chromiumoxide).
+`web.browser` не входит в сборку DataCode. Его предоставляет опциональный
+нативный модуль [DataWeb](https://github.com/igornet0/DataWeb), работающий через
+браузерный рантайм `rust-browser` на движке Servo.
+
+### Установка
+
+DataWeb устанавливается отдельно. Соберите нативный модуль и рантайм
+`rust-browser`, затем разместите оба там, где DataCode сможет их найти:
+
+```sh
+cargo build --manifest-path DataWeb/Cargo.toml --release
+# скопировать libdataweb.dylib / libdataweb.so / dataweb.dll в ~/.datacode/native/
+# скопировать rust-browser в ~/.datacode/dataweb/ или PATH
+```
+
+`rust-browser` — рантайм-зависимость: DataWeb запускает его как дочерний
+процесс. Закреплённая ревизия RustBrowser, матрица платформ, совместимость
+версий, пути поиска, `DATACODE_NATIVE_PATH` / `DATAWEB_BROWSER_BIN`, а также
+шаги обновления и удаления описаны в
+[README DataWeb](https://github.com/igornet0/DataWeb).
+
+Без DataWeb `from web import browser` завершается ошибкой отсутствующего
+опционального модуля со ссылкой на DataWeb. `net.http` и `net.data` при этом
+работают как обычно и не требуют внешних модулей.
 
 ```datacode
 from web import browser
@@ -70,9 +56,7 @@ page.close()
 
 `browser.open(url, headless?, user_agent?, headers?, stealth?, options?, profile?)` или объект опций.
 
-### Stealth
-
-Режим против детекта автоматизации (флаги Chromium + JS-патчи + опциональный profile). HTTP-клиент не затрагивается.
+### Опции
 
 ```datacode
 from web import browser
@@ -81,29 +65,43 @@ page = browser.open("https://example.com", stealth=true)
 
 page = browser.open("https://example.com", options={
     stealth: true,
-    profile: "./profiles/example"
+    profile: "./profiles/example",
+    locale: "en-US",
+    viewport: [1920, 1080]
 })
+
+page.wait_for("#content")
+page.close()
 ```
 
 | Опция | Описание |
 |--------|----------|
-| `stealth` | Включить слой `StealthBrowserDriver` |
-| `profile` | Каталог профиля Chromium (cookies, localStorage, prefs) |
-| `locale` / `timezone` / `viewport` | Настройки окружения |
-| `headless` | Без окна (`false` по умолчанию) |
+| `stealth` | Принимается для совместимости API |
+| `profile` | Постоянный каталог данных браузера (cookies, storage) |
+| `locale` / `timezone` / `viewport` | Подсказки окружения (`viewport` меняет размер вкладки) |
+| `headless` | Принимается для совместимости; процесс Servo и так без окна |
+| `user_agent` / `headers` | Принимаются для совместимости |
 
-API страницы (`goto`, `click`, `type`, …) не меняется.
+API страницы (`goto`, `click`, `type`, …) не меняется при переходе на рантайм
+на базе Servo.
 
 Методы страницы: `goto`, `close`, `click`, `type`, `fill`, `clear`, `select`, `text`, `html`, `screenshot`, `wait`, `wait_for`, `wait_for_navigation`, `find`, `find_all`, `set_cookie`, `delete_cookie`, свойство `cookies`.
 
 Элементы (`find` / `find_all`): `click`, `text`, `html`, `type`, `fill`, `clear`, `attr`, свойство `attributes`.
 
-Открытые страницы закрываются при завершении программы. В Restricted запрещён `net.browser`.
+Открытые страницы закрываются автоматически при завершении программы через
+хук `cleanup` модуля; `page.close()` закрывает страницу явно. Повторный
+`cleanup` безопасен.
 
-## Data
+В режиме Restricted `net.browser` запрещён до любой операции со страницей.
+
+## Data и страницы браузера
+
+Обработка HTML/JSON находится во встроенном модуле `net`, а не в `web`:
 
 ```datacode
-from web import browser, data
+from web import browser
+from net import data
 
 page = browser.open("https://example.com/products", true)
 products = data.extract(page, ".product", {
@@ -114,12 +112,20 @@ products = data.extract(page, ".product", {
 table products = data.table(products)
 ```
 
-- `data.table(source, selector?)` — HTML-таблица, страница/элемент, JSON ответа или массив объектов
-- `data.extract(source, schema)` / `data.extract(source, item_selector, schema)`
-
-`typeof`: `"http_response"`, `"web_page"`, `"web_element"`.
+`data.table` / `data.extract` и HTTP-клиент описаны в
+[документации `net`](../net/README.md).
 
 ## Примеры
 
-- [examples/ru/16-web/](../../../../examples/ru/16-web/)
-- EN: [examples/en/16-web/](../../../../examples/en/16-web/)
+Полные запускаемые примеры:
+[`examples/ru/16-web/`](../../../../../examples/ru/16-web/)
+(EN: [`examples/en/16-web/`](../../../../../examples/en/16-web/)).
+
+| Файл | Что показывает |
+|------|----------------|
+| `03-browser.dc` | Первый `browser.open`, `text` / `html` / `screenshot` |
+| `04-browser-stealth.dc` | Именованные опции и объект опций |
+| `05-browser-navigation.dc` | `goto`, `wait_for`, `wait_for_navigation`, `close` |
+| `06-browser-forms.dc` | `type`, `fill`, `clear`, `select`, `click`, cookie |
+| `07-browser-extract.dc` | `find`, `find_all`, `WebElement`, `data.extract` |
+| `08-browser-screenshots.dc` | `screenshot`, постоянный `profile`, `viewport` |

@@ -1,8 +1,8 @@
 //! Helpers shared by WebSocket / DCP integration tests.
 
-use data_code::websocket::router::{dispatch_dcp, ClientContext};
-use data_code::websocket::set_use_ve;
-use data_code::websocket::smb::SmbManager;
+use data_code::infra::runtime_state::set_use_ve;
+use data_code::infra::websocket::router::{dispatch_dcp, ClientContext};
+use data_code::infra::websocket::smb::SmbManager;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -89,9 +89,17 @@ pub fn run_session(code: &str, assets: &[(&str, &[u8])]) -> Response {
     let raw = dispatch_dcp(&dcp_package(code, assets), &ctx);
     set_use_ve(false);
     let json: serde_json::Value = serde_json::from_str(&raw).expect("JSON response");
-    let text = |key: &str| json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let text = |key: &str| {
+        json.get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
     Response {
-        success: json.get("success").and_then(|v| v.as_bool()).unwrap_or(false),
+        success: json
+            .get("success")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         output: text("output"),
         error: text("error"),
         raw,
@@ -100,7 +108,10 @@ pub fn run_session(code: &str, assets: &[(&str, &[u8])]) -> Response {
 
 /// Absolute locations of this machine that must never reach a client.
 pub fn server_paths() -> Vec<String> {
-    let mut paths: Vec<PathBuf> = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")), std::env::temp_dir()];
+    let mut paths: Vec<PathBuf> = vec![
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        std::env::temp_dir(),
+    ];
     if let Ok(cwd) = std::env::current_dir() {
         paths.push(cwd);
     }
@@ -126,7 +137,13 @@ pub fn server_paths() -> Vec<String> {
 }
 
 /// OS-level roots that indicate a server path even when not one of ours.
-pub const SERVER_PATH_MARKERS: &[&str] = &["/Users/", "/home/", "/private/var/", "/var/folders/", "/root/"];
+pub const SERVER_PATH_MARKERS: &[&str] = &[
+    "/Users/",
+    "/home/",
+    "/private/var/",
+    "/var/folders/",
+    "/root/",
+];
 
 pub fn assert_no_server_path(resp: &Response, what: &str) {
     let mut leaks: Vec<String> = server_paths()

@@ -1,0 +1,36 @@
+# Form interaction: type / fill / clear / select / click (requires DataWeb)
+#
+# Uses the public Selenium test form, a page designed for automation demos.
+
+from web import browser
+
+FORM = "https://www.selenium.dev/selenium/web/web-form.html"
+
+page = browser.open(FORM, true)
+page.wait_for("form", 30)
+
+# `type` appends characters, `fill` replaces the field value
+page.type("input[name=my-text]", "DataWeb")
+page.fill("input[name=my-password]", "secret")
+page.fill("textarea[name=my-textarea]", "Filled by DataWeb")
+
+# Select by option value
+page.select("select[name=my-select]", "2")
+
+# Checkboxes and radios are clicked like buttons
+page.click("#my-check-2")
+page.click("#my-radio-2")
+
+page.click("button[type=submit]")
+page.wait_for("#message", 30)
+
+print("result:", page.text("#message"))
+print("heading:", page.text("h1"))
+
+# Cookies belong to the page session
+page.set_cookie("session", "abc")
+print("cookies:", page.cookies)
+page.delete_cookie("session")
+
+page.close()
+print("done")

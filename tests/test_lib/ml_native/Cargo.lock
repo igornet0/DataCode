@@ -4,22 +4,15 @@ version = 4
 
 [[package]]
 name = "datacode_abi"
-version = "1.9.0"
+version = "1.9.1"
 
 [[package]]
 name = "datacode_sdk"
-version = "1.1.4"
+version = "1.1.5"
 dependencies = [
  "datacode_abi",
- "libc",
  "paste",
 ]
-
-[[package]]
-name = "libc"
-version = "0.2.183"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5b646652bf6661599e1da8901b3b9522896f01e736bad5f723fe7a3a27f899d"
 
 [[package]]
 name = "ml_native"

@@ -3,9 +3,7 @@
 
 use crate::common::{
     error::LangError,
-    numeric::{
-        numeric_eq_int_float, tagged_integral_canonical_if_whole, FloatValue, IntValue,
-    },
+    numeric::{numeric_eq_int_float, tagged_integral_canonical_if_whole, FloatValue, IntValue},
     value::Value,
     value_store::{ValueCell, ValueStore},
     TaggedValue,
@@ -13,9 +11,7 @@ use crate::common::{
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
-use crate::vm::memory::{
-    load_value, store_value, tagged_to_value_id,
-};
+use crate::vm::memory::{load_value, store_value, tagged_to_value_id};
 use crate::vm::operations;
 use crate::vm::set_ops::sets_equal;
 use crate::vm::stack;
@@ -61,10 +57,8 @@ fn try_special_compare(
     if !crate::vm::special_methods::is_class_instance(a) {
         return Ok(None);
     }
-    if let Some(result) =
-        crate::vm::special_methods::try_dispatch_binary_compare(a, method, b)?
-    {
-        stack::push_id(stack, store_value(result, value_store, heavy_store));
+    if let Some(result) = crate::vm::special_methods::try_dispatch_binary_compare(a, method, b)? {
+        crate::vm::memory::push_result(stack, result, value_store, heavy_store);
         return Ok(Some(VMStatus::Continue));
     }
     Ok(None)
@@ -118,7 +112,7 @@ pub fn op_equal(
         )),
         _ => operations::binary_equal(&a, &b),
     };
-    stack::push_id(stack, store_value(result, value_store, heavy_store));
+    crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
 }
 
@@ -170,8 +164,33 @@ pub fn op_not_equal(
         )),
         _ => operations::binary_not_equal(&a, &b),
     };
-    stack::push_id(stack, store_value(result, value_store, heavy_store));
+    crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
+}
+
+/// Heap finite `float` as `f64`. Kept out of [`tagged_as_f64`]: an extra arm there slows the
+/// `<` hot path (`op_less`) by ~12% instructions on s02.
+pub(crate) fn tagged_heap_float(tv: TaggedValue, store: &ValueStore) -> Option<f64> {
+    if !tv.is_heap() {
+        return None;
+    }
+    match store.get(tv.get_heap_id()) {
+        Some(ValueCell::Float(FloatValue::Finite(f))) => Some(*f),
+        _ => None,
+    }
+}
+
+/// Both operands as `f64` (immediates, heap int/number/finite float), without allocating.
+/// NaN returns `None`: the slow path orders it via `value_partial_cmp`
+/// (NaN ranks above `+inf`), which IEEE comparison would not reproduce.
+#[inline]
+fn tagged_numeric_pair(a: TaggedValue, b: TaggedValue, store: &ValueStore) -> Option<(f64, f64)> {
+    let x = tagged_as_f64(a, store).or_else(|| tagged_heap_float(a, store))?;
+    let y = tagged_as_f64(b, store).or_else(|| tagged_heap_float(b, store))?;
+    if x.is_nan() || y.is_nan() {
+        return None;
+    }
+    Some((x, y))
 }
 
 pub fn op_greater(
@@ -188,6 +207,10 @@ pub fn op_greater(
             stack,
             TaggedValue::from_bool(a_tv.get_f64() > b_tv.get_f64()),
         );
+        return Ok(VMStatus::Continue);
+    }
+    if let Some((x, y)) = tagged_numeric_pair(a_tv, b_tv, value_store) {
+        stack::push(stack, TaggedValue::from_bool(x > y));
         return Ok(VMStatus::Continue);
     }
     let a_id = tagged_to_value_id(a_tv, value_store);
@@ -209,7 +232,7 @@ pub fn op_greater(
             heavy_store,
         )?,
     };
-    stack::push_id(stack, store_value(result, value_store, heavy_store));
+    crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
 }
 
@@ -259,6 +282,10 @@ pub fn op_less(
         stack::push(stack, TaggedValue::from_bool(cmp));
         return Ok(VMStatus::Continue);
     }
+    if let Some((x, y)) = tagged_numeric_pair(a_tv, b_tv, value_store) {
+        stack::push(stack, TaggedValue::from_bool(x < y));
+        return Ok(VMStatus::Continue);
+    }
     let a_id = tagged_to_value_id(a_tv, value_store);
     let b_id = tagged_to_value_id(b_tv, value_store);
     let a = load_value(a_id, value_store, heavy_store);
@@ -278,7 +305,7 @@ pub fn op_less(
             heavy_store,
         )?,
     };
-    stack::push_id(stack, store_value(result, value_store, heavy_store));
+    crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
 }
 
@@ -296,6 +323,10 @@ pub fn op_greater_equal(
             stack,
             TaggedValue::from_bool(a_tv.get_f64() >= b_tv.get_f64()),
         );
+        return Ok(VMStatus::Continue);
+    }
+    if let Some((x, y)) = tagged_numeric_pair(a_tv, b_tv, value_store) {
+        stack::push(stack, TaggedValue::from_bool(x >= y));
         return Ok(VMStatus::Continue);
     }
     let a_id = tagged_to_value_id(a_tv, value_store);
@@ -317,7 +348,7 @@ pub fn op_greater_equal(
             heavy_store,
         )?,
     };
-    stack::push_id(stack, store_value(result, value_store, heavy_store));
+    crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
 }
 
@@ -335,6 +366,10 @@ pub fn op_less_equal(
             stack,
             TaggedValue::from_bool(a_tv.get_f64() <= b_tv.get_f64()),
         );
+        return Ok(VMStatus::Continue);
+    }
+    if let Some((x, y)) = tagged_numeric_pair(a_tv, b_tv, value_store) {
+        stack::push(stack, TaggedValue::from_bool(x <= y));
         return Ok(VMStatus::Continue);
     }
     let a_id = tagged_to_value_id(a_tv, value_store);
@@ -356,7 +391,7 @@ pub fn op_less_equal(
             heavy_store,
         )?,
     };
-    stack::push_id(stack, store_value(result, value_store, heavy_store));
+    crate::vm::memory::push_result(stack, result, value_store, heavy_store);
     Ok(VMStatus::Continue)
 }
 
@@ -368,8 +403,7 @@ pub fn op_in(
     value_store: &mut ValueStore,
     heavy_store: &mut HeavyStore,
 ) -> Result<VMStatus, LangError> {
-    let container_tv =
-        stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
+    let container_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let value_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
 
     if let Some(found) = try_hashed_membership(container_tv, value_tv, value_store, heavy_store) {
@@ -388,12 +422,9 @@ pub fn op_in(
         if let Ok(Some(result)) = crate::vm::special_methods::dispatch_special(
             &container,
             "@contains",
-            &[member.clone()],
+            std::slice::from_ref(&member),
         ) {
-            stack::push_id(
-                stack,
-                store_value(result, value_store, heavy_store),
-            );
+            stack::push_id(stack, store_value(result, value_store, heavy_store));
             return Ok(VMStatus::Continue);
         }
     }
@@ -442,6 +473,16 @@ fn try_hashed_membership(
                     heavy_store,
                 ) =>
         {
+            // Class instances live in plain maps: an `@contains` special method must run
+            // instead of a raw key lookup.
+            if crate::vm::interpreter::element::object_map_has_special_method(
+                map,
+                value_store,
+                heavy_store,
+                "@contains",
+            ) {
+                return None;
+            }
             true
         }
         _ => return None,
@@ -460,7 +501,12 @@ fn try_hashed_membership(
     match store.get(container_id)? {
         ValueCell::Set(set) => {
             let member = load_value(member_id, store, heavy_store);
-            Some(crate::vm::set_ops::set_contains_value(set, &member, store, heavy_store))
+            Some(crate::vm::set_ops::set_contains_value(
+                set,
+                &member,
+                store,
+                heavy_store,
+            ))
         }
         ValueCell::Object(map) if is_plain_dict => Some(
             crate::vm::memory::object_map_lookup_value(map, member_id, store, heavy_store)
@@ -590,9 +636,7 @@ pub fn op_f_score_stale_check(
         .and_then(|key| integral_dict_lookup_tagged(dict_tv, key, value_store, heavy_store));
     let stale = match stored {
         None => true,
-        Some(stored_tv) => {
-            !tagged_numeric_eq(current_f, stored_tv, value_store, heavy_store)
-        }
+        Some(stored_tv) => !tagged_numeric_eq(current_f, stored_tv, value_store, heavy_store),
     };
     stack::push(stack, TaggedValue::from_bool(stale));
     Ok(VMStatus::Continue)
@@ -628,13 +672,8 @@ pub fn op_dict_index_integral_add_imm(
 ) -> Result<VMStatus, LangError> {
     let key_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
     let container_tv = stack::pop(stack, frames, exception_handlers, value_store, heavy_store)?;
-    let base = integral_subscript_lookup_tagged(
-        container_tv,
-        key_tv,
-        value_store,
-        heavy_store,
-    )
-    .unwrap_or(TaggedValue::null());
+    let base = integral_subscript_lookup_tagged(container_tv, key_tv, value_store, heavy_store)
+        .unwrap_or(TaggedValue::null());
     stack::push(
         stack,
         tagged_add_i64(base, i64::from(addend), value_store, heavy_store),
@@ -729,11 +768,7 @@ fn integral_dict_lookup_tagged(
 }
 
 #[inline]
-fn tagged_f64(
-    tv: TaggedValue,
-    store: &ValueStore,
-    heap: &HeavyStore,
-) -> Option<f64> {
+fn tagged_f64(tv: TaggedValue, store: &ValueStore, heap: &HeavyStore) -> Option<f64> {
     if tv.is_number() {
         return Some(tv.get_f64());
     }
@@ -766,12 +801,8 @@ fn tagged_numeric_lt(
     store: &ValueStore,
     heap: &HeavyStore,
 ) -> bool {
-    match (
-        tagged_f64(a, store, heap),
-        tagged_f64(b, store, heap),
-    ) {
+    match (tagged_f64(a, store, heap), tagged_f64(b, store, heap)) {
         (Some(x), Some(y)) => x < y,
         _ => false,
     }
 }
-

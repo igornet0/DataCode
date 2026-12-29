@@ -162,7 +162,10 @@ mod tests {
 
     #[test]
     fn test_from_import_mixed_positional_and_named() {
-        assert_number("from mathx import with_default\nwith_default(3, y = 4)", 34.0);
+        assert_number(
+            "from mathx import with_default\nwith_default(3, y = 4)",
+            34.0,
+        );
     }
 
     #[test]

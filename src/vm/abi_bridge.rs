@@ -161,7 +161,7 @@ impl AbiBridgeContext {
             }),
             Value::Duration(d) => Ok(AbiValue::Duration {
                 secs: d.num_seconds(),
-                nanos: d.subsec_nanos() as i32,
+                nanos: d.subsec_nanos(),
             }),
             Value::Path(p) => {
                 let s = p.to_string_lossy();
@@ -171,17 +171,11 @@ impl AbiBridgeContext {
             }
             Value::Table(rc) => {
                 let t = rc.borrow();
-                match &t.data {
-                    TableData::View { .. } => Err(BridgeError::Unrepresentable(
+                match t.owned_parts() {
+                    None => Err(BridgeError::Unrepresentable(
                         "Table View must be materialized to Owned before ABI conversion",
                     )),
-                    TableData::Owned {
-                        flat,
-                        num_cols,
-                        headers,
-                        ..
-                    } => {
-                        let cols = *num_cols;
+                    Some((flat, cols, headers)) => {
                         let rows = if cols == 0 {
                             0
                         } else {
@@ -292,6 +286,16 @@ impl AbiBridgeContext {
                         .checked_add(&ChronoDuration::nanoseconds(nanos as i64))
                         .unwrap_or_else(ChronoDuration::zero),
                 ))
+            }
+            AbiValue::Json(p) => {
+                if p.is_null() {
+                    return Ok(Value::Null);
+                }
+                let s = unsafe { CStr::from_ptr(p) }
+                    .to_str()
+                    .map_err(|_| BridgeError::InvalidUtf8)?;
+                crate::file_io::value_serde::parse_json_str(s)
+                    .map_err(|_| BridgeError::Unrepresentable("invalid JSON return value"))
             }
         }
     }
@@ -424,9 +428,7 @@ mod tests {
     #[test]
     fn bridge_object_handle() {
         let mut ctx = AbiBridgeContext::new();
-        let obj = Value::Object(Rc::new(RefCell::new(ObjectKind::Legacy(
-            HashMap::new(),
-        ))));
+        let obj = Value::Object(Rc::new(RefCell::new(ObjectKind::Legacy(HashMap::new()))));
         let a = ctx.value_to_abi(&obj).unwrap();
         match a {
             AbiValue::Object(h) => {

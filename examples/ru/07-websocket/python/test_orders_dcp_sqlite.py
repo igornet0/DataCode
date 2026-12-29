@@ -50,7 +50,7 @@ WS_URI = "ws://127.0.0.1:8899"
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
 SCRIPT = """
-from ws import source_table
+from dcp import source_table
 
 global orders = source_table("orders", ["id", "customer_id", "product_id", "qty", "amount", "status", "region_id", "channel", "created_at"])
 print("orders: ", table_info(orders))

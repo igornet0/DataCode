@@ -123,12 +123,7 @@ lens
     assert_eq!(arr.len(), 20);
     for i in (1..arr.len()).step_by(2) {
         if let Value::Number(n) = arr[i] {
-            assert!(
-                n < 50_000.0,
-                "store_len grew on run {}: {}",
-                i / 2,
-                n
-            );
+            assert!(n < 50_000.0, "store_len grew on run {}: {}", i / 2, n);
         }
     }
     println!(

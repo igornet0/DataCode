@@ -75,10 +75,7 @@ fn compile_clause_tail(
     }
 
     match &clauses[idx] {
-        ListComprehensionClause::For {
-            pattern,
-            iterable,
-        } => {
+        ListComprehensionClause::For { pattern, iterable } => {
             expr::compile_expr(ctx, iterable.as_ref())?;
             let iter_name = format!("__list_comp_iter_{}", iter_id);
             *iter_id += 1;
@@ -148,15 +145,7 @@ fn compile_clause_tail(
             }
 
             continue_stack.push(loop_start_label);
-            compile_clause_tail(
-                ctx,
-                clauses,
-                idx + 1,
-                elt,
-                line,
-                iter_id,
-                continue_stack,
-            )?;
+            compile_clause_tail(ctx, clauses, idx + 1, elt, line, iter_id, continue_stack)?;
             continue_stack.pop();
 
             ctx.labels
@@ -174,15 +163,7 @@ fn compile_clause_tail(
             expr::compile_expr(ctx, condition.as_ref())?;
             ctx.labels
                 .emit_jump(ctx.chunk, *ctx.current_line, true, continue_label)?;
-            compile_clause_tail(
-                ctx,
-                clauses,
-                idx + 1,
-                elt,
-                line,
-                iter_id,
-                continue_stack,
-            )
+            compile_clause_tail(ctx, clauses, idx + 1, elt, line, iter_id, continue_stack)
         }
     }
 }

@@ -1,5 +1,6 @@
 // Database engine abstraction for multiple backend types
 
+use crate::async_bridge::block_on;
 use crate::common::table::Table;
 use crate::common::value::ByteBuffer;
 use crate::common::value::Value;
@@ -8,7 +9,6 @@ use crate::sqlite_export::type_map::{
     validate_schema_type_pair, value_to_owned_sql, SchemaCache, SchemaColumn, SCHEMA_VERSION,
     TABLE_SCHEMA, TABLE_VERSION,
 };
-use crate::web::browser::runtime::block_on;
 use postgres::types::ToSql as PgToSql;
 use postgres::{Client as PgClient, NoTls};
 use rusqlite::Connection;
@@ -31,9 +31,13 @@ pub enum SqlDialect {
 /// Backend type
 pub enum DbBackend {
     SQLite(Connection),
-    Postgres(PgClient),
+    /// Boxed: the PostgreSQL client is ~304 bytes; every `DatabaseEngine` is allocated
+    /// inside an `Rc<RefCell<_>>`, so smaller backends do not pay that footprint.
+    Postgres(Box<PgClient>),
     Mysql(mysql::Conn),
-    Mssql(MssqlClient<Compat<TcpStream>>),
+    /// Boxed: the MSSQL client is ~832 bytes, and every `DatabaseEngine` (including SQLite)
+    /// is allocated inside an `Rc<RefCell<_>>`, so this saves ~528 bytes per connection.
+    Mssql(Box<MssqlClient<Compat<TcpStream>>>),
 }
 
 impl std::fmt::Debug for DbBackend {
@@ -100,7 +104,9 @@ impl DatabaseEngine {
             let mut path = parse_sqlite_path(&url)?;
             // Opening a file database creates it on disk: in a session only
             // in-memory, or a file inside the session folder when writes are enabled.
-            if path.as_os_str() != ":memory:" && crate::websocket::client_sandbox_active() {
+            if path.as_os_str() != ":memory:"
+                && crate::infra::runtime_state::client_sandbox_active()
+            {
                 path = crate::file_io::resolve_write_path(&path)?;
             }
             let conn =
@@ -109,15 +115,15 @@ impl DatabaseEngine {
                 .map_err(|e| format!("Failed to enable foreign keys: {}", e))?;
             (DbBackend::SQLite(conn), SqlDialect::Sqlite)
         } else if lower.starts_with("postgres://") || lower.starts_with("postgresql://") {
-            let mut client =
-                PgClient::connect(&url, NoTls).map_err(|e| format!("PostgreSQL connection failed: {}", e))?;
+            let mut client = PgClient::connect(&url, NoTls)
+                .map_err(|e| format!("PostgreSQL connection failed: {}", e))?;
             if let Some(t) = timeout {
                 let _ = client.execute(
                     &format!("SET statement_timeout = {}", (t * 1000.0) as i64),
                     &[],
                 );
             }
-            (DbBackend::Postgres(client), SqlDialect::Postgres)
+            (DbBackend::Postgres(Box::new(client)), SqlDialect::Postgres)
         } else if lower.starts_with("mysql://") {
             let opts = mysql::Opts::from_url(&url)
                 .map_err(|e| format!("MySQL URL parse failed: {}", e))?;
@@ -126,12 +132,12 @@ impl DatabaseEngine {
                 builder = builder.read_timeout(Some(Duration::from_secs_f64(t.max(0.1))));
                 builder = builder.write_timeout(Some(Duration::from_secs_f64(t.max(0.1))));
             }
-            let conn = mysql::Conn::new(builder)
-                .map_err(|e| format!("MySQL connection failed: {}", e))?;
+            let conn =
+                mysql::Conn::new(builder).map_err(|e| format!("MySQL connection failed: {}", e))?;
             (DbBackend::Mysql(conn), SqlDialect::Mysql)
         } else if lower.starts_with("mssql://") || lower.starts_with("sqlserver://") {
             let client = connect_mssql(&url, timeout)?;
-            (DbBackend::Mssql(client), SqlDialect::Mssql)
+            (DbBackend::Mssql(Box::new(client)), SqlDialect::Mssql)
         } else {
             return Err(format!(
                 "Unsupported database URL scheme (expected sqlite/postgres/mysql/mssql): {}",
@@ -253,10 +259,7 @@ impl DatabaseEngine {
     }
 
     /// Stub: sync `_datacode_schema` after ALTER TABLE (no ALTER API yet).
-    pub fn sync_schema_after_alter(
-        &mut self,
-        _table_name: &str,
-    ) -> Result<(), String> {
+    pub fn sync_schema_after_alter(&mut self, _table_name: &str) -> Result<(), String> {
         // When ALTER TABLE is added, update `_datacode_schema` in the same transaction.
         Err(
             "sync_schema_after_alter: ALTER TABLE is not implemented; schema sync is a stub"
@@ -312,10 +315,7 @@ impl DatabaseEngine {
         if let Some(t) = table_hint {
             let key = (t.to_string(), col_name.to_string());
             if let Some(sc) = cache.get(&key) {
-                return (
-                    Some(sc.datacode_type.clone()),
-                    Some(sc.sqlite_type.clone()),
-                );
+                return (Some(sc.datacode_type.clone()), Some(sc.sqlite_type.clone()));
             }
             if let Some(decl) = self.declared_cache.get(&key) {
                 return (None, Some(decl.clone()));
@@ -524,11 +524,8 @@ impl DatabaseEngine {
                         }
                         for row in first_set {
                             if headers.is_empty() {
-                                headers = row
-                                    .columns()
-                                    .iter()
-                                    .map(|c| c.name().to_string())
-                                    .collect();
+                                headers =
+                                    row.columns().iter().map(|c| c.name().to_string()).collect();
                             }
                             let mut r = Vec::with_capacity(headers.len());
                             for i in 0..headers.len() {
@@ -728,9 +725,7 @@ fn values_to_pg_params(params: &[Value]) -> Vec<PgParam> {
             }
             Value::Int(crate::common::numeric::IntValue::Finite(i)) => PgParam::I64(*i),
             Value::String(s) => PgParam::String(s.clone()),
-            Value::ByteBuffer(b) => {
-                PgParam::Bytes(b.bytes[b.offset..b.offset + b.len].to_vec())
-            }
+            Value::ByteBuffer(b) => PgParam::Bytes(b.bytes[b.offset..b.offset + b.len].to_vec()),
             other => PgParam::String(other.to_string()),
         })
         .collect()
@@ -786,9 +781,7 @@ fn values_to_mysql_params(params: &[Value]) -> mysql::Params {
             }
             Value::Int(crate::common::numeric::IntValue::Finite(i)) => Mv::Int(*i),
             Value::String(s) => Mv::Bytes(s.as_bytes().to_vec()),
-            Value::ByteBuffer(b) => {
-                Mv::Bytes(b.bytes[b.offset..b.offset + b.len].to_vec())
-            }
+            Value::ByteBuffer(b) => Mv::Bytes(b.bytes[b.offset..b.offset + b.len].to_vec()),
             other => Mv::Bytes(other.to_string().into_bytes()),
         })
         .collect();

@@ -25,7 +25,7 @@ enum ColumnType {
 }
 
 fn push_error(msg: impl Into<String>) -> Value {
-    crate::websocket::set_native_error(msg.into());
+    crate::infra::runtime_state::set_native_error(msg.into());
     Value::Null
 }
 
@@ -166,10 +166,7 @@ fn object_entries(obj: &Value) -> Result<Vec<(String, Value)>, String> {
     };
     let kind = rc.borrow();
     match &*kind {
-        ObjectKind::Legacy(map) => Ok(map
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()),
+        ObjectKind::Legacy(map) => Ok(map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
         ObjectKind::Inline(pairs) => {
             let mut out = Vec::with_capacity(pairs.len());
             for (k, v) in pairs {
@@ -254,7 +251,11 @@ fn push_object(table: &mut Table, obj: &Value, ignore: bool) -> Result<usize, St
     table.append_rows(&[row])
 }
 
-fn push_array_objects(table: &mut Table, arr: &Rc<RefCell<Vec<Value>>>, ignore: bool) -> Result<usize, String> {
+fn push_array_objects(
+    table: &mut Table,
+    arr: &Rc<RefCell<Vec<Value>>>,
+    ignore: bool,
+) -> Result<usize, String> {
     let items = arr.borrow();
     if items.is_empty() {
         return Ok(0);
@@ -287,7 +288,11 @@ fn push_array_objects(table: &mut Table, arr: &Rc<RefCell<Vec<Value>>>, ignore: 
     table.append_rows(&rows)
 }
 
-fn push_array_row(table: &mut Table, arr: &Rc<RefCell<Vec<Value>>>, _ignore: bool) -> Result<usize, String> {
+fn push_array_row(
+    table: &mut Table,
+    arr: &Rc<RefCell<Vec<Value>>>,
+    _ignore: bool,
+) -> Result<usize, String> {
     let items = arr.borrow();
     if table.column_count() == 0 {
         return Err("table has no columns".to_string());
@@ -316,9 +321,7 @@ fn push_table(dst: &mut Table, src: &Table, ignore: bool) -> Result<usize, Strin
     }
 
     let src_owned = if src.is_view() {
-        with_current_stores(|store, heap| {
-            src.materialize_with(|id| load_value(id, store, heap))
-        })
+        with_current_stores(|store, heap| src.materialize_with(|id| load_value(id, store, heap)))
     } else {
         src.clone()
     };
@@ -342,7 +345,10 @@ fn push_table(dst: &mut Table, src: &Table, ignore: bool) -> Result<usize, Strin
     let src_headers = src_owned.headers();
 
     if dst_headers.len() == src_headers.len()
-        && dst_headers.iter().zip(src_headers.iter()).all(|(a, b)| a == b)
+        && dst_headers
+            .iter()
+            .zip(src_headers.iter())
+            .all(|(a, b)| a == b)
     {
         if let Some(chunk) = src_owned.owned_flat() {
             return dst.append_flat_chunk(chunk);
@@ -355,8 +361,7 @@ fn push_table(dst: &mut Table, src: &Table, ignore: bool) -> Result<usize, Strin
             r.to_vec()
         } else {
             with_current_stores(|store, heap| {
-                crate::vm::table_ops::get_row(&src_owned, row_idx, store, heap)
-                    .unwrap_or_default()
+                crate::vm::table_ops::get_row(&src_owned, row_idx, store, heap).unwrap_or_default()
             })
         };
         let src_map: HashMap<&str, Value> = src_headers

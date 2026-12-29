@@ -19,8 +19,8 @@ use crate::vm::array_view::{
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::heavy_store::HeavyStore;
-use crate::vm::stack;
 use crate::vm::interpreter::element::object_dict;
+use crate::vm::stack;
 use crate::vm::store_convert::store_value;
 use crate::vm::types::VMStatus;
 
@@ -82,11 +82,8 @@ fn resolve_array_index(
             };
         }
     }
-    let error = ExceptionHandler::runtime_error(
-        frames,
-        "Array index must be a number".to_string(),
-        line,
-    );
+    let error =
+        ExceptionHandler::runtime_error(frames, "Array index must be a number".to_string(), line);
     match ExceptionHandler::handle_exception(
         stack,
         frames,
@@ -98,6 +95,40 @@ fn resolve_array_index(
         Ok(()) => Ok(Err(VMStatus::Continue)),
         Err(e) => Err(e),
     }
+}
+
+/// Native index of an array method property (`arr.push`, `arr.pop`, ...).
+pub(crate) fn array_method_index(key: &str) -> Option<usize> {
+    use crate::vm::native_indices::builtin;
+    match key {
+        "push" => Some(builtin::PUSH),
+        "pop" => Some(builtin::POP),
+        "unique" => Some(builtin::UNIQUE),
+        "reverse" => Some(builtin::REVERSE),
+        "sort" => Some(builtin::SORT),
+        "sum" => Some(builtin::SUM),
+        "average" => Some(builtin::AVERAGE),
+        "count" => Some(builtin::COUNT),
+        "any" => Some(builtin::ANY),
+        "all" => Some(builtin::ALL),
+        "chunk" => Some(builtin::CHUNK),
+        "clear" => Some(builtin::ARRAY_CLEAR),
+        "index" => Some(builtin::ARRAY_INDEX),
+        "insert" => Some(builtin::ARRAY_INSERT),
+        "remove" => Some(builtin::ARRAY_REMOVE),
+        _ => None,
+    }
+}
+
+/// [`array_method_index`] for a key stored as an interned string cell.
+pub(crate) fn array_method_index_for_key_id(
+    key_id: crate::common::value_store::ValueId,
+    value_store: &ValueStore,
+) -> Option<usize> {
+    let ValueCell::String(sid) = value_store.get(key_id)? else {
+        return None;
+    };
+    array_method_index(value_store.get_string(*sid)?)
 }
 
 /// Get element from Array. Called when container is Value::Array.
@@ -114,20 +145,7 @@ pub fn get_array(
     index_value: Value,
 ) -> Result<VMStatus, LangError> {
     if let Value::String(key) = &index_value {
-        let method_index = match key.as_str() {
-            "push" => Some(crate::vm::native_indices::builtin::PUSH),
-            "pop" => Some(crate::vm::native_indices::builtin::POP),
-            "unique" => Some(crate::vm::native_indices::builtin::UNIQUE),
-            "reverse" => Some(crate::vm::native_indices::builtin::REVERSE),
-            "sort" => Some(crate::vm::native_indices::builtin::SORT),
-            "sum" => Some(crate::vm::native_indices::builtin::SUM),
-            "average" => Some(crate::vm::native_indices::builtin::AVERAGE),
-            "count" => Some(crate::vm::native_indices::builtin::COUNT),
-            "any" => Some(crate::vm::native_indices::builtin::ANY),
-            "all" => Some(crate::vm::native_indices::builtin::ALL),
-            "chunk" => Some(crate::vm::native_indices::builtin::CHUNK),
-            _ => None,
-        };
+        let method_index = array_method_index(key);
         if let Some(idx) = method_index {
             stack::push_id(
                 stack,
@@ -137,7 +155,7 @@ pub fn get_array(
         }
         let error = ExceptionHandler::runtime_error(
             &frames,
-            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, or use numeric index", key),
+            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, clear, index, insert, remove, or use numeric index", key),
             line,
         );
         return match ExceptionHandler::handle_exception(
@@ -276,20 +294,7 @@ pub fn get_array_view(
     index_value: Value,
 ) -> Result<VMStatus, LangError> {
     if let Value::String(key) = &index_value {
-        let method_index = match key.as_str() {
-            "push" => Some(crate::vm::native_indices::builtin::PUSH),
-            "pop" => Some(crate::vm::native_indices::builtin::POP),
-            "unique" => Some(crate::vm::native_indices::builtin::UNIQUE),
-            "reverse" => Some(crate::vm::native_indices::builtin::REVERSE),
-            "sort" => Some(crate::vm::native_indices::builtin::SORT),
-            "sum" => Some(crate::vm::native_indices::builtin::SUM),
-            "average" => Some(crate::vm::native_indices::builtin::AVERAGE),
-            "count" => Some(crate::vm::native_indices::builtin::COUNT),
-            "any" => Some(crate::vm::native_indices::builtin::ANY),
-            "all" => Some(crate::vm::native_indices::builtin::ALL),
-            "chunk" => Some(crate::vm::native_indices::builtin::CHUNK),
-            _ => None,
-        };
+        let method_index = array_method_index(key);
         if let Some(idx) = method_index {
             stack::push_id(
                 stack,
@@ -299,7 +304,7 @@ pub fn get_array_view(
         }
         let error = ExceptionHandler::runtime_error(
             &frames,
-            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, or use numeric index", key),
+            format!("Array has no property '{}'. Available: push, pop, unique, reverse, sort, sum, average, count, any, all, chunk, clear, index, insert, remove, or use numeric index", key),
             line,
         );
         return match ExceptionHandler::handle_exception(
@@ -569,9 +574,7 @@ pub fn set_array(
     index_value: Value,
     value: Value,
 ) -> Result<VMStatus, LangError> {
-    if let Some(ValueCell::ObjectFieldList { projection, .. }) =
-        value_store.get(container_id)
-    {
+    if let Some(ValueCell::ObjectFieldList { projection, .. }) = value_store.get(container_id) {
         let msg = match projection {
             ObjectProjectionKind::Keys => "cannot modify read-only object keys view",
             ObjectProjectionKind::Values => "cannot modify read-only object values view",

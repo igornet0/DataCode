@@ -67,8 +67,6 @@ pub fn is_mutable_value(v: &Value) -> bool {
         | Value::DataSource(_)
         | Value::DataSourceResponse(_)
         | Value::HttpResponse(_)
-        | Value::WebPage(_)
-        | Value::WebElement(_)
         | Value::Enumerate { .. }
         | Value::Iterable(_)
         | Value::Generator(_)
@@ -153,10 +151,7 @@ fn hash_value_tree(v: &Value) -> u64 {
         Value::Ellipsis => hash_finish(4, 0),
         Value::Uuid(hi, lo) => hash_mix(hash_finish(5, *hi), *lo),
         Value::Date(d) => {
-            let h = hash_mix(
-                d.timestamp() as u64,
-                d.timestamp_subsec_nanos() as u64,
-            );
+            let h = hash_mix(d.timestamp() as u64, d.timestamp_subsec_nanos() as u64);
             hash_mix(h, d.offset().local_minus_utc() as u64)
         }
         Value::Duration(d) => hash_mix(d.num_seconds() as u64, d.subsec_nanos() as u64),

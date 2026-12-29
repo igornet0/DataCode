@@ -67,6 +67,12 @@
 
 ---
 
+### Реестр модулей рантайма (интроспекция)
+
+Отдельно от байткодного `module_registry` (загруженные `.dc`-модули с id функций), описанного ниже, каждая `Vm` ведёт **реестр модулей рантайма** (`src/vm/module_registry.rs`, `Vm::registered_modules()`). В нём записаны модули, которые **фактически зарегистрированы** в VM — встроенные из `register_all_builtin_modules`, лениво загруженные встроенные, опциональный внешний `web` (только если загружен `dataweb`) и нативные библиотеки, загруженные ABI-загрузчиком (`ModuleSource::{Builtin, Extension, Native}`). Повторная регистрация имени отклоняется (`DuplicateModuleError`). Запись содержит `ModuleMetadata { name, version, description, category, source, exports }`; нативные модули задают `description`/`version`/`category` через ABI 1.17 `AbiModuleDescriptor::metadata` (или через манифест `.dcmodule` как запасной вариант). Команды CLI `--info`, `--list-modules` и `--module-info <name>` (с `--json`) выводят только этот реестр — собственного списка модулей у CLI нет.
+
+---
+
 ## Executor: Import / ImportFrom
 
 **OpCode::Import(module_index):**

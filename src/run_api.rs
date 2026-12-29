@@ -370,7 +370,9 @@ pub struct MainParam {
 impl MainParam {
     /// Параметр объявлен как `bool` (в т.ч. в union) — допускает CLI-флаг без значения.
     pub fn is_bool(&self) -> bool {
-        self.type_names.iter().any(|t| t == "bool" || t == "boolean")
+        self.type_names
+            .iter()
+            .any(|t| t == "bool" || t == "boolean")
     }
 }
 
@@ -382,7 +384,8 @@ pub fn get_main_entry_signature(source: &str) -> Option<Vec<MainParam>> {
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize().ok()?;
     let preload = PreloadContext::new_for_tokens(&tokens, None).ok()?;
-    let mut parser = Parser::new_with_source_name_and_registry(tokens, None, preload.operator_registry);
+    let mut parser =
+        Parser::new_with_source_name_and_registry(tokens, None, preload.operator_registry);
     let ast = parser.parse().ok()?;
     for stmt in &ast {
         if let Stmt::Function { name, params, .. } = stmt {
@@ -505,7 +508,8 @@ pub fn get_main_entry_params(source: &str) -> Option<Vec<(String, Option<Value>)
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize().ok()?;
     let preload = PreloadContext::new_for_tokens(&tokens, None).ok()?;
-    let mut parser = Parser::new_with_source_name_and_registry(tokens, None, preload.operator_registry);
+    let mut parser =
+        Parser::new_with_source_name_and_registry(tokens, None, preload.operator_registry);
     let ast = parser.parse().ok()?;
     for stmt in &ast {
         if let Stmt::Function { name, params, .. } = stmt {
@@ -551,7 +555,7 @@ pub(crate) fn remap_function_indices_in_exports(
                 seen.insert(ptr);
                 match &mut *rc.borrow_mut() {
                     ObjectKind::Legacy(map) => {
-                        for (_, inner) in map.iter_mut() {
+                        for inner in map.values_mut() {
                             remap_value(inner, start_idx, root_rc, seen);
                         }
                     }
@@ -891,8 +895,13 @@ fn run_with_vm_internal_with_args(
     use crate::vm::globals;
     for (idx, &name) in globals::BUILTIN_GLOBAL_NAMES.iter().enumerate() {
         if vm.get_global_names().get(&idx).map(|s| s.as_str()) == Some(name) {
+            let native_idx = globals::builtin_native_index_for_global(name).unwrap_or(idx);
             let id = vm.with_stores_mut(|store, heap| {
-                crate::vm::store_convert::store_value(Value::NativeFunction(idx), store, heap)
+                crate::vm::store_convert::store_value(
+                    Value::NativeFunction(native_idx),
+                    store,
+                    heap,
+                )
             });
             vm.get_globals_mut()[idx] = crate::vm::global_slot::GlobalSlot::Heap(id);
         }
@@ -955,7 +964,8 @@ pub fn run_lib_file(lib_path: &std::path::Path) -> Result<Vm, LangError> {
 
     // Выполняем __lib__.dc без argv (пустой массив)
     // Флаг is_executing_lib предотвратит автоматический поиск __lib__.dc
-    let (_, vm) = run_with_vm_internal_with_args(&source, Some(Vec::new()), None, None, None, None)?;
+    let (_, vm) =
+        run_with_vm_internal_with_args(&source, Some(Vec::new()), None, None, None, None)?;
 
     // Снимаем флаг выполнения __lib__.dc
     file_import::set_executing_lib(false);
@@ -979,7 +989,8 @@ pub fn compile(source: &str) -> Result<(Chunk, Vec<bytecode::Function>), LangErr
 
     // 2. Парсинг
     let preload = PreloadContext::new_for_tokens(&tokens, None)?;
-    let mut parser = Parser::new_with_source_name_and_registry(tokens, None, preload.operator_registry);
+    let mut parser =
+        Parser::new_with_source_name_and_registry(tokens, None, preload.operator_registry);
     let mut ast = parser.parse()?;
     crate::compiler::array_map_onehot_fusion::inject_ml_onehots_import(&mut ast);
 

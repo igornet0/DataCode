@@ -4,7 +4,7 @@ use crate::common::value_store::{ValueCell, ValueStore};
 use crate::vm::global_slot::{default_global_slot, GlobalSlot};
 
 /// Количество встроенных глобалов (индексы `0..BUILTIN_GLOBAL_COUNT`).
-pub const BUILTIN_GLOBAL_COUNT: usize = 117;
+pub const BUILTIN_GLOBAL_COUNT: usize = 122;
 
 /// Канонические имена встроенных глобалов по индексу `0..BUILTIN_GLOBAL_COUNT` (для legacy `legacy_merge::merge_globals_from`: не перезаписывать правильное значение ошибочным).
 pub const BUILTIN_GLOBAL_NAMES: [&str; BUILTIN_GLOBAL_COUNT] = [
@@ -125,6 +125,11 @@ pub const BUILTIN_GLOBAL_NAMES: [&str; BUILTIN_GLOBAL_COUNT] = [
     "table_aggregate_group",
     "archive",
     "datasource",
+    "input",
+    "clear",
+    "index",
+    "insert",
+    "remove",
 ];
 
 /// Возвращает каноническое имя встроенной глобальной переменной по индексу (`0..BUILTIN_GLOBAL_COUNT`).
@@ -151,6 +156,42 @@ pub fn builtin_global_index(name: &str) -> Option<usize> {
         .or_else(|| extended_builtin_native_index(name))
 }
 
+/// Native slot (`ValueCell::NativeFunction`) to bind for builtin global `name`.
+///
+/// Usually the global slot index equals the native index, but some builtins live at a
+/// higher native index to avoid collisions with reserved slots. In particular `input`
+/// occupies global slot [`BUILTIN_GLOBAL_COUNT`] - 1 (compiler order) while its native
+/// implementation is [`crate::vm::native_indices::builtin::INPUT`] (slot 117 is
+/// `ValueError::new_1`). Without this mapping, `LoadGlobal(input_slot)` would invoke the
+/// `ValueError` constructor instead of reading stdin.
+pub fn builtin_native_index_for_global(name: &str) -> Option<usize> {
+    use crate::vm::native_indices::builtin;
+    match name {
+        "input" => Some(builtin::INPUT),
+        "clear" => Some(builtin::ARRAY_CLEAR),
+        "index" => Some(builtin::ARRAY_INDEX),
+        "insert" => Some(builtin::ARRAY_INSERT),
+        "remove" => Some(builtin::ARRAY_REMOVE),
+        _ => None,
+    }
+}
+
+/// Binds `ValueCell::NativeFunction(native_idx)` at `globals[index]`.
+///
+/// `native_idx` is the native registry index to invoke; `index` is the global slot the
+/// compiler emits (`LoadGlobal(index)`). For most builtins these are equal.
+pub fn bind_native_global_slot(
+    globals: &mut Vec<GlobalSlot>,
+    index: usize,
+    native_idx: usize,
+    store: &mut ValueStore,
+) {
+    if index >= globals.len() {
+        globals.resize(index + 1, default_global_slot());
+    }
+    globals[index] = GlobalSlot::Heap(store.allocate(ValueCell::NativeFunction(native_idx)));
+}
+
 /// Регистрирует нативные функции в глобальных переменных (GlobalSlot::Heap(ValueId))
 pub fn register_native_globals(
     globals: &mut Vec<GlobalSlot>,
@@ -166,7 +207,8 @@ pub fn register_native_globals(
     globals.resize(min_size, default_global_slot());
 
     for (index, name) in BUILTIN_GLOBAL_NAMES.iter().enumerate() {
-        globals[index] = GlobalSlot::Heap(store.allocate(ValueCell::NativeFunction(index)));
+        let native_idx = builtin_native_index_for_global(name).unwrap_or(index);
+        bind_native_global_slot(globals, index, native_idx, store);
         global_names
             .entry(index)
             .or_insert_with(|| (*name).to_string());
@@ -204,7 +246,7 @@ pub fn merge_global_names(
         }
         global_names.insert(*idx, name.clone());
     }
-    for (_chunk_idx, name) in chunk_explicit_global_names {
+    for name in chunk_explicit_global_names.values() {
         if explicit_global_names.values().any(|n| n == name) {
             continue;
         }

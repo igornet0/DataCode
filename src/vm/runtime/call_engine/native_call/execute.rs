@@ -1,5 +1,6 @@
 //! Execution of native (builtin and ABI) function calls.
 
+use super::fast_paths;
 use crate::common::error::ErrorType;
 use crate::common::table::{table_make_mut, Table};
 use crate::common::{
@@ -12,19 +13,15 @@ use crate::debug_println;
 use crate::vm::exceptions::ExceptionHandler;
 use crate::vm::frame::CallFrame;
 use crate::vm::global_slot::GlobalSlot;
-use crate::vm::native_indices::builtin;
 use crate::vm::heavy_store::HeavyStore;
 use crate::vm::host::HostEntry;
-use crate::vm::stack;
 use crate::vm::memory::{canonical_integral_from_key_id, push_stack_value_id, slot_to_value};
-use crate::vm::store_convert::{
-    load_value, store_value, tagged_to_value_id,
-    update_cell_if_mutable,
-};
+use crate::vm::native_indices::builtin;
+use crate::vm::stack;
+use crate::vm::store_convert::{load_value, tagged_to_value_id, update_cell_if_mutable};
 use crate::vm::types::VMStatus;
 use crate::vm::types::{ExplicitPrimaryKey, ExplicitRelation};
 use crate::vm::vm::{VmExecutionContext, VM_CALL_CONTEXT};
-use super::fast_paths;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -50,6 +47,11 @@ fn object_looks_like_module_receiver(map: &ObjectKind) -> bool {
             ObjectKind::Inline(pairs) => pairs.iter().filter(|(_, v)| count_native(v)).count(),
             _ => 0,
         }
+    }
+    // Host objects (`__dc_host__`) carry NativeFunction fields as methods, but they are NOT
+    // module namespaces; never drop them as a namespace receiver.
+    if map.str_key_contains(crate::common::web_host::HOST_MARKER) {
+        return false;
     }
     native_export_count(map) >= 1
 }
@@ -105,32 +107,17 @@ pub(crate) fn execute_native_call(
     )? {
         return Ok(s);
     }
-    if let Some(s) = fast_paths::try_push_fast_path(
-        native_index,
-        arity,
-        stack,
-        frames,
-        value_store,
-    ) {
+    if let Some(s) = fast_paths::try_push_fast_path(native_index, arity, stack, frames, value_store)
+    {
         return Ok(s);
     }
-    if let Some(s) = fast_paths::try_pop_fast_path(
-        native_index,
-        arity,
-        stack,
-        frames,
-        value_store,
-    ) {
+    if let Some(s) = fast_paths::try_pop_fast_path(native_index, arity, stack, frames, value_store)
+    {
         return Ok(s);
     }
-    if let Some(s) = fast_paths::try_len_fast_path(
-        native_index,
-        arity,
-        stack,
-        frames,
-        value_store,
-        heavy_store,
-    ) {
+    if let Some(s) =
+        fast_paths::try_len_fast_path(native_index, arity, stack, frames, value_store, heavy_store)
+    {
         return Ok(s);
     }
     if let Some(s) = fast_paths::try_cast_typeof_fast_path(
@@ -143,13 +130,8 @@ pub(crate) fn execute_native_call(
     ) {
         return Ok(s);
     }
-    if let Some(s) = fast_paths::try_abs_fast_path(
-        native_index,
-        arity,
-        stack,
-        frames,
-        value_store,
-    ) {
+    if let Some(s) = fast_paths::try_abs_fast_path(native_index, arity, stack, frames, value_store)
+    {
         return Ok(s);
     }
     if let Some(s) = fast_paths::try_table_legacy_fast_path(
@@ -218,13 +200,9 @@ pub(crate) fn execute_native_call(
 
     use crate::database_engine::natives as db_natives;
     use crate::database_engine::sqenum;
-    let is_sqenum_add_member = natives
-        .get(native_index)
-        .and_then(HostEntry::as_fn_ptr)
+    let is_sqenum_add_member = natives.get(native_index).and_then(HostEntry::as_fn_ptr)
         == Some(sqenum::native_sqenum_add_member as *const ());
-    let is_sqenum_finalize = natives
-        .get(native_index)
-        .and_then(HostEntry::as_fn_ptr)
+    let is_sqenum_finalize = natives.get(native_index).and_then(HostEntry::as_fn_ptr)
         == Some(sqenum::native_sqenum_finalize as *const ());
     // Database module registers these as HostEntry::Extended after builtins; match by pointer, not index.
     let native_ptr = natives.get(native_index).and_then(HostEntry::as_fn_ptr);
@@ -238,7 +216,8 @@ pub(crate) fn execute_native_call(
     let is_db_columns = native_ptr == Some(db_natives::native_engine_columns as *const ());
     let is_db_indexes = native_ptr == Some(db_natives::native_engine_indexes as *const ());
     let is_db_primary_key = native_ptr == Some(db_natives::native_engine_primary_key as *const ());
-    let is_db_foreign_keys = native_ptr == Some(db_natives::native_engine_foreign_keys as *const ());
+    let is_db_foreign_keys =
+        native_ptr == Some(db_natives::native_engine_foreign_keys as *const ());
     let is_db_inspect = native_ptr == Some(db_natives::native_engine_inspect as *const ());
     let is_db_table = native_ptr == Some(db_natives::native_engine_table as *const ());
     let is_db_cluster_add = native_ptr == Some(db_natives::native_cluster_add as *const ());
@@ -263,9 +242,9 @@ pub(crate) fn execute_native_call(
         || is_db_cluster_names;
 
     #[cfg(feature = "profile")]
-    crate::vm::profile::record_native_call(
-        crate::vm::native_indices::builtin_native_name(native_index),
-    );
+    crate::vm::profile::record_native_call(crate::vm::native_indices::builtin_native_name(
+        native_index,
+    ));
 
     native_args_buffer.clear();
     let mut native_arg_ids: Option<&mut Vec<ValueId>> = None;
@@ -346,8 +325,7 @@ pub(crate) fn execute_native_call(
                     )
                 {
                     if !header_strings.is_empty() {
-                        let table =
-                            Table::from_flat_view(flat_cell_ids, num_cols, header_strings);
+                        let table = Table::from_flat_view(flat_cell_ids, num_cols, header_strings);
                         let idx = heavy_store.push(Value::Table(Rc::new(RefCell::new(table))));
                         let result_id = value_store.allocate(ValueCell::Heavy(idx));
                         stack::push_id(stack, result_id);
@@ -390,8 +368,16 @@ pub(crate) fn execute_native_call(
     }
 
     let prev_ctx = VM_CALL_CONTEXT.with(|ctx| {
-        let prev = ctx.get();
-        ctx.set(Some(VmExecutionContext { vm: vm_ptr }));
+        let prev = ctx.get().filter(|p| {
+            p.vm == vm_ptr
+                && matches!(p.nested_depth, usize::MAX | 0..=3)
+                && p.nested_handlers_depth <= 4
+        });
+        ctx.set(Some(VmExecutionContext {
+            vm: vm_ptr,
+            nested_depth: prev.map(|p| p.nested_depth).unwrap_or(usize::MAX),
+            nested_handlers_depth: prev.map(|p| p.nested_handlers_depth).unwrap_or(0),
+        }));
         prev
     });
     let _ctx_guard = RestoreVmContextGuard { previous: prev_ctx };
@@ -715,11 +701,16 @@ pub(crate) fn execute_native_call(
         }
     }
 
-    // sort(...) возвращает отсортированный массив; синхронизируем arg0 перед write-back в store.
-    if native_index == builtin::SORT && arity >= 1 && !native_args_buffer.is_empty() {
-        if matches!(&result, Value::Array(_)) {
-            native_args_buffer[0] = result.clone();
-        }
+    // Mutators that replace array argument 0 (including view materialization and COW clones)
+    // must synchronize arg 0 before writing back to the caller's ValueStore cell.
+    if matches!(
+        native_index,
+        builtin::SORT | builtin::ARRAY_CLEAR | builtin::ARRAY_INSERT | builtin::ARRAY_REMOVE
+    ) && arity >= 1
+        && !native_args_buffer.is_empty()
+        && matches!(&result, Value::Array(_))
+    {
+        native_args_buffer[0] = result.clone();
     }
 
     if native_index == builtin::ZIP_JOIN {
@@ -746,27 +737,44 @@ pub(crate) fn execute_native_call(
         }
     }
 
-    use crate::websocket::take_native_error;
+    use crate::infra::runtime_state::take_native_error;
     if let Some(error_msg) = take_native_error() {
         if error_msg.contains("Falling back to CPU")
             || error_msg.contains("not available") && error_msg.contains("GPU")
         {
             debug_println!("⚠️  Предупреждение: {}", error_msg);
         } else {
-            let error_type = if error_msg.starts_with("ReadOnlyError:") {
-                ErrorType::ReadOnlyError
-            } else if error_msg.starts_with("ZeroDivisionError:") {
-                ErrorType::ZeroDivisionError
-            } else if error_msg.starts_with("ValueError:") {
-                ErrorType::ValueError
-            } else if error_msg.starts_with("TypeError:") {
-                ErrorType::TypeError
-            } else if error_msg.starts_with("IndexError:") {
-                ErrorType::IndexError
-            } else if error_msg.starts_with("KeyError:") {
-                ErrorType::KeyError
-            } else if error_msg.starts_with("RuntimeError:") {
-                ErrorType::RuntimeError
+            // Native errors use the "<ErrorType>: <message>" prefix convention. First try an
+            // exact `ErrorType` name (covers net.error classes: `HTTPException:`, `NetworkError:`,
+            // `ConnectionError:`, `TimeoutError:`, `RequestError:`, `ResponseError:`,
+            // `ValidationError:`, `SerializationError:`, `ServerError:`, `WebSocketError:`,
+            // `NetError:`) before the legacy prefix mapping.
+            let error_type = if let Some(prefix) = error_msg.split_once(':').map(|(p, _)| p.trim())
+            {
+                if let Some(et) = ErrorType::from_name(prefix) {
+                    et
+                } else if error_msg.starts_with("ReadOnlyError:") {
+                    ErrorType::ReadOnlyError
+                } else if error_msg.starts_with("ZeroDivisionError:") {
+                    ErrorType::ZeroDivisionError
+                } else if error_msg.starts_with("ValueError:") {
+                    ErrorType::ValueError
+                } else if error_msg.starts_with("TypeError:") {
+                    ErrorType::TypeError
+                } else if error_msg.starts_with("IndexError:") {
+                    ErrorType::IndexError
+                } else if error_msg.starts_with("KeyError:") {
+                    ErrorType::KeyError
+                } else if error_msg.starts_with("RuntimeError:") {
+                    ErrorType::RuntimeError
+                } else if error_msg.contains("ShapeError")
+                    || error_msg.contains("Shape mismatch")
+                    || error_msg.starts_with("ShapeError:")
+                {
+                    ErrorType::ValueError
+                } else {
+                    ErrorType::IOError
+                }
             } else if error_msg.contains("ShapeError")
                 || error_msg.contains("Shape mismatch")
                 || error_msg.starts_with("ShapeError:")
@@ -775,8 +783,18 @@ pub(crate) fn execute_native_call(
             } else {
                 ErrorType::IOError
             };
-            let error =
+            let mut error =
                 ExceptionHandler::runtime_error_with_type(&frames, error_msg, line, error_type);
+            // Natives that raise a structured error object (`net.error`) attach it so `catch e`
+            // binds the host object with all its fields.
+            if let Some(payload) = crate::infra::runtime_state::take_native_error_value() {
+                error = error.with_error_value(payload);
+            }
+            // Keep the payload pending so the nested host->VM boundary can promote it out
+            // of the call arena if no in-VM handler catches it.
+            if let Some(payload) = error.error_value().cloned() {
+                crate::infra::runtime_state::set_native_error_value_only(payload);
+            }
             return ExceptionHandler::handle_exception_vm(
                 stack,
                 frames,
@@ -801,6 +819,11 @@ pub(crate) fn execute_native_call(
                 if native_index == builtin::TABLE_ADD_ROW && arity == 2 && i == 1 {
                     continue;
                 }
+                // array.insert(index, value): only arg 0 is mutated; the inserted item and index
+                // must not be written back (inserted arrays can alias live cells).
+                if native_index == builtin::ARRAY_INSERT && arity >= 3 && i >= 1 {
+                    continue;
+                }
                 // ORM Column(...) does not mutate its arguments. Write-back would resynthesize cells
                 // from Values and, for SQLEnum class objects, can recurse deeply on member graphs.
                 if is_db_column {
@@ -814,6 +837,15 @@ pub(crate) fn execute_native_call(
     // Drop argument clones before materializing the return value (smaller peak stack at return).
     native_args_buffer.clear();
 
-    stack::push_id(stack, store_value(result, value_store, heavy_store));
+    // Top-level results may leave the VM as-is: keep the Int cell there so the int type
+    // survives (an immediate would come back as Number); inside functions push immediates.
+    if frames.len() > 1 {
+        crate::vm::memory::push_result(stack, result, value_store, heavy_store);
+    } else {
+        stack::push_id(
+            stack,
+            crate::vm::memory::store_value(result, value_store, heavy_store),
+        );
+    }
     Ok(VMStatus::Continue)
 }

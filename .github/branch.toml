@@ -32,7 +32,6 @@ include = [
     "scripts/**",
     "src/**",
     "tests/**",
-    "tmp-dc/**",
     "web_helper/**",
 ]
 exclude = []

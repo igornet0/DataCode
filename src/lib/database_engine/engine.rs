@@ -104,10 +104,13 @@ impl DatabaseEngine {
             let mut path = parse_sqlite_path(&url)?;
             // Opening a file database creates it on disk: in a session only
             // in-memory, or a file inside the session folder when writes are enabled.
-            if path.as_os_str() != ":memory:"
-                && crate::infra::runtime_state::client_sandbox_active()
-            {
-                path = crate::file_io::resolve_write_path(&path)?;
+            // Outside a session relative paths follow the script base directory.
+            if path.as_os_str() != ":memory:" {
+                if crate::infra::runtime_state::client_sandbox_active() {
+                    path = crate::file_io::resolve_write_path(&path)?;
+                } else {
+                    path = crate::vm::path_resolver::resolve_path(&path)?;
+                }
             }
             let conn =
                 Connection::open(&path).map_err(|e| format!("SQLite connection failed: {}", e))?;

@@ -1,0 +1,203 @@
+# file_manager.dc
+# Пример файлового менеджера для DataCode.
+#
+# Возможности:
+#   - просмотр информации о файле или каталоге;
+#   - рекурсивный просмотр файлов;
+#   - чтение текстового файла;
+#   - запись текста в файл;
+#   - поиск файлов по шаблону.
+#
+# Важно:
+#   - пути создаются через path(...);
+#   - для проверки используются path_exists/path_is_file/path_is_dir;
+#   - list_files() возвращает массив объектов path;
+#   - чтение выполняется через read(), запись — через system.fs.write().
+#
+# Запуск:
+#   datacode file_manager.dc
+#
+# Для использования функций из другого скрипта:
+#   from file_manager import list_directory, read_file, write_file, show_info
+
+import system
+
+
+# Печатает базовую информацию о файле или каталоге.
+fn show_info(path_value) {
+    target = path(path_value)
+
+    print("")
+    print("Информация:")
+    print("  Путь:       ", target)
+    print("  Существует: ", path_exists(target))
+
+    if !path_exists(target) {
+        print("  Объект не найден.")
+        return
+    }
+
+    print("  Имя:        ", target["name"])
+    print("  Родитель:   ", target["parent"])
+
+    if path_is_file(target) {
+        print("  Тип:        файл")
+        print("  Расширение: ", target["extension"])
+        print("  Размер пути:", path_len(target))
+    } else {
+        if path_is_dir(target) {
+            print("  Тип:        каталог")
+        } else {
+            print("  Тип:        неизвестный объект")
+        }
+    }
+}
+
+
+# Выводит содержимое каталога.
+# list_files() рекурсивно возвращает пути файлов и подкаталогов.
+# Если pattern не задан, выводятся все найденные элементы.
+fn list_directory(directory, pattern = "") {
+    root = path(directory)
+
+    if !path_exists(root) {
+        print("Ошибка: каталог не существует:", directory)
+        return
+    }
+
+    if !path_is_dir(root) {
+        print("Ошибка: указанный путь не является каталогом:", directory)
+        return
+    }
+
+    print("")
+    print("Содержимое каталога:", directory)
+
+    if pattern == "" {
+        entries = list_files(root)
+    } else {
+        entries = list_files(root, pattern)
+    }
+
+    if len(entries) == 0 {
+        print("  Каталог пуст.")
+        return
+    }
+
+    for entry in entries {
+        if path_is_dir(entry) {
+            print("  [DIR]  ", entry)
+        } else {
+            print("  [FILE] ", entry)
+        }
+    }
+
+    print("Всего элементов:", len(entries))
+}
+
+
+# Читает текстовый файл и возвращает его содержимое.
+fn read_file(file_path) {
+    target = path(file_path)
+
+    if !path_exists(target) {
+        print("Ошибка: файл не существует:", file_path)
+        return null
+    }
+
+    if !path_is_file(target) {
+        print("Ошибка: путь указывает не на файл:", file_path)
+        return null
+    }
+
+    content = system.fs.read(target)
+    return content
+}
+
+
+# Записывает текст в существующий или новый файл.
+# Родительский каталог должен существовать заранее.
+fn write_file(file_path, content) {
+    target = path(file_path)
+    parent = target["parent"]
+
+    if parent != null and !path_exists(parent) {
+        print("Ошибка: родительский каталог не существует:", parent)
+        return false
+    }
+
+    if parent != null and !path_is_dir(parent) {
+        print("Ошибка: родительский путь не является каталогом:", parent)
+        return false
+    }
+
+    result = system.fs.write(target, content)
+    print("Результат записи:", result)
+    return true
+}
+
+
+# Ищет файлы по glob-шаблону, например "*.dc" или "*.txt".
+fn find_files(directory, pattern) {
+    root = path(directory)
+
+    if !path_exists(root) or !path_is_dir(root) {
+        print("Ошибка: каталог не найден:", directory)
+        return
+    }
+
+    matches = list_files(root, pattern)
+
+    print("")
+    print("Результаты поиска:", pattern)
+
+    if len(matches) == 0 {
+        print("  Совпадений нет.")
+        return
+    }
+
+    for item in matches {
+        print("  ", item)
+    }
+
+    print("Найдено:", len(matches))
+}
+
+
+# Демонстрация основных операций.
+fn __main__() {
+    # Рабочий каталог примера. Он должен существовать.
+    work_dir = "."
+
+    print("================================")
+    print("       DataCode File Manager")
+    print("================================")
+
+    # 1. Информация о текущем каталоге.
+    show_info(work_dir)
+
+    # 2. Рекурсивный список файлов.
+    list_directory(work_dir)
+
+    # 3. Поиск исходников DataCode.
+    find_files(work_dir, "*.dc")
+
+    # 4. Создание и чтение демонстрационного текстового файла.
+    demo_file = "./file_manager_demo.txt"
+    demo_text = "Файловые операции в DataCode.\nЗапись и чтение текста."
+
+    print("")
+    print("Запись демонстрационного файла:")
+    write_file(demo_file, demo_text)
+
+    print("")
+    print("Чтение демонстрационного файла:")
+    loaded_text = read_file(demo_file)
+
+    if loaded_text != null {
+        print(loaded_text)
+    }
+
+    print("")
+    print("Работа файлового менеджера завершена.")
+}

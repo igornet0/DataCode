@@ -11,7 +11,7 @@ resolver = "2"
 
 [package]
 name = "data-code"
-version = "2.5.1"
+version = "2.5.2"
 edition = "2021"
 description = "ДатаКод - Интерактивный язык программирования для быстрой обработки данных"
 license = "MIT"

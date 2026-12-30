@@ -119,10 +119,11 @@ impl Archive {
 
     pub fn extract(&mut self, dest: &Path) -> Result<(), String> {
         // In a session the destination is a folder inside the session root.
+        // Outside a session it follows the same path resolution as other I/O.
         let dest = if crate::infra::runtime_state::client_sandbox_active() {
             crate::file_io::resolve_write_path(dest)?
         } else {
-            dest.to_path_buf()
+            crate::vm::path_resolver::resolve_path(dest)?
         };
         self.ensure_open()?;
         self.backend.extract_all(&dest).map_err(|e| e.display())?;

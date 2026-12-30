@@ -7,36 +7,6 @@ fn vfs_lookup_key(path: &PathBuf) -> Option<String> {
     crate::dcp::normalize_vfs_path(path).ok()
 }
 
-fn vfs_exists(path: &PathBuf) -> bool {
-    let Some(vfs) = crate::dcp::get_dcp_vfs() else {
-        return path.exists();
-    };
-    let Some(key) = vfs_lookup_key(path) else {
-        return false;
-    };
-    vfs.exists(&key)
-}
-
-fn vfs_is_file(path: &PathBuf) -> bool {
-    let Some(vfs) = crate::dcp::get_dcp_vfs() else {
-        return path.is_file();
-    };
-    let Some(key) = vfs_lookup_key(path) else {
-        return false;
-    };
-    vfs.contains_file(&key)
-}
-
-fn vfs_is_dir(path: &PathBuf) -> bool {
-    let Some(vfs) = crate::dcp::get_dcp_vfs() else {
-        return path.is_dir();
-    };
-    let Some(key) = vfs_lookup_key(path) else {
-        return false;
-    };
-    vfs.is_dir(&key)
-}
-
 // Helper function to safely get parent path
 pub fn safe_path_parent(path: &PathBuf) -> Option<PathBuf> {
     if crate::dcp::dcp_vfs_active() {
@@ -57,28 +27,30 @@ pub fn safe_path_parent(path: &PathBuf) -> Option<PathBuf> {
     use crate::infra::runtime_state::{get_use_ve, get_user_session_path};
 
     if !get_use_ve() {
-        return path.parent().map(|p| p.to_path_buf());
+        return path.parent().map(|p| {
+            if p.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                p.to_path_buf()
+            }
+        });
     }
 
-    let session_path = get_user_session_path()?;
-
-    let session_path_normalized = match session_path.canonicalize() {
-        Ok(p) => p,
-        Err(_) => session_path.clone(),
-    };
+    get_user_session_path()?;
 
     let parent = path.parent()?;
 
-    let parent_normalized = match parent.canonicalize() {
-        Ok(p) => p,
-        Err(_) => parent.to_path_buf(),
+    let parent = if parent.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        parent.to_path_buf()
     };
 
-    if parent_normalized.starts_with(&session_path_normalized) {
-        Some(parent.to_path_buf())
-    } else {
-        None
-    }
+    // Validate the parent through the central resolver so relative paths are
+    // checked against the session folder, not the process CWD.
+    crate::vm::path_resolver::resolve_path(&parent)
+        .ok()
+        .map(|_| parent)
 }
 
 pub fn native_path(args: &[Value]) -> Value {
@@ -130,7 +102,7 @@ pub fn native_path_exists(args: &[Value]) -> Value {
     }
 
     match &args[0] {
-        Value::Path(p) => Value::Bool(vfs_exists(p)),
+        Value::Path(p) => Value::Bool(crate::vm::natives::file::path_status(p).0),
         _ => Value::Bool(false),
     }
 }
@@ -141,7 +113,7 @@ pub fn native_path_is_file(args: &[Value]) -> Value {
     }
 
     match &args[0] {
-        Value::Path(p) => Value::Bool(vfs_is_file(p)),
+        Value::Path(p) => Value::Bool(crate::vm::natives::file::path_status(p).1),
         _ => Value::Bool(false),
     }
 }
@@ -152,7 +124,7 @@ pub fn native_path_is_dir(args: &[Value]) -> Value {
     }
 
     match &args[0] {
-        Value::Path(p) => Value::Bool(vfs_is_dir(p)),
+        Value::Path(p) => Value::Bool(crate::vm::natives::file::path_status(p).2),
         _ => Value::Bool(false),
     }
 }

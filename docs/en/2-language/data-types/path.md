@@ -30,6 +30,10 @@ print(p["name"])
 
 ```
 
+## Lexical values vs filesystem checks
+
+Properties `name`, `extension`, `parent` and `path_parent()` operate on the path value itself without touching the disk. Properties `exists`, `is_file`, `is_dir` and functions `path_exists`, `path_is_file`, `path_is_dir` resolve relative paths using the shared rules (script directory for scripts, process working directory for the REPL, absolute paths unchanged). See [Path Functions](../functions/paths.md).
+
 ---
 
 ## Built-in functions

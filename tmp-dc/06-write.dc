@@ -1,0 +1,63 @@
+from system import fs
+
+print("=== Тестирование system.fs.write ===")
+
+# 1. Создание пути
+target = path("tmp-dc/test_output.txt")
+
+print("\n[1] Проверка пути:")
+print("Target:", target)
+print("Parent:", target["parent"])
+
+# 2. Проверка родительского каталога
+parent = target["parent"]
+
+print("\n[2] Проверка родительского каталога:")
+
+if parent != null {
+    print("Существует:", path_exists(parent))
+    print("Это каталог:", path_is_dir(parent))
+}
+
+# 3. Запись файла
+print("\n[3] Запись файла:")
+
+content = "Hello from DataCode!\nFile system test."
+
+result = system.fs.write(target, content)
+
+print("Результат записи:", result)
+
+# 4. Проверка существования файла
+print("\n[4] Проверка создания:")
+
+exists = path_exists(target)
+
+print("Файл существует:", exists)
+
+# 5. Чтение записанного файла
+print("\n[5] Проверка содержимого:")
+
+if exists {
+    content_read = system.fs.read(target)
+    print("Прочитано:")
+    print(content_read)
+}
+
+# 6. Перезапись файла
+print("\n[6] Перезапись:")
+
+new_content = "DataCode: file successfully overwritten."
+
+result = system.fs.write(target, new_content)
+
+print("Результат перезаписи:", result)
+
+# 7. Проверка нового содержимого
+print("\n[7] Проверка перезаписи:")
+
+if path_exists(target) {
+    print(system.fs.read(target))
+}
+
+print("\n=== Тестирование завершено ===")

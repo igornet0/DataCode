@@ -1,0 +1,5 @@
+home_dir = path("/")
+print(home_dir)
+parent_dir = path_parent(home_dir)
+print(typeof(parent_dir))
+print(parent_dir)

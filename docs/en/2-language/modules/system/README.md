@@ -114,10 +114,10 @@ Messages go to **stderr** with a `[system]` prefix.
 
 | Method | Description |
 |--------|-------------|
-| `read(path)` | File contents as UTF-8 text or an error string |
-| `write(path, content)` | Write string to file |
+| `read(path)` | File contents as UTF-8 text or an error string; accepts a `path` or string |
+| `write(path, content)` | Write string to file; accepts a `path` or string. In a WebSocket session writes are allowed only in the session folder when `allow_write` is enabled |
 
-On policy denial, a string like `permission denied: fs.read` is returned.
+Relative paths use the shared rules: script directory for scripts and process working directory for the REPL; absolute paths are unchanged (see [Path Functions](../../functions/paths.md)). On policy denial, a string like `permission denied: fs.read` is returned.
 
 ### DPM and `--env-path`
 

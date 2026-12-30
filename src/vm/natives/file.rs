@@ -47,10 +47,14 @@ pub fn path_status(path: &PathBuf) -> (bool, bool, bool) {
         }
         return session_folder_status(std::path::Path::new(&key));
     }
-    if crate::infra::runtime_state::client_sandbox_active() {
-        return session_folder_status(path);
+    if crate::infra::runtime_state::get_use_ve() {
+        return match crate::vm::path_resolver::resolve_path(path) {
+            Ok(resolved) => (resolved.exists(), resolved.is_file(), resolved.is_dir()),
+            Err(_) => (false, false, false),
+        };
     }
-    (path.exists(), path.is_file(), path.is_dir())
+    let resolved = crate::vm::path_resolver::resolve_relative_to_base(path);
+    (resolved.exists(), resolved.is_file(), resolved.is_dir())
 }
 
 /// Status of a path written earlier in this session (session folder only).
@@ -118,207 +122,11 @@ pub fn format_path_for_error(path: &PathBuf) -> String {
     }
 }
 
-/// Resolve a relative path against script `base_path`, VM base, or cwd (outside --use-ve).
-fn resolve_relative_to_base(path: &PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        return path.clone();
-    }
-    if let Some(base) = crate::vm::file_import::get_base_path() {
-        return base.join(path);
-    }
-    if let Some(base) =
-        crate::vm::vm::current_vm_ptr().and_then(|ptr| unsafe { (*ptr).get_base_path().clone() })
-    {
-        return base.join(path);
-    }
-    if let Ok(cwd) = env::current_dir() {
-        return cwd.join(path);
-    }
-    path.clone()
-}
-
-/// Безопасное разрешение пути относительно папки сессии в режиме --use-ve
+/// Resolve a path for filesystem operations through the central path resolver.
+///
+/// Kept as a public wrapper for existing callers (file I/O, table reading).
 pub fn resolve_path_in_session(path: &PathBuf) -> Result<PathBuf, String> {
-    if crate::dcp::dcp_vfs_active() {
-        let key = crate::dcp::normalize_vfs_path(path).map_err(|e| e.to_string())?;
-        return Ok(crate::dcp::logical_path_to_pathbuf(&key));
-    }
-
-    use crate::infra::runtime_state::{get_use_ve, get_user_session_path};
-
-    if !get_use_ve() {
-        return Ok(resolve_relative_to_base(path));
-    }
-
-    let session_path = match get_user_session_path() {
-        Some(p) => p,
-        None => return Err("Session path not available".to_string()),
-    };
-
-    // Нормализуем session_path для корректного сравнения
-    let session_path_normalized = match session_path.canonicalize() {
-        Ok(p) => p,
-        Err(_) => {
-            // Если канонизация не удалась, используем исходный путь
-            // но нормализуем его (убираем лишние компоненты)
-            session_path.clone()
-        }
-    };
-
-    // Проверяем на directory traversal атаки
-    let path_str = path.to_string_lossy().to_string();
-    if path_str.contains("..") {
-        return Err("Path traversal not allowed in --use-ve mode".to_string());
-    }
-
-    // Обрабатываем пустой путь и "." как текущую директорию сессии
-    if path_str.is_empty() || path_str == "." {
-        return Ok(session_path_normalized.clone());
-    }
-
-    // Проверяем абсолютные пути
-    if path.is_absolute() {
-        // Для абсолютных путей проверяем, что они внутри сессии
-        // Пытаемся канонизировать оба пути для корректного сравнения
-        let path_normalized = if path.exists() {
-            match path.canonicalize() {
-                Ok(p) => p,
-                Err(_) => {
-                    // Если канонизация не удалась, но путь существует,
-                    // проверяем через starts_with с исходными путями
-                    if path.starts_with(&session_path) || path.starts_with(&session_path_normalized)
-                    {
-                        path.clone()
-                    } else {
-                        return Err("Access outside session directory not allowed".to_string());
-                    }
-                }
-            }
-        } else {
-            // Если файл не существует, пытаемся канонизировать родительскую директорию
-            // для проверки безопасности
-            if let Some(parent) = path.parent() {
-                match parent.canonicalize() {
-                    Ok(p) => {
-                        if p.starts_with(&session_path_normalized) {
-                            path.clone()
-                        } else {
-                            // Дополнительная проверка через сравнение компонентов
-                            let parent_components: Vec<_> = p.components().collect();
-                            let session_components: Vec<_> =
-                                session_path_normalized.components().collect();
-                            if parent_components.len() >= session_components.len() {
-                                let mut matches = true;
-                                for (i, session_comp) in session_components.iter().enumerate() {
-                                    if i >= parent_components.len()
-                                        || parent_components[i] != *session_comp
-                                    {
-                                        matches = false;
-                                        break;
-                                    }
-                                }
-                                if matches {
-                                    path.clone()
-                                } else {
-                                    return Err(
-                                        "Path resolved outside session directory".to_string()
-                                    );
-                                }
-                            } else {
-                                return Err("Path resolved outside session directory".to_string());
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        // Если родительская директория не может быть канонизирована,
-                        // проверяем через starts_with
-                        if parent.starts_with(&session_path)
-                            || parent.starts_with(&session_path_normalized)
-                        {
-                            path.clone()
-                        } else {
-                            return Err("Access outside session directory not allowed".to_string());
-                        }
-                    }
-                }
-            } else {
-                // Нет родительской директории - проверяем напрямую
-                if path.starts_with(&session_path) || path.starts_with(&session_path_normalized) {
-                    path.clone()
-                } else {
-                    return Err("Access outside session directory not allowed".to_string());
-                }
-            }
-        };
-
-        // Финальная проверка безопасности через канонизированные пути
-        if path_normalized.starts_with(&session_path_normalized) {
-            Ok(path_normalized)
-        } else if path_normalized.starts_with(&session_path) {
-            // Если session_path не был канонизирован, но путь начинается с него
-            Ok(path_normalized)
-        } else {
-            // Дополнительная проверка через сравнение компонентов
-            let path_components: Vec<_> = path_normalized.components().collect();
-            let session_components: Vec<_> = session_path_normalized.components().collect();
-            if path_components.len() >= session_components.len() {
-                let mut matches = true;
-                for (i, session_comp) in session_components.iter().enumerate() {
-                    if i >= path_components.len() || path_components[i] != *session_comp {
-                        matches = false;
-                        break;
-                    }
-                }
-                if matches {
-                    Ok(path_normalized)
-                } else {
-                    Err("Path resolved outside session directory".to_string())
-                }
-            } else {
-                Err("Access outside session directory not allowed".to_string())
-            }
-        }
-    } else {
-        // Относительный путь разрешаем относительно папки сессии
-        let resolved = session_path.join(path);
-
-        // Нормализуем путь и проверяем, что он все еще внутри сессии
-        let normalized = if resolved.exists() {
-            match resolved.canonicalize() {
-                Ok(p) => p,
-                Err(_) => resolved,
-            }
-        } else {
-            // Если файл не существует, проверяем родительскую директорию
-            if let Some(parent) = resolved.parent() {
-                match parent.canonicalize() {
-                    Ok(p) => {
-                        if p.starts_with(&session_path_normalized) {
-                            resolved
-                        } else {
-                            return Err("Path resolved outside session directory".to_string());
-                        }
-                    }
-                    Err(_) => {
-                        if parent.starts_with(&session_path) {
-                            resolved
-                        } else {
-                            return Err("Path resolved outside session directory".to_string());
-                        }
-                    }
-                }
-            } else {
-                resolved
-            }
-        };
-
-        if normalized.starts_with(&session_path_normalized) || normalized.starts_with(&session_path)
-        {
-            Ok(normalized)
-        } else {
-            Err("Path resolved outside session directory".to_string())
-        }
-    }
+    crate::vm::path_resolver::resolve_path(path)
 }
 
 /// Конвертирует glob паттерн в regex

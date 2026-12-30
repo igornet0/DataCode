@@ -6,6 +6,19 @@
 - [`examples/en/01-basics/`](../../../examples/en/01-basics/)
 - [`examples/en/08-data-model-creation/01-file-operations.dc`](../../../examples/en/08-data-model-creation/01-file-operations.dc)
 
+## How paths are resolved
+
+All filesystem operations and checks (`path_exists` / `path_is_file` / `path_is_dir`, `read`, `save`, `list_files`, `system.fs.read` / `system.fs.write`, `archive`, local `sqlite:` URLs) follow one rule:
+
+- In a script or module, a relative path resolves against the script directory (the module base path), not the process working directory.
+- In the REPL (and in `run(source)` without a base path), a relative path resolves against the process working directory.
+- Absolute paths are used unchanged.
+- `.`, `..`, nested directories, Unicode names, and symbolic links are supported. An empty path does not resolve to the base directory.
+- `path(...)` and `path_parent()` values stay lexical: `path("./file.txt")` is not rewritten. Resolution happens only when a filesystem operation or existence/type check is performed.
+- WebSocket sessions (DCP / `--use-ve`) keep session confinement: only the DCP virtual root and (with `allow_write`) the session folder are reachable.
+
+---
+
 ### `path(string)`
 
 Creates a path object from a string.

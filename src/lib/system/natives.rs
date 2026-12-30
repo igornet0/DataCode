@@ -453,47 +453,56 @@ pub fn native_system_process_exec(args: &[Value]) -> Value {
 
 // --- fs (33..34) ---
 
+fn arg_path(args: &[Value], i: usize) -> Option<std::path::PathBuf> {
+    match args.get(i)? {
+        Value::Path(p) => Some(p.clone()),
+        Value::String(s) => Some(std::path::PathBuf::from(s)),
+        Value::Number(n) => Some(std::path::PathBuf::from(n.to_string())),
+        _ => None,
+    }
+}
+
 pub fn native_system_fs_read(args: &[Value]) -> Value {
     if !check_perm(PermissionPolicy::FS_READ) {
         return deny_value(PermissionPolicy::FS_READ);
     }
-    let path = match arg_string(args, 0) {
-        Some(p) => std::path::PathBuf::from(p),
+    let path = match arg_path(args, 0) {
+        Some(p) => p,
         None => return Value::String("system.fs.read: expected path".to_string()),
     };
-    match std::fs::read_to_string(&path) {
-        Ok(s) => Value::String(s),
+    match crate::file_io::read_bytes_from_path(&path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(content) => Value::String(content),
+            Err(e) => Value::String(format!("system.fs.read: {}", e)),
+        },
         Err(e) => Value::String(format!("system.fs.read: {}", e)),
     }
 }
 
 pub fn native_system_fs_write(args: &[Value]) -> Value {
-    // In a session: denied, or confined to the session folder when enabled.
+    let path = match arg_path(args, 0) {
+        Some(p) => p,
+        None => return Value::String("system.fs.write: expected path".to_string()),
+    };
+    let content = match arg_string(args, 1) {
+        Some(content) => content,
+        None => return Value::String("system.fs.write: expected content".to_string()),
+    };
+
+    // In a session writes are denied by default, or confined to the session
+    // folder when ws_app.dc enabled `allow_write` (independent of FS_WRITE).
     if in_session() {
-        let (Some(path), Some(content)) = (arg_string(args, 0), arg_string(args, 1)) else {
-            return Value::String("system.fs.write: expected path and content".to_string());
-        };
-        return match crate::file_io::write_bytes_to_path(
-            &std::path::PathBuf::from(path),
-            content.as_bytes(),
-        ) {
+        return match crate::file_io::write_bytes_to_path(&path, content.as_bytes()) {
             Ok(_) => Value::Null,
             Err(e) => Value::String(format!("system.fs.write: {}", e)),
         };
     }
+
     if !check_perm(PermissionPolicy::FS_WRITE) {
         return deny_value(PermissionPolicy::FS_WRITE);
     }
-    let path = match arg_string(args, 0) {
-        Some(p) => std::path::PathBuf::from(p),
-        None => return Value::String("system.fs.write: expected path".to_string()),
-    };
-    let content = match arg_string(args, 1) {
-        Some(c) => c,
-        None => return Value::String("system.fs.write: expected content".to_string()),
-    };
-    match std::fs::write(&path, content.as_bytes()) {
-        Ok(()) => Value::Null,
+    match crate::file_io::write_bytes_to_path(&path, content.as_bytes()) {
+        Ok(_) => Value::Null,
         Err(e) => Value::String(format!("system.fs.write: {}", e)),
     }
 }

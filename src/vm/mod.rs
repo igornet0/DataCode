@@ -21,6 +21,7 @@ pub mod native_indices;
 pub mod native_loader;
 pub mod native_registry;
 pub mod operator_registry;
+pub mod path_resolver;
 pub mod program_modules;
 pub mod run;
 pub mod run_context;

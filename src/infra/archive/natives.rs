@@ -32,6 +32,13 @@ pub fn native_archive(args: &[Value]) -> Value {
             return Value::Null;
         }
     };
+    let path = match crate::vm::path_resolver::resolve_path(&path) {
+        Ok(p) => p,
+        Err(e) => {
+            crate::infra::runtime_state::set_native_error(e);
+            return Value::Null;
+        }
+    };
     match Archive::open(path) {
         Ok(arch) => Value::Archive(Rc::new(RefCell::new(arch))),
         Err(e) => {

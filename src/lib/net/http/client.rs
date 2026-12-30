@@ -66,15 +66,19 @@ pub fn request(method: &str, url: &str, opts: &HttpOptions) -> Result<HttpRespon
         Err(ureq::Error::Transport(t)) => {
             let msg = t.to_string();
             let lower = msg.to_ascii_lowercase();
-            if lower.contains("timeout") || lower.contains("timed out") {
-                return Err(WebError::net(
-                    "TimeoutError",
-                    format!("request timed out: {}", msg),
-                ));
-            }
-            return Err(WebError::net(
-                "ConnectionError",
-                format!("network error: {}", msg),
+        
+            let error_type = if lower.contains("timeout")
+                || lower.contains("timed out")
+            {
+                "TimeoutError"
+            } else {
+                "ConnectionError"
+            };
+        
+            return Ok(HttpResponse::failed(
+                final_url,
+                error_type.to_string(),
+                msg,
             ));
         }
     };

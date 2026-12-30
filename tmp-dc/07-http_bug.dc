@@ -1,0 +1,16 @@
+from net import http
+
+# Таймаут 5 секунд
+response = http.get("https://example.com",timeout = 5)
+
+# Таймаут 500 миллисекунд
+response = http.get(
+    "https://example.com",
+    timeout = 0.5
+)
+
+# Таймаут 30 секунд
+response = http.get(
+    "https://example.com",
+    timeout = 30
+)

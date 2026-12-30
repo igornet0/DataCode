@@ -1,0 +1,116 @@
+# json_parser.dc
+#
+# Демонстрация работы с JSON в DataCode.
+#
+# Возможности:
+#   - получение JSON через HTTP;
+#   - разбор JSON;
+#   - чтение полей объекта;
+#   - обработка массивов;
+#   - работа с вложенными объектами;
+#   - проверка наличия значений;
+#   - преобразование JSON в Table.
+
+from net import http, data
+
+print("=== DataCode JSON Parser ===")
+
+# --------------------------------------------------
+# 1. Получение JSON
+# --------------------------------------------------
+
+response = http.get("https://jsonplaceholder.typicode.com/users")
+
+if !response.ok {
+    print("HTTP error:", response.status)
+} else {
+
+    # response.json возвращает разобранный JSON.
+    users = response.json
+
+    print("\n1. JSON успешно получен")
+    print("Тип:", typeof(users))
+    print("Количество пользователей:", len(users))
+
+    # --------------------------------------------------
+    # 2. Чтение объектов
+    # --------------------------------------------------
+
+    print("\n2. Список пользователей")
+
+    for user in users {
+        print("ID:", user["id"])
+        print("Name:", user["name"])
+        print("Email:", user["email"])
+        print("---")
+    }
+
+    # --------------------------------------------------
+    # 3. Поиск пользователя
+    # --------------------------------------------------
+
+    print("\n3. Поиск пользователя")
+
+    search_id = 3
+    found = false
+
+    for user in users {
+        if user["id"] == search_id {
+            found = true
+
+            print("Найден пользователь:")
+            print("Имя:", user["name"])
+            print("Email:", user["email"])
+            print("Телефон:", user["phone"])
+        }
+    }
+
+    if !found {
+        print("Пользователь не найден")
+    }
+
+    # --------------------------------------------------
+    # 4. Вложенные объекты
+    # --------------------------------------------------
+
+    print("\n4. Вложенные объекты")
+
+    first_user = users[0]
+
+    address = first_user["address"]
+    company = first_user["company"]
+
+    print("Город:", address["city"])
+    print("Улица:", address["street"])
+    print("Компания:", company["name"])
+    print("Слоган:", company["catchPhrase"])
+
+    # --------------------------------------------------
+    # 5. JSON → Table
+    # --------------------------------------------------
+
+    print("\n5. Преобразование JSON в Table")
+
+    table users_table = data.table(users)
+
+    print(users_table)
+
+    print("Количество строк:", len(users_table))
+
+    # --------------------------------------------------
+    # 6. Получение отдельных значений
+    # --------------------------------------------------
+
+    print("\n6. Извлечение данных")
+
+    names = []
+
+    for user in users {
+        names.push(user["name"])
+    }
+
+    print("Имена пользователей:")
+    print(names)
+}
+
+print("\n=== JSON Parser завершён ===")

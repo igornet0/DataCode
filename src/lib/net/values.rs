@@ -16,6 +16,7 @@ pub struct HttpResponse {
     /// `net.error` error class for a non-2xx final HTTP status (`None` when `ok`).
     /// `4xx` → `RequestError`, `5xx` → `ServerError`; other unexpected statuses → `ResponseError`.
     pub error_type: Option<String>,
+    pub error_message: Option<String>,
 }
 
 impl HttpResponse {
@@ -30,6 +31,25 @@ impl HttpResponse {
             json_cache: None,
             error_type: (!(200..300).contains(&status))
                 .then(|| error_type_for_status(status).to_string()),
+            error_message: None,
+        }
+    }
+
+    pub fn failed(
+        url: String,
+        error_type: String,
+        error_message: String,
+    ) -> Self {
+        Self {
+            status: 0,
+            status_text: error_type.clone(),
+            ok: false,
+            url,
+            headers: HashMap::new(),
+            body: Vec::new(),
+            json_cache: None,
+            error_type: Some(error_type),
+            error_message: Some(error_message),
         }
     }
 

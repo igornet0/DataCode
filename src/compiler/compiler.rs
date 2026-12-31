@@ -445,6 +445,7 @@ impl Compiler {
                     name,
                     params,
                     return_type,
+                    complexity,
                     body,
                     is_cached,
                     ws_route,
@@ -455,6 +456,7 @@ impl Compiler {
                     name,
                     params,
                     return_type,
+                    complexity,
                     body,
                     is_cached,
                     ws_route,
@@ -486,6 +488,7 @@ impl Compiler {
                     function.param_names = param_names;
                     function.param_types = param_types;
                     function.return_type = return_type.clone();
+                    function.complexity = complexity.clone();
                     // Инициализируем default_values как None для всех параметров (обработаем позже)
                     function.default_values = vec![None; params.len()];
                     // `ws_route` metadata is stamped by the `websocket.ws_route`
@@ -1162,6 +1165,7 @@ impl Compiler {
                 name,
                 params,
                 return_type,
+                complexity,
                 body,
                 is_cached,
                 ws_route,
@@ -1184,6 +1188,7 @@ impl Compiler {
                 let mut function = self.functions[function_index].clone();
                 function.arity = params.len();
                 function.is_cached = *is_cached;
+                function.complexity = complexity.clone();
                 // `ws_route` metadata is stamped by the `websocket.ws_route` runtime decorator.
                 let _ = ws_route;
                 function.param_types = params

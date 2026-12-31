@@ -31,6 +31,10 @@ pub struct HttpServerConfig {
     pub workers: usize,
     /// Per-request handler timeout in milliseconds (0 = no timeout).
     pub timeout_ms: u64,
+    /// Positional arguments for `fn __main__` / `argv` in the app file.
+    pub script_args: Vec<String>,
+    /// Full command line (for named `--name=value` arguments of `fn __main__`).
+    pub raw_args: Vec<String>,
 }
 
 impl Default for HttpServerConfig {
@@ -42,6 +46,8 @@ impl Default for HttpServerConfig {
             body_limit: 1024 * 1024,
             workers: 1,
             timeout_ms: 0,
+            script_args: Vec::new(),
+            raw_args: Vec::new(),
         }
     }
 }
@@ -326,6 +332,27 @@ pub fn map_main_args(
         out.pop();
     }
     out
+}
+
+/// Resolves CLI arguments against the `fn __main__` signature of `source`.
+/// Missing arguments become `None` so the VM can keep declared defaults.
+pub fn resolve_main_args(
+    source: &str,
+    raw_args: &[String],
+    script_args: &[String],
+) -> Vec<Option<String>> {
+    if let Some(params) = crate::get_main_entry_signature(source) {
+        let specs: Vec<MainArgSpec> = params
+            .iter()
+            .map(|p| MainArgSpec {
+                name: &p.name,
+                is_bool: p.is_bool(),
+            })
+            .collect();
+        map_main_args(raw_args, script_args, &specs)
+    } else {
+        script_args.iter().cloned().map(Some).collect()
+    }
 }
 
 /// Parse --build_model, --debug, --no-gui/--headless/--gui, --base-dir, --lib and script args from a slice.
@@ -729,6 +756,8 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                         host = addr;
                     }
                 }
+                let mut script_args: Vec<String> = Vec::new();
+                let mut script_raw_args: Vec<String> = Vec::new();
                 let mut i = 2;
                 while i < args.len() {
                     match args[i].as_str() {
@@ -752,11 +781,21 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                                 return Err("Ошибка: --port требует значение".to_string());
                             }
                         }
-                        arg if !arg.starts_with('-') && arg.ends_with(".dc") => {
+                        arg if !arg.starts_with('-')
+                            && arg.ends_with(".dc")
+                            && app_file.is_none() =>
+                        {
                             app_file = Some(arg.to_string());
                             i += 1;
                         }
-                        _ => {
+                        arg if !arg.starts_with('-') => {
+                            script_args.push(arg.to_string());
+                            script_raw_args.push(arg.to_string());
+                            i += 1;
+                        }
+                        arg => {
+                            // Unknown options are passed through to fn __main__ as named args.
+                            script_raw_args.push(arg.to_string());
                             i += 1;
                         }
                     }
@@ -768,6 +807,8 @@ pub fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
                     body_limit: 1024 * 1024,
                     workers: 1,
                     timeout_ms: 0,
+                    script_args,
+                    raw_args: script_raw_args,
                 }));
             }
             _ => {

@@ -513,6 +513,7 @@ impl Parser {
         } else {
             None
         };
+        let complexity = self.parse_optional_complexity_annotation()?;
 
         self.consume(TokenKind::LBrace, "Expect '{' before function body")?;
 
@@ -522,12 +523,29 @@ impl Parser {
             name,
             params,
             return_type,
+            complexity,
             body,
             is_cached,
             ws_route: None,
             decorators,
             line: fn_line,
         })
+    }
+
+    /// Optional `complexity(expr)` annotation after the signature and before `{`.
+    fn parse_optional_complexity_annotation(&mut self) -> Result<Option<Expr>, LangError> {
+        if self.check(TokenKind::Identifier)
+            && self.peek().lexeme == "complexity"
+            && self.check_next(TokenKind::LParen)
+        {
+            self.advance();
+            self.consume(TokenKind::LParen, "Expect '(' after complexity")?;
+            let expr = self.expression()?;
+            self.consume(TokenKind::RParen, "Expect ')' after complexity expression")?;
+            Ok(Some(expr))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Parse function name, params, return type and body. Caller must have consumed 'fn' so previous() is 'fn'.
@@ -550,6 +568,7 @@ impl Parser {
         } else {
             None
         };
+        let complexity = self.parse_optional_complexity_annotation()?;
 
         self.consume(TokenKind::LBrace, "Expect '{' before function body")?;
 
@@ -559,6 +578,7 @@ impl Parser {
             name,
             params,
             return_type,
+            complexity,
             body,
             is_cached,
             ws_route: None,

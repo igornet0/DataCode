@@ -67,8 +67,10 @@ impl Resolver {
                 params,
                 body,
                 decorators,
+                complexity,
                 ..
             } => {
+                let _ = complexity;
                 self.declare(name);
                 self.define(name);
                 // Разрешаем значения по умолчанию параметров
@@ -87,8 +89,10 @@ impl Resolver {
                 params,
                 body,
                 decorators,
+                complexity,
                 ..
             } => {
+                let _ = complexity;
                 self.declare(name);
                 self.define(name);
                 for param in params {

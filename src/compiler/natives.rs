@@ -149,15 +149,36 @@ pub fn register_natives(globals: &mut std::collections::HashMap<String, usize>) 
     if let Some(&idx) = globals.get("read_file") {
         globals.insert("read".to_string(), idx);
     }
+    // Canonical global slots for additive builtins must match VM native indices.
     globals.insert("save".to_string(), crate::vm::native_indices::builtin::SAVE);
     globals.insert(
         "save_tables_sqlite".to_string(),
         crate::vm::native_indices::builtin::SAVE_TABLES_SQLITE,
     );
+    // User globals are allocated by `scope.globals.len()`, so every reserved slot
+    // below the highest canonical index must be represented by a key. Otherwise a
+    // user variable would eventually be assigned a canonical slot (e.g. `save`).
+    let max_index = globals.values().copied().max().unwrap_or(0);
+    let used: std::collections::HashSet<usize> = globals.values().copied().collect();
+    for index in 0..=max_index {
+        if !used.contains(&index) {
+            globals.insert(format!("\0__reserved_global_{index}"), index);
+        }
+    }
 }
 
+const RESERVED_CANONICAL_GLOBAL_INDICES: [usize; 2] = [
+    crate::vm::native_indices::builtin::SAVE,
+    crate::vm::native_indices::builtin::SAVE_TABLES_SQLITE,
+];
+
 fn register(globals: &mut std::collections::HashMap<String, usize>, name: &str) {
-    let index = globals.len();
+    let mut index = globals.values().copied().max().map(|m| m + 1).unwrap_or(0);
+    while RESERVED_CANONICAL_GLOBAL_INDICES.contains(&index)
+        || globals.values().any(|v| *v == index)
+    {
+        index += 1;
+    }
     globals.insert(name.to_string(), index);
 }
 
@@ -492,6 +513,26 @@ pub fn pack_call_variadic_operand(
 pub fn get_method_param_names(method: &str) -> Option<Vec<String>> {
     match method {
         "push" => Some(vec!["item".to_string(), "ignore".to_string()]),
+        "submit" => Some(vec![
+            "callable".to_string(),
+            "args".to_string(),
+            "priority".to_string(),
+            "complexity".to_string(),
+            "timeout_ms".to_string(),
+            "timeout".to_string(),
+            "name".to_string(),
+            "workload".to_string(),
+        ]),
+        "submit_many" => Some(vec![
+            "callables".to_string(),
+            "args".to_string(),
+            "priority".to_string(),
+            "complexity".to_string(),
+            "timeout_ms".to_string(),
+            "timeout".to_string(),
+            "name".to_string(),
+            "workload".to_string(),
+        ]),
         "count" => Some(vec!["value".to_string()]),
         "clear" => Some(vec![]),
         "index" => Some(vec![

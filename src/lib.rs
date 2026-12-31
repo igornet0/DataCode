@@ -38,6 +38,8 @@ pub mod plot;
 pub mod settings_env;
 #[path = "lib/system/mod.rs"]
 pub mod system;
+#[path = "lib/task/mod.rs"]
+pub mod task;
 #[path = "lib/uuid/mod.rs"]
 pub mod uuid;
 #[path = "lib/websocket/mod.rs"]

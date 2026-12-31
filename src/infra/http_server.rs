@@ -1091,9 +1091,11 @@ pub fn start_http_server(config: HttpServerConfig) -> Result<(), String> {
             None
         };
         crate::vm::file_import::set_base_path(Some(base_path.clone()));
-        let (_, vm) = crate::run_with_vm_with_args_and_lib(
+        let script_args =
+            crate::infra::cli::resolve_main_args(&source, &config.raw_args, &config.script_args);
+        let (_, vm) = crate::run_with_vm_with_main_args_and_lib(
             &source,
-            None,
+            Some(script_args),
             lib_path_opt,
             Some(base_path.as_path()),
             Some(app_path.as_ref()),

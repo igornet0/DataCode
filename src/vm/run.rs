@@ -20,11 +20,21 @@ use std::path::PathBuf;
 /// argv_patch: when Some((argv_slot_index, old_indices, argv_value_id)), the chunk is cloned and any LoadGlobal(old_idx)
 /// in the clone is replaced with LoadGlobal(argv_slot_index). If argv_value_id is Some(id), that value is written
 /// to globals[argv_slot_index] immediately before the execution loop.
+struct VmTaskRunGuard(u64);
+impl Drop for VmTaskRunGuard {
+    fn drop(&mut self) {
+        crate::infra::task_manager::vm_bridge::end_run(self.0);
+    }
+}
+
 pub fn execute_run(
     vm: &mut Vm,
     chunk: &Chunk,
     argv_patch: Option<(usize, &[usize], Option<ValueId>)>,
 ) -> Result<Value, LangError> {
+    let vm_task_id = vm.task_vm_id();
+    crate::infra::task_manager::vm_bridge::begin_run(vm_task_id);
+    let _vm_task_guard = VmTaskRunGuard(vm_task_id);
     let saved_argv_id = vm.get_current_argv_value_id();
     let _argv_guard = RestoreArgvIdGuard(vm as *mut Vm, saved_argv_id);
     let argv_value_id_to_use = argv_patch.and_then(|(_, _, id)| id);
@@ -114,6 +124,7 @@ pub fn execute_run(
         match vm.step()? {
             VMStatus::Continue => {}
             VMStatus::Return(id) => {
+                crate::infra::task_manager::vm_bridge::flush_pending(vm);
                 #[cfg(feature = "profile")]
                 if let Some(stats) = crate::vm::profile::take() {
                     crate::vm::profile::print_stats(&stats);
@@ -132,20 +143,18 @@ pub fn execute_run(
         }
     }
 
+    let result_id = if !vm.stack_is_empty() {
+        let tv = vm.stack_pop().unwrap();
+        tagged_to_value_id(tv, vm.value_store_mut())
+    } else {
+        NULL_VALUE_ID
+    };
+    crate::infra::task_manager::vm_bridge::flush_pending(vm);
+
     #[cfg(feature = "profile")]
     if let Some(stats) = crate::vm::profile::take() {
         crate::vm::profile::print_stats(&stats);
     }
 
-    if !vm.stack_is_empty() {
-        let tv = vm.stack_pop().unwrap();
-        let id = tagged_to_value_id(tv, vm.value_store_mut());
-        Ok(load_value(id, vm.value_store(), vm.heavy_store()))
-    } else {
-        Ok(load_value(
-            NULL_VALUE_ID,
-            vm.value_store(),
-            vm.heavy_store(),
-        ))
-    }
+    Ok(load_value(result_id, vm.value_store(), vm.heavy_store()))
 }

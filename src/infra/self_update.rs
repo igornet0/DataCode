@@ -20,8 +20,8 @@ pub fn run() -> Result<(), String> {
 
     let body = github_get(&api_url)?;
 
-    let release: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| format!("Ожидаем JSON от GitHub: {e}"))?;
+    let release: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("Ожидаем JSON от GitHub: {e}"))?;
 
     let tag = release
         .get("tag_name")
@@ -30,13 +30,10 @@ pub fn run() -> Result<(), String> {
 
     let rel_ver = tag.strip_prefix('v').unwrap_or(tag);
 
-    let tag_ver = semver::Version::parse(rel_ver)
-        .map_err(|e| format!("Версия релиза: {e}"))?;
+    let tag_ver = semver::Version::parse(rel_ver).map_err(|e| format!("Версия релиза: {e}"))?;
 
     if tag_ver <= current {
-        println!(
-            "Уже установлена актуальная или более новая версия: {current} (релиз: {rel_ver})"
-        );
+        println!("Уже установлена актуальная или более новая версия: {current} (релиз: {rel_ver})");
         return Ok(());
     }
 
@@ -88,10 +85,7 @@ pub fn run() -> Result<(), String> {
 
     let this_exe = std::env::current_exe().map_err(|e| e.to_string())?;
 
-    let updating_self = same_path(
-        &this_exe,
-        &install_dir.join(exe_name("datacode")),
-    )?;
+    let updating_self = same_path(&this_exe, &install_dir.join(exe_name("datacode")))?;
 
     for &base in BINS {
         let from = bin_in.join(exe_name(base));
@@ -102,12 +96,7 @@ pub fn run() -> Result<(), String> {
 
         let to = install_dir.join(exe_name(base));
 
-        install_binary_for_update(
-            &from,
-            &to,
-            &this_exe,
-            base,
-        )?;
+        install_binary_for_update(&from, &to, &this_exe, base)?;
     }
 
     let _ = fs::remove_dir_all(&temp);
@@ -158,10 +147,7 @@ fn install_binary_for_update(
 
         win_schedule_replace(&staging, to)?;
 
-        eprintln!(
-            "{} обновлён после перезапуска процесса.",
-            to.display()
-        );
+        eprintln!("{} обновлён после перезапуска процесса.", to.display());
 
         Ok(())
     } else {
@@ -171,11 +157,16 @@ fn install_binary_for_update(
 
 fn github_releases_latest_url() -> Result<String, String> {
     let slug = github_repo_slug(env!("CARGO_PKG_REPOSITORY"))?;
-    Ok(format!("https://api.github.com/repos/{slug}/releases/latest"))
+    Ok(format!(
+        "https://api.github.com/repos/{slug}/releases/latest"
+    ))
 }
 
 fn github_repo_slug(repository: &str) -> Result<String, String> {
-    let s = repository.trim().trim_end_matches('/').trim_end_matches(".git");
+    let s = repository
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
     let slug = s
         .strip_prefix("https://github.com/")
         .or_else(|| s.strip_prefix("http://github.com/"))
@@ -193,8 +184,8 @@ fn github_get(url: &str) -> Result<String, String> {
     let mut req = ureq::get(url)
         .set("User-Agent", &agent)
         .set("Accept", "application/vnd.github+json");
-    if let Ok(token) = std::env::var("DATACODE_GITHUB_TOKEN")
-        .or_else(|_| std::env::var("GITHUB_TOKEN"))
+    if let Ok(token) =
+        std::env::var("DATACODE_GITHUB_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN"))
     {
         let auth = format!("Bearer {token}");
         req = req.set("Authorization", &auth);
@@ -260,14 +251,12 @@ fn download_to_file(url: &str, to: &Path) -> Result<(), String> {
     let mut req = ureq::get(url)
         .set("User-Agent", &agent)
         .set("Accept", "application/octet-stream");
-    if let Ok(token) = std::env::var("DATACODE_GITHUB_TOKEN")
-        .or_else(|_| std::env::var("GITHUB_TOKEN"))
+    if let Ok(token) =
+        std::env::var("DATACODE_GITHUB_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN"))
     {
         req = req.set("Authorization", &format!("Bearer {token}"));
     }
-    let r = req
-        .call()
-        .map_err(|e| format!("скачивание: {e}"))?;
+    let r = req.call().map_err(|e| format!("скачивание: {e}"))?;
     if r.status() != 200 {
         return Err(format!("HTTP {} при скачивании", r.status()));
     }
@@ -281,7 +270,9 @@ fn extract_tgz(path: &Path, out: &Path) -> Result<(), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let dec = GzDecoder::new(file);
     let mut archive = tar::Archive::new(dec);
-    archive.unpack(out).map_err(|e| format!("распаковка tar.gz: {e}"))?;
+    archive
+        .unpack(out)
+        .map_err(|e| format!("распаковка tar.gz: {e}"))?;
     Ok(())
 }
 
@@ -303,7 +294,10 @@ fn first_level_with_bin(extracted: &Path) -> Result<PathBuf, String> {
             }
         }
     }
-    Err("В архиве нет каталога bin/ (ожидается структура релиза data-code-VERSION/bin/)".to_string())
+    Err(
+        "В архиве нет каталога bin/ (ожидается структура релиза data-code-VERSION/bin/)"
+            .to_string(),
+    )
 }
 
 fn exe_name(base: &str) -> String {
@@ -335,7 +329,9 @@ fn install_binary_unix(from: &Path, to: &Path) -> Result<(), String> {
             staging.display()
         )
     })?;
-    let mut perms = fs::metadata(&staging).map_err(|e| e.to_string())?.permissions();
+    let mut perms = fs::metadata(&staging)
+        .map_err(|e| e.to_string())?
+        .permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&staging, perms).map_err(|e| e.to_string())?;
     fs::rename(&staging, to).map_err(|e| {
@@ -351,13 +347,8 @@ fn install_binary_unix(from: &Path, to: &Path) -> Result<(), String> {
 
 #[cfg(windows)]
 fn install_binary_windows(from: &Path, to: &Path) -> Result<(), String> {
-    fs::copy(from, to).map_err(|e| {
-        format!(
-            "копирование {} -> {}: {e}",
-            from.display(),
-            to.display()
-        )
-    })?;
+    fs::copy(from, to)
+        .map_err(|e| format!("копирование {} -> {}: {e}", from.display(), to.display()))?;
     eprintln!("Обновлено: {}", to.display());
     Ok(())
 }

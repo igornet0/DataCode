@@ -129,6 +129,8 @@ pub struct Function {
     /// Program module the function belongs to (0 = main script). Selects the global table its
     /// LoadGlobal/StoreGlobal indices refer to (see `vm::program_modules`).
     pub module_id: u32,
+    /// Optional `complexity(expr)` annotation from the function declaration.
+    pub complexity: Option<crate::parser::ast::Expr>,
 }
 
 impl Function {
@@ -150,6 +152,7 @@ impl Function {
             variadic_pos_index: None,
             variadic_kw_index: None,
             module_id: 0,
+            complexity: None,
         }
     }
 
@@ -171,6 +174,7 @@ impl Function {
             variadic_pos_index: None,
             variadic_kw_index: None,
             module_id: 0,
+            complexity: None,
         }
     }
 }
@@ -194,6 +198,7 @@ impl Clone for Function {
             variadic_pos_index: self.variadic_pos_index,
             variadic_kw_index: self.variadic_kw_index,
             module_id: self.module_id,
+            complexity: self.complexity.clone(),
         }
     }
 }

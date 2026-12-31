@@ -189,6 +189,8 @@ pub struct Vm {
     compute: crate::compute::runtime::ComputeRuntime,
     /// Web framework registry (`net.api` / `net.schema`), preserved across stateless resets.
     pub(crate) web_registry: RefCell<crate::vm::web_registry::WebRegistry>,
+    /// Stable id used as key for the thread-local VM-bound task payload store.
+    pub(crate) task_vm_id: u64,
 }
 
 /// Preallocated capacities for hot-path Vecs to reduce resize in loop-heavy runs.
@@ -280,6 +282,7 @@ impl Vm {
             prebound_call_args: false,
             compute: crate::compute::runtime::ComputeRuntime::new(),
             web_registry: RefCell::new(crate::vm::web_registry::WebRegistry::new()),
+            task_vm_id: crate::infra::task_manager::vm_bridge::next_vm_id(),
         };
         vm.register_natives();
         vm
@@ -995,6 +998,16 @@ impl Vm {
     /// Mutable access to the web framework registry.
     pub fn web_registry_mut(&self) -> std::cell::RefMut<'_, crate::vm::web_registry::WebRegistry> {
         self.web_registry.borrow_mut()
+    }
+
+    /// Stable per-VM id for VM-bound task payload storage.
+    pub fn task_vm_id(&self) -> u64 {
+        self.task_vm_id
+    }
+
+    /// Pump pending VM-bound tasks (DataCode callables submitted to `task.manager`).
+    pub fn pump_pending_vm_tasks(&mut self) {
+        let _ = crate::infra::task_manager::vm_bridge::pump_with_vm(self, 16);
     }
 
     pub fn register_native_globals(&mut self) {

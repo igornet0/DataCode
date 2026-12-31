@@ -405,18 +405,7 @@ fn execute_file(config: cli::FileExecutionConfig) {
             // argv для скрипта: по каждому параметру fn __main__(a, b, ...) — --a=value / --flag или позиция.
             // Непереданные параметры = None: default из сигнатуры подставит run_api (с исходным типом).
             let script_args: Vec<Option<String>> =
-                if let Some(params) = data_code::get_main_entry_signature(&source) {
-                    let specs: Vec<cli::MainArgSpec> = params
-                        .iter()
-                        .map(|p| cli::MainArgSpec {
-                            name: &p.name,
-                            is_bool: p.is_bool(),
-                        })
-                        .collect();
-                    cli::map_main_args(&config.raw_args, &config.script_args, &specs)
-                } else {
-                    config.script_args.iter().cloned().map(Some).collect()
-                };
+                cli::resolve_main_args(&source, &config.raw_args, &config.script_args);
             if config.debug {
                 eprintln!(
                     "[DataCode] script_args (argv для скрипта): {:?}",

@@ -160,6 +160,7 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         name,
         params,
         return_type,
+        complexity,
         body,
         is_cached,
         ws_route,
@@ -176,6 +177,7 @@ pub fn compile_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Result<(),
         let mut function = ctx.functions[function_index].clone();
         function.arity = params.len();
         function.is_cached = *is_cached;
+        function.complexity = complexity.clone();
         let _ = ws_route;
 
         // Сохраняем имена параметров, типы и вычисляем значения по умолчанию
@@ -401,6 +403,7 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         name,
         params,
         return_type,
+        complexity,
         body,
         is_cached,
         ws_route,
@@ -423,6 +426,7 @@ pub fn compile_stream_function(ctx: &mut CompilationContext, stmt: &Stmt) -> Res
         function.arity = params.len();
         function.is_cached = false;
         function.is_stream = true;
+        function.complexity = complexity.clone();
         let _ = ws_route;
 
         let mut param_names = Vec::new();

@@ -115,6 +115,9 @@ impl ExceptionHandler {
             0
         };
 
+        let nested_ctx = crate::vm::execution_context::current_vm_context()
+            .filter(|ctx| ctx.nested_depth != usize::MAX);
+
         // Проверяем стек обработчиков (сверху вниз)
         // Обработчики привязаны к конкретным фреймам через frame_index
         for handler in exception_handlers.iter_mut().rev() {
@@ -122,6 +125,14 @@ impl ExceptionHandler {
 
             if handler_frame_index >= vm_frames.len() {
                 continue;
+            }
+            // An exception raised inside a nested host->VM call must not be
+            // caught by handlers belonging to frames below the nested call
+            // boundary; it escapes back to the host call as `Err` instead.
+            if let Some(ctx) = nested_ctx {
+                if handler_frame_index < ctx.nested_depth {
+                    continue;
+                }
             }
 
             // Получаем chunk функции для этого фрейма
@@ -254,26 +265,28 @@ impl ExceptionHandler {
         }
 
         // No in-VM handler caught the error. If we are inside a nested run (host->VM call:
-        // HTTP handler, native callback) and the error escaped the frame that nested run
-        // activated (the depth below it is the boundary), finish unwinding here: drop every
-        // frame of the nested run, restore the logical stack top to the boundary watermark
-        // and leave the ephemeral call scope the call had entered. The nested run loop then
-        // sees the frame depth below its starting depth and returns `Err(error)` with a
-        // clean VM, so a later host->VM call starts from consistent state.
-        if let Some(ctx) = crate::vm::execution_context::current_vm_context() {
-            if ctx.nested_depth != usize::MAX
-                && vm_frames.len() == ctx.nested_depth.saturating_add(1)
-            {
-                let base = vm_frames.first().map(|f| f.stack_start).unwrap_or(0);
+        // HTTP handler, native callback) and the error escaped every frame of that nested
+        // run, finish unwinding here: drop only the nested frames, restore the logical
+        // stack top to the nested call watermark (preserving outer frames for native
+        // callbacks invoked from a script) and leave the ephemeral call scope. The nested
+        // run loop then sees the frame depth below its starting depth and returns
+        // `Err(error)` with a clean VM.
+        if let Some(ctx) = nested_ctx {
+            if vm_frames.len() > ctx.nested_depth {
+                let base = vm_frames
+                    .get(ctx.nested_depth)
+                    .map(|f| f.stack_start)
+                    .or_else(|| vm_frames.first().map(|f| f.stack_start))
+                    .unwrap_or(0);
                 if let Some(vm_ptr) = crate::vm::vm::current_vm_ptr() {
                     let vm = unsafe { &mut *vm_ptr };
                     crate::vm::stack::truncate_to(vm_stack, &mut vm.stack_sp, base);
                     vm.restore_after_nested_unwind(ctx.nested_handlers_depth);
                 } else {
                     vm_stack.truncate(base);
+                    exception_handlers.truncate(ctx.nested_handlers_depth);
                 }
-                vm_frames.clear();
-                exception_handlers.truncate(ctx.nested_handlers_depth);
+                vm_frames.truncate(ctx.nested_depth);
             }
         }
         Err(error)

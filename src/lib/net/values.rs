@@ -35,11 +35,7 @@ impl HttpResponse {
         }
     }
 
-    pub fn failed(
-        url: String,
-        error_type: String,
-        error_message: String,
-    ) -> Self {
+    pub fn failed(url: String, error_type: String, error_message: String) -> Self {
         Self {
             status: 0,
             status_text: error_type.clone(),

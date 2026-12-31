@@ -652,6 +652,8 @@ pub enum Stmt {
         name: String,
         params: Vec<Param>,
         return_type: Option<Vec<TypePart>>, // Тип возвращаемого значения (union)
+        /// Optional `complexity(expr)` annotation (static or dynamic expression).
+        complexity: Option<Expr>,
         body: Vec<Stmt>,
         is_cached: bool,
         /// Runtime WebSocket message type set by the `ws_route(...)` decorator from `websocket`.
@@ -667,6 +669,8 @@ pub enum Stmt {
         name: String,
         params: Vec<Param>,
         return_type: Option<Vec<TypePart>>,
+        /// Optional `complexity(expr)` annotation (static or dynamic expression).
+        complexity: Option<Expr>,
         body: Vec<Stmt>,
         is_cached: bool,
         ws_route: Option<String>,

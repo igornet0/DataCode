@@ -23,6 +23,7 @@ pub const BUILTIN_MODULE_NAMES: &[&str] = &[
     "websocket",
     "dcp",
     "net",
+    "task",
 ];
 
 /// Optional modules whose presence depends on a Cargo build feature.
@@ -103,6 +104,7 @@ fn builtin_namespace_exports(module: &str) -> &'static [&'static str] {
             "time",
         ],
         "net" => &["http", "data", "api", "schema"],
+        "task" => &["manager"],
         "crypto" => &["bcrypt"],
         "pathfind" => &["astar"],
         _ => &[],
@@ -147,6 +149,10 @@ pub fn builtin_module_descriptor(name: &str) -> Option<(&'static str, &'static s
         "net" => (
             "HTTP client, web framework (net.api), schema validation, HTML/JSON",
             "network",
+        ),
+        "task" => (
+            "Task manager: submit, wait, cancel, status and stats",
+            "runtime",
         ),
         _ => return None,
     })
@@ -260,6 +266,7 @@ pub fn builtin_module_exports(name: &str) -> Option<&'static [&'static str]> {
             "tables",
         ],
         "net" => &["http", "data", "api", "schema", "error"],
+        "task" => &["manager"],
         "websocket" => &["configure", "disable_builtin", "enable_builtin", "ws_route"],
         "heapq" => &[
             "heap_clear",
@@ -397,6 +404,7 @@ pub fn register_module(
         "websocket" => register_websocket_module(natives, globals, global_names, store, heap),
         "dcp" => register_dcp_module(natives, globals, global_names, store, heap),
         "net" => register_net_module(natives, globals, global_names, store, heap),
+        "task" => register_task_module(natives, globals, global_names, store, heap),
         _ => Err(LangError::runtime_error(
             format!("Unknown module: {}", module_name),
             0,
@@ -704,6 +712,85 @@ fn register_uuid_module(
 
     globals[uuid_index] = GlobalSlot::Heap(store_value_arena(
         Value::legacy_object(uuid_object),
+        store,
+        heap,
+    ));
+
+    Ok(())
+}
+
+fn register_task_module(
+    natives: &mut Vec<HostEntry>,
+    globals: &mut Vec<GlobalSlot>,
+    global_names: &mut std::collections::BTreeMap<usize, String>,
+    store: &mut ValueStore,
+    heap: &mut HeavyStore,
+) -> Result<(), LangError> {
+    use crate::task::natives;
+
+    let start = natives.len();
+    natives.push(HostEntry::Extended(natives::native_manager_submit));
+    natives.push(HostEntry::Extended(natives::native_manager_submit_many));
+    natives.push(HostEntry::Extended(natives::native_manager_get));
+    natives.push(HostEntry::Extended(natives::native_manager_cancel));
+    natives.push(HostEntry::Extended(natives::native_manager_status));
+    natives.push(HostEntry::Extended(natives::native_manager_wait));
+    natives.push(HostEntry::Extended(natives::native_manager_stats));
+    natives.push(HostEntry::Extended(natives::native_task_status));
+    natives.push(HostEntry::Extended(natives::native_task_result));
+    natives.push(HostEntry::Extended(natives::native_task_error));
+    natives.push(HostEntry::Extended(natives::native_task_cancel));
+    natives.push(HostEntry::Extended(natives::native_task_wait));
+    natives::set_task_base(start);
+
+    let mut manager = HashMap::new();
+    manager.insert(
+        "submit".to_string(),
+        Value::NativeFunction(start + natives::off::MANAGER_SUBMIT),
+    );
+    manager.insert(
+        "submit_many".to_string(),
+        Value::NativeFunction(start + natives::off::MANAGER_SUBMIT_MANY),
+    );
+    manager.insert(
+        "get".to_string(),
+        Value::NativeFunction(start + natives::off::MANAGER_GET),
+    );
+    manager.insert(
+        "cancel".to_string(),
+        Value::NativeFunction(start + natives::off::MANAGER_CANCEL),
+    );
+    manager.insert(
+        "status".to_string(),
+        Value::NativeFunction(start + natives::off::MANAGER_STATUS),
+    );
+    manager.insert(
+        "wait".to_string(),
+        Value::NativeFunction(start + natives::off::MANAGER_WAIT),
+    );
+    manager.insert(
+        "stats".to_string(),
+        Value::NativeFunction(start + natives::off::MANAGER_STATS),
+    );
+    manager.insert(natives::MANAGER_MARKER_KEY.to_string(), Value::Bool(true));
+
+    let mut task_object = HashMap::new();
+    task_object.insert("manager".to_string(), Value::legacy_object(manager));
+
+    let task_index = if let Some(idx) = global_index_by_name(global_names, "task") {
+        if idx >= globals.len() {
+            globals.resize(idx + 1, default_global_slot());
+        }
+        idx
+    } else {
+        let idx = globals.len();
+        globals.push(default_global_slot());
+        global_names.insert(idx, "task".to_string());
+        idx
+    };
+
+    globals[task_index] = GlobalSlot::Heap(store_value_arena(
+        Value::legacy_object(task_object),
         store,
         heap,
     ));

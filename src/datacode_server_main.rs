@@ -21,6 +21,8 @@ fn main() {
         }
     }
 
+    let mut script_args: Vec<String> = Vec::new();
+    let mut raw_args: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -59,11 +61,18 @@ fn main() {
                 println!("Environment: DATACODE_HTTP_ADDRESS=host:port");
                 std::process::exit(0);
             }
-            arg if arg.ends_with(".dc") => {
+            arg if arg.ends_with(".dc") && app_file.is_none() => {
                 app_file = Some(arg.to_string());
                 i += 1;
             }
-            _ => {
+            arg if !arg.starts_with('-') => {
+                script_args.push(arg.to_string());
+                raw_args.push(arg.to_string());
+                i += 1;
+            }
+            arg => {
+                // Unknown options are passed through to fn __main__ as named args.
+                raw_args.push(arg.to_string());
                 i += 1;
             }
         }
@@ -73,6 +82,8 @@ fn main() {
         host,
         port,
         app_file,
+        script_args,
+        raw_args,
         ..cli::HttpServerConfig::default()
     };
     if let Err(e) = http_server::start_http_server(config) {

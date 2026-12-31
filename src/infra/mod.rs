@@ -12,6 +12,7 @@ pub mod repl;
 pub mod runtime_state;
 pub mod self_update;
 pub mod sqlite_export;
+pub mod task_manager;
 pub mod websocket;
 pub mod window_events;
 pub mod ws_route_decorator;
